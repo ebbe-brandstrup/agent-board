@@ -1,8 +1,8 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { clearStaleTemporaries, writeAtomically } from '../src/local/files.mjs';
+import { clearStaleTemporaries, temporaryNameFor, writeAtomically } from '../src/local/files.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
@@ -30,4 +30,13 @@ test('a file is written whole where nothing sweeps its temporary, leaving no tem
   const folder = await newFolder();
   await writeAtomically(path.join(folder, 'state.json'), 'text', virtualClock().now);
   assert.deepEqual(await readdir(folder), ['state.json']);
+});
+
+test("a stale temporary folder, as a record's first commit stages it, is swept with what it holds", async () => {
+  const folder = await newFolder();
+  const staged = path.join(folder, temporaryNameFor('member', 1000));
+  await mkdir(path.join(staged, '0'), { recursive: true });
+  await writeFile(path.join(staged, '0', '0.json'), 'staged');
+  await clearStaleTemporaries([folder], 1000 + 61_000, 60_000);
+  assert.deepEqual(await readdir(folder), []);
 });

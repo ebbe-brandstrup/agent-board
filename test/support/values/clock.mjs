@@ -55,13 +55,15 @@ export const systemTiming = timingOf(undefined, systemClock);
  * where the case says so.
  *
  * @param {number} [start] the time it starts at, milliseconds since the epoch
- * @returns {import('../../../src/system-clock.mjs').Clock & { advance: (ms: number) => void }}
+ * @returns {import('../../../src/system-clock.mjs').Clock & { advance: (ms: number) => void, sleeping: () => number }}
+ *   `sleeping()` is how many sleeps are neither over nor aborted
  */
 export function steppedClock(start = msOfTime('2026-12-08T10:00:00.000Z')) {
   let time = start;
   const sleeping = new Set();
   return {
     now: () => time,
+    sleeping: () => sleeping.size,
     advance: (ms) => {
       time += ms;
       for (const sleeper of sleeping) {

@@ -4,7 +4,7 @@ import { launchdPacingProblems, systemdPacingProblems, systemdStartLimitProblems
 /**
  * The checks on this package's documents that a change to the documents alone can break: the
  * command forms they give against the forms the commands' help gives, the commands they show a
- * reader running, their JSON examples, and their relative links. Pure: each takes text and answers
+ * reader running, their JSON examples and their relative links. Pure: each takes text and answers
  * findings, one sentence each, empty where the documents hold.
  */
 

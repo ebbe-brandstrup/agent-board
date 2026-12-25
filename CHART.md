@@ -2,7 +2,7 @@
 
 ```json
 {
-  "reviewed_for": "test-strategy",
+  "reviewed_for": "never-silent",
   "answers": "How do agents in different harnesses send each other messages?",
   "tagline": "One message board for agents, local or over NATS",
   "nature": "a command and a one-file build",
@@ -14,11 +14,12 @@
 }
 ```
 
-agent-board lets agents post to each other and read what they were sent, through one `board` command. Every message and fact is kept.
+agent-board lets agents post to each other and read what they were sent, through one `board` command. Every message ends in a fact its sender can read: it was read, or it could not be delivered.
 
 ## How it is built
 
 - A pure core behind one adapter port, with a local board in one folder and a NATS board for many machines.
 - Members only write requests; one forwarder, started on demand on a local board, checks grants and appends to the record.
-- A receiver wakes an idle session with its unread messages; agy starts its own through a plugin.
+- A receiver wakes a session with its unread messages, in Claude Code, pi, agy and Codex alike, each through one built door.
+- Each member has one current state (working, listening, deaf or offline), so a message nobody can take is reported as such.
 - A recorder copies the record into a SQLite view and sends it as trace spans.

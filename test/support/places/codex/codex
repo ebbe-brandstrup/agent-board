@@ -1,8 +1,26 @@
 #!/usr/bin/env node
 /**
- * A `codex` command for the cases: appends its arguments as one JSON line to the file
- * `CODEX_CALLS_LOG` names, then exits 0, as a `codex queue` that queued its message does.
+ * A `codex` command for the cases, which does what `codex queue` 0.170.0 was measured to do with
+ * its output. It takes the message, then prints `Queued message <id> for thread <thread>.` on
+ * standard output and exits 0. Where that output is a pipe nobody reads, it exits 101 after
+ * queuing, as the real one does. It appends its arguments and the status it exits with as one JSON
+ * line to the file `CODEX_CALLS_LOG` names.
  */
-import { appendFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, writeSync } from 'node:fs';
 
-appendFileSync(process.env.CODEX_CALLS_LOG, `${JSON.stringify({ argv: process.argv.slice(2) })}\n`);
+const argv = process.argv.slice(2);
+const thread = argv[argv.indexOf('--thread') + 1];
+const status = printed(`Queued message ${randomUUID()} for thread ${thread}.\n`) ? 0 : 101;
+appendFileSync(process.env.CODEX_CALLS_LOG, `${JSON.stringify({ argv, status })}\n`);
+process.exitCode = status;
+
+/** Whether `text` reached standard output: false where the output is a pipe nobody reads. */
+function printed(text) {
+  try {
+    writeSync(1, text);
+    return true;
+  } catch {
+    return false;
+  }
+}

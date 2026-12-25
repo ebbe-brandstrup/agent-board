@@ -1,39 +1,45 @@
-import { rename, stat } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { boardFolder } from './board-folder.mjs';
 import { makeBoard } from './board-folders.mjs';
-import { removeIfPresent, temporaryNameFor } from './files.mjs';
-import { isLive, readForwarderRecords } from './forwarder-record.mjs';
+import { isLive, readForwarderLease } from './forwarder-record.mjs';
 import { boardEntryBeside, launchDetached } from './forwarder-launch.mjs';
-import { forwarderArgs, mayStartOn, nextLook, outcomeOfStart, whetherToStart } from './forwarder-starting.mjs';
+import { BoardRefusal } from '../refusal.mjs';
+import { answerAfterStart, forwarderArgs, mayStartOn, nextLook, startDecision } from './forwarder-starting.mjs';
+import { FORWARDER_LOG } from './start-output.mjs';
+import { newStartOutputName } from './start-output-files.mjs';
 
-/** The file in the board folder that holds the output of the latest forwarder a command started. */
-export const FORWARDER_LOG = 'forwarder.log';
+export { FORWARDER_LOG };
+
+/** How much of the end of the board's output file the starter reads: enough for the last line a refused forwarder prints. */
+const OUTPUT_END_BYTES = 64 * 1024;
 
 /**
  * The part of a local board that has a forwarder running when a command needs one: `ensure()`
  * spawns `board forward --watch <STARTED_WATCH_MS> --idle <the board's idle lease>` in the board
  * folder, detached from the command, in a session of its own, from the `board` entry beside the
  * running command, and the forwarder it spawns claims the board's lease or is refused it
- * (`takeForwarderRecord`), so starting one is "spawn one and let the claim decide".
+ * (`takeForwarderLease`), so starting one is "spawn one and let the claim decide".
  *
  * Askings that overlap share one attempt. It starts nothing where a forwarder's lease is live, nor
  * where the running user neither owns the board folder nor is making it, since only the owner writes
  * a lease. It waits for the forwarder it started for at most one forwarder lease, the board's own
- * measure of a forwarder that is not making progress; one that has neither a live lease nor ended by
- * then is given up on and killed, so a command that keeps asking does not leave hung forwarders
- * behind, one for each try. It is killed with SIGKILL rather than asked to stop with SIGTERM, which a
- * forwarder whose process is stuck never acts on; one that took the lease in the moment before it
- * was killed leaves a record that lapses after one lease. Where a start gave no live lease, or could
- * not be made, as where the output file or the board folder cannot be written or the `board` entry
- * is not there, it is not tried again for a slice of the forwarder's lease (`leaseSlice`), so a
- * command that keeps asking while a post waits spawns at most one forwarder in each.
+ * measure of a forwarder that is not making progress, and then answers without it. It never ends the
+ * forwarder it started: nothing a claim waits on can be held, so one that has not claimed by then
+ * is slow, as on a loaded machine, and goes on to claim the board, delivering what waits, or to be
+ * refused and end. Every ask made while a start is waited for shares that start, so a process starts
+ * at most one forwarder each forwarder lease and slice however often it asks, and a started forwarder
+ * that is stopped before it claims holds back none of its starter's later asks. Where a start
+ * gave no live lease, or could not be made, as where the output file
+ * or the board folder cannot be written or the `board` entry is not there, it is not tried again for
+ * a slice of the forwarder's lease (`leaseSlice`), so a command that keeps asking while a post waits
+ * spawns at most one forwarder in each.
  *
  * The forwarder runs with the environment it is given, as the command's own. Its standard output and
- * error go to a file of their own until it is known whether it holds the lease: the winner's becomes
- * the board's `forwarder.log`, and one that lost to another's lease is removed, so a claimant that
- * loses never replaces the winner's.
+ * error go to a start output of its own (`start-output.mjs`), which the forwarder alone keeps as the
+ * board's `forwarder.log` or removes, once it claims the board or ends before it does; the starter
+ * never touches it after the launch, so how long a start takes decides nothing about the file.
  *
  * @param {string} root the board folder
  * @param {object} context
@@ -46,38 +52,58 @@ export const FORWARDER_LOG = 'forwarder.log';
  * @returns {{ ensure: () => Promise<boolean> }} `ensure` resolves to whether a forwarder's lease is
  *   live: at once where one is, otherwise once the forwarder it started holds one, has ended, or has
  *   had one forwarder lease to take one; and to false where none may be started or the start could
- *   not be made. It rejects with any other error, such as one reading the lease records or keeping
- *   the forwarder's output file, rather than answer that none could be had.
+ *   not be made. It rejects with `ForwarderFailed` where no lease is live and a failure ended the
+ *   board's last forwarder within one forwarder lease (`startDecision`), starting none, so whoever
+ *   waits on the board is told why rather than wait on forwarders that end as that one did: a
+ *   failure the lease records, or a refusal the board's output file ends in, as a forwarder keeps
+ *   its own output there when it is refused the board before it claims it, such as a forwarders
+ *   folder it may not write. The output file is the board's own, so every command of the board's
+ *   owner tells the same failure until a forwarder lease has passed since it was written, and the
+ *   first to ask after that starts a forwarder again. It rejects with any other error, such as one
+ *   reading the lease, rather than answer that none could be had.
  */
 export function forwarderStarter(root, { timing, running, env, user = userInfo().uid }) {
   const folder = boardFolder(root);
   const { clock, leases } = timing;
   let failedAt;
 
-  const liveRecords = async () => (await readForwarderRecords(folder.forwarders)).filter((record) => isLive(record, clock.now()));
+  const liveLease = async () => {
+    const lease = await readForwarderLease(folder);
+    return isLive(lease, clock.now()) ? lease : undefined;
+  };
 
+  /** Starts a forwarder on its own start output, which it never touches again, and resolves to whether a forwarder's lease is live once it looks no more. */
   async function start() {
-    const output = path.join(root, temporaryNameFor(FORWARDER_LOG, clock.now()));
-    const child = await launchedWhereAllowed(output);
+    const child = await launchedWhereAllowed(path.join(root, newStartOutputName()));
     if (child === undefined) return false;
-    const live = await liveOnceLookedEnough(child);
-    const outcome = outcomeOfStart({ live, pid: child.pid });
-    if (outcome.end) child.end();
-    if (outcome.output === 'remove') await removeIfPresent(output);
-    else await rename(output, path.join(root, FORWARDER_LOG));
-    return !outcome.end;
+    return (await liveOnceLookedEnough(child)) !== undefined;
   }
 
-  /** The live lease records, once the starter looks no more (`nextLook`). */
+  /**
+   * The board's output file as it stands (`BoardOutput`), undefined where there is none this user can
+   * read, such as one not there or one of another user's it may not open. It is read only to tell a
+   * refusal it ends in, so one that cannot be read tells none, and a start goes on to meet what is
+   * wrong with it, as keeping its own output there.
+   */
+  async function boardOutput() {
+    try {
+      return await outputAsRead(path.join(root, FORWARDER_LOG));
+    } catch (error) {
+      if (isSystemError(error)) return undefined;
+      throw error;
+    }
+  }
+
+  /** The live lease, once the starter looks no more (`nextLook`); undefined where it is not live then. */
   async function liveOnceLookedEnough(child) {
     const startedAt = clock.now();
     let ended = false;
     child.ended.then(() => { ended = true; });
-    let live = await liveRecords();
+    let live = await liveLease();
     const waitBeforeNextLook = () => nextLook({ live, ended, startedAt, now: clock.now(), lease: leases.forwarder });
     for (let wait = waitBeforeNextLook(); wait !== undefined; wait = waitBeforeNextLook()) {
       await Promise.race([child.ended, clock.sleep(wait)]);
-      live = await liveRecords();
+      live = await liveLease();
     }
     return live;
   }
@@ -93,16 +119,49 @@ export function forwarderStarter(root, { timing, running, env, user = userInfo()
     }
   }
 
+  /** What the starter observed of the board, as the start decision and the answer after a start take it. */
+  async function observed() {
+    return { lease: await readForwarderLease(folder), output: await boardOutput(), user, now: clock.now(), length: leases.forwarder };
+  }
+
   async function attempt() {
-    const decision = whetherToStart({ live: await liveRecords(), failedAt, now: clock.now(), lease: leases.forwarder });
+    const decision = startDecision({ ...(await observed()), failedAt });
+    if (typeof decision === 'object') throw new ForwarderFailed(decision.failed);
     if (decision !== 'start') return decision === 'live';
     const started = await start();
     if (!started) failedAt = clock.now();
-    return started;
+    const answer = answerAfterStart({ ...(await observed()), started });
+    if ('failed' in answer) throw new ForwarderFailed(answer.failed);
+    return answer.hasForwarder;
   }
 
   let asking;
   return { ensure: () => (asking ??= attempt().finally(() => { asking = undefined; })) };
+}
+
+/**
+ * `board-failed`: the board's last forwarder ended for a failure of its own, such as a record it
+ * cannot read, which ends every forwarder started on the board until it is put right. What waits
+ * on a forwarder is answered with it, and a request written stays on the board for one that can
+ * serve it.
+ */
+export class ForwarderFailed extends BoardRefusal {
+  constructor(why) {
+    super('board-failed', `the board's forwarder ended, failing: ${why}. A request waits on the board for a forwarder that can serve it, and one is started again a forwarder lease after that end. Tell whoever runs the board: the forwarder's output says what failed and what to do`);
+  }
+}
+
+/** The end of the output file `file`, when it was last written, and who owns it (`BoardOutput`). */
+async function outputAsRead(file) {
+  const handle = await open(file, 'r');
+  try {
+    const { size, mtimeMs, uid } = await handle.stat();
+    const length = Math.min(size, OUTPUT_END_BYTES);
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, size - length);
+    return { text: buffer.subarray(0, bytesRead).toString('utf8'), at: Math.round(mtimeMs), owner: uid };
+  } finally {
+    await handle.close();
+  }
 }
 
 /** Whether the running user may start a forwarder on the board folder (`mayStartOn`), which it then makes where it is not there yet. */

@@ -3,9 +3,9 @@
  * The release probe: runs the one-file build the way a tool that vendors it does, from a copy of
  * `dist/` in a temporary folder outside the checkout, against a board in that folder, and checks
  * one exchange end to end. A forwarder (or, for `nats`, a NATS server, the installation's
- * credentials and a forwarder), two members posting, a receiver handing the message over through a
- * stand-in Claude Code session, read written by that session's prompt event, the reply, `board
- * facts` showing delivered, read and answered, and the recorder's SQLite view holding the thread.
+ * credentials and a forwarder), two members posting, the critic listening for the message, reading
+ * it and replying through `board` as a member without a harness does, `board facts` showing
+ * delivered, read and answered, and the recorder's SQLite view holding the thread.
  *
  * Usage: `node probes/release.mjs local|nats`. It prints one JSON line for each thing it used and
  * each command's answer, then `{ "probe": "passed" }` and exits 0, or `{ "probe": "failed", "why" }`
@@ -22,7 +22,6 @@ import { loadSqlite } from '../src/local/sqlite.mjs';
 
 const CHECKOUT = fileURLToPath(new URL('..', import.meta.url));
 const COMMANDS = Object.keys(JSON.parse(readFileSync(path.join(CHECKOUT, 'package.json'), 'utf8')).bin);
-const STAND_IN = path.join(CHECKOUT, 'test', 'support', 'places', 'harness', 'stand-in-claude.mjs');
 const MEMBERS = { builder: 'probe/builder', critic: 'probe/critic', recorder: 'probe/recorder' };
 const GRANTS = {
   members: {
@@ -63,17 +62,12 @@ async function probe() {
   const board = adapter === 'local' ? await localBoard(bin) : await natsBoard(bin);
   const run = (member, command, args, input) => runCommand(path.join(bin, `${command}.mjs`), args, board.envOf(member), input);
 
-  const receiveCommand = `${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(bin, 'board-receive.mjs'))} --as ${MEMBERS.critic} --harness claude`;
-  const session = spawnStarted(process.execPath, [STAND_IN, path.join(folder, 'critic-session.events'), receiveCommand], { env: board.envOf(MEMBERS.critic), detached: true });
-  say({ started: 'a stand-in Claude Code session for the critic', events: path.join(folder, 'critic-session.events') });
-
   const asked = expectOk(await run(MEMBERS.builder, 'board', ['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'Ready for review?']), 'the builder posts');
-  const read = await until(async () => expectOk(await run(MEMBERS.critic, 'board', ['facts', asked.id, '--as', MEMBERS.critic]), 'facts'), (facts) => facts.read !== undefined, 'the critic\'s session reads the message');
+  const heard = expectOk(await run(MEMBERS.critic, 'board', ['listen', '--as', MEMBERS.critic, '--timeout', String(WAIT_MS)]), 'the critic listens');
+  if (heard.id !== asked.id) throw new Error(`the critic heard ${JSON.stringify(heard)}, not the builder's message`);
+  expectOk(await run(MEMBERS.critic, 'board', ['read', asked.id, '--as', MEMBERS.critic]), 'the critic reads it');
+  const read = await until(async () => expectOk(await run(MEMBERS.critic, 'board', ['facts', asked.id, '--as', MEMBERS.critic]), 'facts'), (facts) => facts.read !== undefined, 'the critic\'s read is recorded');
   say({ read });
-  const prompted = readFileSync(path.join(folder, 'critic-session.events'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).find(({ event }) => event === 'prompt');
-  if (!prompted?.prompt?.includes(`Message ${asked.id} on thread ${asked.thread} from ${MEMBERS.builder}`)) throw new Error(`the session's prompt does not hold the message's frame: ${JSON.stringify(prompted)}`);
-  say({ prompted: prompted.prompt.split('\n').find((line) => line.includes(`Message ${asked.id}`)) });
-  await session.stop();
 
   const answered = expectOk(await run(MEMBERS.critic, 'board', ['post', '--from', MEMBERS.critic, '--to', MEMBERS.builder, '--reply-to', asked.id, 'Reviewed: go ahead.']), 'the critic replies');
   const facts = expectOk(await run(MEMBERS.builder, 'board', ['facts', asked.id, '--as', MEMBERS.builder]), 'facts of the question');
@@ -101,7 +95,7 @@ async function localBoard(bin) {
   writeFileSync(config, JSON.stringify({ adapter: 'local', folder: boardFolder, wakeInterval: 250 }));
   mkdirSync(path.join(boardFolder, 'grants'), { recursive: true });
   writeFileSync(path.join(boardFolder, 'grants', 'probe.json'), JSON.stringify(GRANTS));
-  const env = { ...process.env, BOARD_CONFIG: config };
+  const env = { ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(folder, 'state') };
   await startedForwarder(bin, ['forward', '--watch', '100'], env, '');
   say({ used: { config, grants: path.join(boardFolder, 'grants', 'probe.json') } });
   return { envOf: () => env, viewArguments: () => [] };
@@ -116,7 +110,7 @@ async function natsBoard(bin) {
   const grants = path.join(folder, 'grants');
   mkdirSync(grants);
   writeFileSync(path.join(grants, 'probe.json'), JSON.stringify(GRANTS));
-  const env = { ...process.env, BOARD_CONFIG: config };
+  const env = { ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(folder, 'state') };
   say({ used: { natsServer: server.url, config, grants } });
   await startedForwarder(bin, ['forward', '--watch', '100', '--grants', grants], env, server.signingSeed);
   const keepers = {};
@@ -145,11 +139,10 @@ async function startedKeeper(bin, env, issued) {
 }
 
 /**
- * Spawns a process the probe stops at its end, by SIGTERM and then SIGKILL to its process group
- * where it is `detached`, so a stand-in session's receivers go with it.
+ * Spawns a process the probe stops at its end, by SIGTERM and then SIGKILL.
  */
-function spawnStarted(command, args, { env, input = '', detached = false }) {
-  const child = spawn(command, args, { env, detached, stdio: ['pipe', 'pipe', 'pipe'] });
+function spawnStarted(command, args, { env, input = '' }) {
+  const child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
   child.stdin.end(input);
   let stdout = '';
   child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
@@ -157,8 +150,7 @@ function spawnStarted(command, args, { env, input = '', detached = false }) {
   const exited = once(child, 'exit');
   const signal = (name) => {
     try {
-      if (detached) process.kill(-child.pid, name);
-      else child.kill(name);
+      child.kill(name);
     } catch {
       // already ended
     }
@@ -169,7 +161,6 @@ function spawnStarted(command, args, { env, input = '', detached = false }) {
     const ended = await Promise.race([exited.then(() => true), sleep(5000).then(() => false)]);
     if (!ended) signal('SIGKILL');
     await exited;
-    if (detached) signal('SIGKILL');
   };
   started.push(stop);
   const firstLine = () => until(async () => stdout, (text) => text.includes('\n') || child.exitCode !== null, `${path.basename(args[0])} ${args[1] ?? ''} to start`).then((text) => {
@@ -218,7 +209,7 @@ function threadInView(view, thread) {
   return loadSqlite().then(({ DatabaseSync }) => {
     const database = new DatabaseSync(view, { readOnly: true });
     try {
-      return database.prepare('SELECT id FROM messages WHERE thread = ? ORDER BY at, id').all(thread).map(({ id }) => id);
+      return database.prepare('SELECT id FROM messages WHERE thread = ? ORDER BY place').all(thread).map(({ id }) => id);
     } finally {
       database.close();
     }

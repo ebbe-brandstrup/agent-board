@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { lstat, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 const TEMPORARY = /^\..+\.(?<time>\d+)-[0-9a-f]+\.tmp$/;
@@ -29,8 +29,9 @@ export function isStaleTemporary(name, now, staleAfter) {
 }
 
 /**
- * Removes the stale temporary files in each folder, as the folder's owner does when it starts. A
- * write that is slower than the lease finds its temporary gone, and writes again (`writeAtomically`).
+ * Removes the stale temporary files in each folder, and the stale temporary folders a record's first
+ * commit stages (`owned-record.mjs`), as the folder's owner does when it starts. A write that is
+ * slower than the lease finds its temporary gone, and writes again.
  *
  * @param {string[]} folders
  * @param {number} now milliseconds since the epoch
@@ -39,7 +40,7 @@ export function isStaleTemporary(name, now, staleAfter) {
 export async function clearStaleTemporaries(folders, now, staleAfter) {
   for (const folder of folders) {
     const names = await ifPresent(() => readdir(folder), []);
-    for (const name of names.filter((each) => isStaleTemporary(each, now, staleAfter))) await removeIfPresent(path.join(folder, name));
+    for (const name of names.filter((each) => isStaleTemporary(each, now, staleAfter))) await rm(path.join(folder, name), { recursive: true, force: true });
   }
 }
 
@@ -90,10 +91,31 @@ export async function placedFromTemporary(stage, place) {
   }
 }
 
-/** Creates a file that must not exist yet and returns once its text is synced to disk. */
-export async function writeSynced(file, text) {
+/**
+ * Syncs a folder, so every entry made, linked or renamed into it before the call is on disk once it
+ * returns. A file's own sync does not make its name in its folder durable; this does.
+ *
+ * @param {string} folder
+ */
+export async function syncFolder(folder) {
+  const handle = await open(folder, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Creates a file that must not exist yet and returns once its text is synced to disk.
+ *
+ * @param {{ mode?: number }} [options] `mode`, where given, is the file's mode whatever the umask;
+ *   without it the file takes the mode the umask leaves
+ */
+export async function writeSynced(file, text, { mode } = {}) {
   const handle = await open(file, 'wx');
   try {
+    if (mode !== undefined) await handle.chmod(mode);
     await handle.writeFile(text);
     await handle.sync();
   } finally {
@@ -104,6 +126,45 @@ export async function writeSynced(file, text) {
 /** @param {string} file @returns {Promise<string | undefined>} the file's text, or undefined where there is no file */
 export async function textIfPresent(file) {
   return ifPresent(() => readFile(file, 'utf8'), undefined);
+}
+
+/**
+ * Reads a file only where it is a regular file, opened without waiting and without following a
+ * symbolic link, so a named pipe or a device put in its place is answered at once rather than waited
+ * on for a writer that may never come.
+ *
+ * @param {string} file
+ * @returns {Promise<{ text: string } | { notRegular: true } | undefined>} its text; that it is not a
+ *   regular file; or undefined where there is no file
+ * @throws any other error of the file system
+ */
+export async function regularTextIfPresent(file) {
+  let handle;
+  try {
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined;
+    if (error?.code === 'ELOOP') return { notRegular: true };
+    throw error;
+  }
+  try {
+    return (await handle.stat()).isFile() ? { text: await handle.readFile('utf8') } : { notRegular: true };
+  } finally {
+    await handle.close();
+  }
+}
+
+/** @param {string} file @returns {Promise<boolean>} whether anything is at `file`, not following a symbolic link and opening nothing */
+export async function isPresent(file) {
+  return ifPresent(async () => {
+    await lstat(file);
+    return true;
+  }, false);
+}
+
+/** @param {string} file @returns {Promise<boolean>} whether `file` is there and holds any bytes, opening nothing */
+export async function holdsBytes(file) {
+  return ifPresent(async () => (await lstat(file)).size > 0, false);
 }
 
 /**
@@ -152,9 +213,14 @@ export async function unlessUnreadable(read, unreadable) {
   try {
     return await read();
   } catch (error) {
-    if (UNREADABLE_CODES.has(error?.code)) return unreadable;
+    if (isUnreadable(error)) return unreadable;
     throw error;
   }
+}
+
+/** @param {unknown} error @returns {boolean} whether it is the error of a file or folder this process may not read (`UNREADABLE_CODES`) */
+export function isUnreadable(error) {
+  return UNREADABLE_CODES.has(error?.code);
 }
 
 /**

@@ -31,7 +31,34 @@ function sourcesOfTime(message) {
 }
 
 const IN_SOURCE = sourcesOfTime(ON_THE_CLOCK);
+
+const STREAMS_OWNED = 'A standard stream is reached only through `src/process-io.mjs`, which makes one on a terminal at the start: one first made later, on a terminal whose owner was killed, opens it again and never returns. Use the `io` a command is given.';
+
+/**
+ * The standard streams and the console, refused outside `src/process-io.mjs`, as a member of
+ * `process` or `console`, destructured from one, or imported by name from `node:process`. A later
+ * block's rule replaces an earlier one's of the same name, so a block that sets its own
+ * `no-restricted-imports` for a file in `src/` or `bin/` carries `imports` in it.
+ */
+const STANDARD_STREAMS = {
+  properties: [...['stdin', 'stdout', 'stderr'].map((property) => ({ object: 'process', property, message: STREAMS_OWNED })), { object: 'console', message: STREAMS_OWNED }],
+  imports: ['node:process', 'process'].map((name) => ({ name, importNames: ['stdin', 'stdout', 'stderr'], message: STREAMS_OWNED })),
+};
 const IN_TESTS = sourcesOfTime(IN_A_TEST);
+
+/**
+ * The files that change a built-in for a fixture that stops a board command's process at a point of
+ * its own: inside a read of the views, before it moves the publication mark, while it holds the
+ * record, once a write lands in one of its member's records, or once it finds a new board's folder
+ * naming no form.
+ */
+const STOPS_A_COMMAND = ['test/support/places/local/stop-while-reading.mjs', 'test/support/places/local/stop-before-mark.mjs', 'test/support/places/local/stop-in-record.mjs', 'test/support/places/harness/pause-on-landing.mjs', 'test/support/places/local/stop-at-no-form.mjs'];
+
+/** `IN_TESTS` with `node:module` allowed, for a fixture that carries a changed built-in to the imports already made. */
+const IN_TESTS_BUT_MODULE = {
+  ...IN_TESTS,
+  'no-restricted-imports': ['error', { paths: IN_TESTS['no-restricted-imports'][1].paths.filter(({ name }) => !['node:module', 'module'].includes(name)) }],
+};
 
 /**
  * In a fixture, the clock it hands the code under test (`systemClock`, `systemTiming.clock`) is
@@ -69,17 +96,17 @@ const CASES = { name: 'node:test', message: 'Declare cases and hooks through `te
 
 /**
  * The test modules whose work is the time, so the rules on the time do not reach them: the watchdog,
- * which holds the bound on every wait; the programs that stand in for a harness and the hook runner
- * they share, which keep running, each named so a fixture placed beside them gets the rules;
- * and the stand-in network that cuts a client off a while after its write.
+ * which holds the bound on every wait, and the stand-in networks, one that cuts a client off a while
+ * after its write and one that is slow, each named so a fixture placed beside them gets the rules.
  */
 const TIME_BY_DESIGN = [
   'test/support/values/watchdog.mjs',
-  'test/support/places/harness/stand-in-agy.mjs',
-  'test/support/places/harness/stand-in-claude.mjs',
-  'test/support/places/harness/hook.mjs',
   'test/support/places/nats/cutting-proxy.mjs',
+  'test/support/places/nats/delaying-proxy.mjs',
 ];
+
+/** The values fixtures that read the clock a unit case moves and hands them, so the rules of a unit file hold for them: the machine's clock is refused, and the case's is not. */
+const ON_A_CLOCK_OF_THE_CASE = ['test/support/values/submission-door.mjs'];
 
 
 const STAYS_IN_PROCESS_FILES = 'A unit test, and a fixture under `test/support/values/` that one imports,';
@@ -203,7 +230,7 @@ const SENDS_NO_CRASH_SIGNAL = refusingSyntax(
 const testRules = (...ruleSets) => joinedRules(...ruleSets, SENDS_NO_CRASH_SIGNAL);
 
 /**
- * Three checks. Every name the code and the tests use is defined: a name left behind by a removed
+ * Four checks. Every name the code and the tests use is defined: a name left behind by a removed
  * function, or a missing import, fails here rather than when the line first runs. What a unit test,
  * and every fixture one may import, imports and which globals it names reach for no module or global
  * that writes, starts a process or dials; review holds a deliberate way around that. And the time is
@@ -211,7 +238,8 @@ const testRules = (...ruleSets) => joinedRules(...ruleSets, SENDS_NO_CRASH_SIGNA
  * clock is made only in `src/system-clock.mjs`, with `src/time-forms.mjs` turning a time it was given
  * from one form to another; a test reads no clock, waits for an outcome rather than for a time,
  * and starts every process so that it ends with its test, while `test/support/values/watchdog.mjs` alone holds the
- * bound on a wait.
+ * bound on a wait. And the board's commands reach their standard streams only through
+ * `src/process-io.mjs`.
  */
 export default [
   { ignores: ['dist/', 'node_modules/'] },
@@ -226,7 +254,7 @@ export default [
     rules: {
       ...IN_SOURCE,
       'no-restricted-imports': ['error', {
-        ...IN_SOURCE['no-restricted-imports'][1],
+        paths: [...IN_SOURCE['no-restricted-imports'][1].paths, ...STANDARD_STREAMS.imports],
         patterns: [{ group: ['**/system-clock.mjs'], message: 'The machine\'s clock is given to the board at one composition point, `src/process-io.mjs`; read the clock you are given.' }],
       }],
     },
@@ -239,7 +267,7 @@ export default [
     files: ['src/time-forms.mjs'],
     rules: {
       'no-restricted-globals': ['error', ...IN_SOURCE['no-restricted-globals'].slice(1).filter(({ name }) => name !== 'Date')],
-      'no-restricted-imports': IN_SOURCE['no-restricted-imports'],
+      'no-restricted-imports': ['error', { paths: [...IN_SOURCE['no-restricted-imports'][1].paths, ...STANDARD_STREAMS.imports] }],
       'no-restricted-syntax': ['error', ...IN_SOURCE['no-restricted-syntax'].slice(1),
         { selector: "MemberExpression[object.name='Date'][property.name!='parse']", message: ON_THE_CLOCK },
         { selector: "NewExpression[callee.name='Date'][arguments.length=0]", message: ON_THE_CLOCK },
@@ -248,18 +276,27 @@ export default [
     },
   },
   {
+    files: ['src/**/*.mjs', 'bin/**/*.mjs'],
+    ignores: ['src/process-io.mjs'],
+    rules: { 'no-restricted-properties': ['error', ...STANDARD_STREAMS.properties] },
+  },
+  {
+    files: ['bin/**/*.mjs', 'src/system-clock.mjs'],
+    rules: { 'no-restricted-imports': ['error', { paths: STANDARD_STREAMS.imports }] },
+  },
+  {
     files: ['test/**/*.mjs'],
     ignores: ['test/support/values/watchdog.mjs'],
     rules: testRules(importing(CASES)),
   },
   {
     files: ['test/**/*.mjs'],
-    ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', 'test/**/*.flow.mjs', ...TIME_BY_DESIGN, 'test/support/places/run-board.mjs', 'test/support/places/local/forwarder-liveness.mjs'],
+    ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', 'test/**/*.flow.mjs', ...TIME_BY_DESIGN, ...ON_A_CLOCK_OF_THE_CASE, 'test/support/places/run-board.mjs', 'test/support/places/local/forwarder-liveness.mjs', ...STOPS_A_COMMAND],
     rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
   {
     files: ['test/support/values/**/*.mjs'],
-    ignores: TIME_BY_DESIGN,
+    ignores: [...TIME_BY_DESIGN, ...ON_A_CLOCK_OF_THE_CASE],
     rules: testRules(IN_TESTS, importing(CASES), refusingSyntax(...CLOCK_METHODS_IN_TESTS), STAYS_IN_PROCESS_RULES),
   },
   {
@@ -267,7 +304,7 @@ export default [
     rules: testRules(WATCHDOG_STAYS_IN_PROCESS_RULES),
   },
   {
-    files: ['test/**/*.test.mjs'],
+    files: ['test/**/*.test.mjs', ...ON_A_CLOCK_OF_THE_CASE],
     rules: testRules(IN_TESTS, importing(CASES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS), STAYS_IN_PROCESS_RULES),
   },
   {
@@ -285,6 +322,15 @@ export default [
      */
     files: ['test/watchdog.integration.mjs'],
     rules: testRules(IN_TESTS, importing(CASES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS)),
+  },
+  {
+    /*
+     * A file that stops a board command's process changes the built-in file functions that process
+     * imports, which only `syncBuiltinESMExports` from `node:module` carries to the imports already
+     * made; it reads no clock.
+     */
+    files: STOPS_A_COMMAND,
+    rules: testRules(IN_TESTS_BUT_MODULE, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
   {
     files: ['test/support/places/local/forwarder-liveness.mjs'],

@@ -10,6 +10,7 @@ import { BoardRefusal } from '../refusal.mjs';
  * member's.
  */
 const END = '=';
+const REVOKING = `${END}.revoking`;
 
 const tokens = (member) => member.toSubjectTokens();
 const digest = (member) => createHash('sha256').update(member.toString()).digest('hex').slice(0, 40);
@@ -28,28 +29,34 @@ const stars = (length) => '*.'.repeat(length);
  * records of messages to it, and of messages from each member it may read. Beside them the
  * forwarder keeps, by id, `board.id.<id>`, the message's address, for itself alone, so a member
  * learns nothing of a message it may not read, not even that its id is on the board; and, by the
- * request they answer, `board.refused.<owner>.=.<request name>`. A member writes nothing there: its requests
+ * request they answer, `board.refused.<owner>.=.<request name>`. `board.form` is the board's first record, which names
+ * the form of the others (`form.mjs`). A member writes nothing there: its requests
  * go to its own slots, `req.<digest of the member>.<slot>`, named by a digest so a member's grants
  * can name each of its slots and stay one size whatever the length of its id.
  *
  * - `post`, `fact(kind, address)`, `id`, `refused(owner, name)`, `request(owner, slot)`:
  *   single subjects.
- * - `parsePost(subject)`, `parseAddress(text)`: what they name, read back.
+ * - `form`: the one subject that names the form of the board's records.
+ * - `parsePost(subject)`, `parseFact(subject)`, `parseAddress(text)`: what they name, read back, a fact's with its `kind`.
  * - `postsTo`, `factsTo`, `postsFrom(from, length)`, `factsFrom(from, length)`: the filters of the
  *   records of messages to one member, and of one sender's messages to every recipient whose id has
  *   `length` segments; `=` is never a segment or an id, so another length never matches.
  *   `withId(filter, id)` narrows one of those post or fact filters to one message id.
  * - `requestsOf(member)`, `refusalsOf(member)`: a member's slots, and the refusals of its requests.
- * - `memberKey(member)`: a member's key in the `presence`, `receivers` and `wakes` buckets.
+ * - `memberKey(member)`: a member's key in the `presence` and `wakes` buckets.
  * - `unreadOf(member)`: a member's entries in the `unread` bucket, keyed by their message's address.
  * - `issued(member, user)`, `issuedTo(member)`: the installation's record of the user keys issued to
- *   a member, in the `issued` bucket; `issuedMember(key)` reads the member back from such a key.
+ *   a member, in the `issued` bucket; `issuedMember(key)` reads the member back from such a key, and
+ *   gives undefined for `revoking`.
+ * - `revoking`: the key of the `issued` bucket that names the run whose turn it is to revoke
+ *   (`revocation-turn.mjs`). It begins with the token no member's does, so it is no member's key.
  * - `listener(member)`: the name of the member's durable listener, which its permissions bind to it.
  * - `views(member)`: the names of the consumers a member may make for a listing or a follow, `VIEWS`
  *   of them, which its permissions bind to it; each is used by one listing at a time.
  * - `inboxPrefix(member)`: the prefix of the subjects replies and deliveries to the member reach it on.
  */
 export const SUBJECTS = Object.freeze({
+  form: 'board.form',
   post: (address) => `board.post.${addressText(address)}`,
   fact: (kind, address) => `board.fact.${kind}.${addressText(address)}`,
   id: (id) => `board.id.${id}`,
@@ -58,6 +65,10 @@ export const SUBJECTS = Object.freeze({
   parsePost: (subject) => {
     if (typeof subject !== 'string' || !subject.startsWith('board.post.')) throw notA('post subject', subject);
     return parseAddress(subject.slice('board.post.'.length), 'post subject');
+  },
+  parseFact: (subject) => {
+    const [, kind, address] = /^board\.fact\.([^.]+)\.(.*)$/.exec(subject) ?? [];
+    return { kind, ...parseAddress(address, 'fact subject') };
   },
   parseAddress: (text) => parseAddress(text, 'message address'),
   postsTo: (member) => `board.post.${tokens(member)}.${END}.>`,
@@ -71,7 +82,8 @@ export const SUBJECTS = Object.freeze({
   unreadOf: (member) => `${tokens(member)}.${END}.>`,
   issued: (member, user) => `${tokens(member)}.${END}.${user}`,
   issuedTo: (member) => `${tokens(member)}.${END}.*`,
-  issuedMember: (key) => MemberId.fromSubjectTokens(key.split(`.${END}.`)[0]),
+  revoking: REVOKING,
+  issuedMember: (key) => (key === REVOKING ? undefined : MemberId.fromSubjectTokens(key.split(`.${END}.`)[0])),
   listener: (member) => `listener-${digest(member)}`,
   views: (member) => Array.from({ length: VIEWS }, (_, index) => `view-${digest(member)}-${index}`),
   inboxPrefix: (member) => `_INBOX.${tokens(member)}.${END}`,

@@ -1,0 +1,15 @@
+{
+  "recorded": "Claude Code 2.1.356, T11's measurement: the StopFailure hook's standard input as the scripted model refused a turn with status 400, the test's folder written as /tmp/case",
+  "event": {
+    "session_id": "f1d38cef-4c9c-41cf-a90a-9877cf8704c8",
+    "transcript_path": "/tmp/case/home/.claude/projects/-tmp-case-workspace/f1d38cef-4c9c-41cf-a90a-9877cf8704c8.jsonl",
+    "cwd": "/tmp/case/workspace",
+    "prompt_id": "9a679773-3cfb-4c69-925b-8df2e3416b79",
+    "effort": { "level": "high" },
+    "model": "scripted",
+    "context_window": { "context_window_size": 1000000 },
+    "hook_event_name": "StopFailure",
+    "error": "unknown",
+    "last_assistant_message": "API Error: 400 the scripted model refuses this request"
+  }
+}

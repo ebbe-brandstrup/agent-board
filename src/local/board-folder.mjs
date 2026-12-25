@@ -10,28 +10,60 @@ const STATE = '.state';
 /**
  * Where everything of one local board lives inside its folder:
  *
- * - `record.sqlite`: the board's record, which only the forwarder writes and every member reads.
- * - `forwarders`: one record per running forwarder, each saying until when it runs, written by that forwarder alone.
+ * - `form`: the form of everything the board keeps in the folder (`BOARD_FORM` in `board-form.mjs`),
+ *   written once, when the board is made, before anything else of it (`folder-form.mjs`).
+ * - `record.sqlite`: the board's record, which only the forwarder opens.
+ * - `views`: what the forwarder publishes from the record for members to read in its place
+ *   (`publication.mjs`): under `commits`, one file per publication holding the posts and facts it
+ *   covers; under `messages`, a link for each record, named by its message and kind, saying where
+ *   in a commit file it sits; under `members`, one nested folder per member id segment, holding the
+ *   member's heads, the refusals of its requests and its pages of each source of its records; the
+ *   publication mark, `published`, written before the record's file holds anything, so a record with
+ *   no mark has lost it; and `.staging`, where the forwarder writes each view before it is put in place.
+ * - `forwarders`: the board's forwarder lease (`forwarderLease`), one record saying which forwarder holds the board and
+ *   until when, written by whichever forwarder claims, renews or releases it.
  * - `grants`: the grants tables, written by whoever runs the forwarder.
  * - under `members`, one nested folder per member id segment, holding the member's outbox and its
- *   state (its heartbeat, its armed receiver and its wake record), which only
- *   that member writes.
+ *   state (its record and its wake record, each kept as `owned-record.mjs` keeps a record), which only that
+ *   member writes.
+ *
+ * `boardData` names what in the folder holds what the board keeps, each a file, or a folder once it
+ * holds anything: the record, the views, the forwarder lease and the members' folders. A folder that
+ * holds none of them holds no board, whatever else is in it, such as grants tables, logs or empty
+ * folders, which a person writes or a board's maker makes before it holds anything.
  *
  * @param {string} root the board folder
  */
 export function boardFolder(root) {
   const memberFolder = (member, ...names) => path.join(root, 'members', ...member.toPath(), ...names);
+  const views = path.join(root, 'views');
+  const memberViews = (member, ...names) => path.join(views, 'members', ...member.toPath(), ...names);
+  const record = path.join(root, 'record.sqlite');
+  const forwarderLease = path.join(root, 'forwarders', 'lease');
+  const members = path.join(root, 'members');
   return Object.freeze({
     root,
-    record: path.join(root, 'record.sqlite'),
+    form: path.join(root, 'form'),
+    record,
     grants: path.join(root, 'grants'),
-    members: path.join(root, 'members'),
+    members,
     forwarders: path.join(root, 'forwarders'),
+    forwarderLease,
+    boardData: Object.freeze([record, views, forwarderLease, members]),
     outbox: (member) => memberFolder(member, OUTBOX),
     state: (member) => memberFolder(member, STATE),
-    heartbeat: (member) => memberFolder(member, STATE, 'heartbeat.json'),
-    receiver: (member) => memberFolder(member, STATE, 'receiver.json'),
-    wakes: (member) => memberFolder(member, STATE, 'wakes.sqlite'),
+    memberRecord: (member) => memberFolder(member, STATE, 'member'),
+    wakes: (member) => memberFolder(member, STATE, 'wakes'),
+    views: Object.freeze({
+      root: views,
+      staging: path.join(views, '.staging'),
+      mark: path.join(views, 'published'),
+      commit: (number) => path.join(views, 'commits', String(number)),
+      links: path.join(views, 'messages'),
+      heads: (member) => memberViews(member, '.heads'),
+      refusal: (member, request) => memberViews(member, '.refusals', request),
+      source: ({ records, of, member }) => memberViews(member, `.${records}-${of}`),
+    }),
   });
 }
 

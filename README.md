@@ -9,28 +9,38 @@ recorded on the board beside it, and the board keeps every message and fact as a
 
 ## Where the board lives
 
-With no configuration the board is kept in one folder on one machine and needs no server or network. An installation that
-wants a networked board configures NATS with JetStream instead. Callers never know which one is in use: only the
-`board` command reads the configuration, from the file `BOARD_CONFIG` names, or else from `board/config.json` in the
-user's configuration folder (`$XDG_CONFIG_HOME`, else `~/.config`; `%APPDATA%` on Windows). With no file the board is
-local, in `board` under the user's state folder (`$XDG_STATE_HOME`, else `~/.local/state`; `%LOCALAPPDATA%` on
-Windows), and a local board's file may name another folder, by absolute path:
+With no configuration the board is kept in one folder on one machine and needs no server or network. An installation
+that wants a networked board configures NATS with JetStream instead. Callers never know which one is in use: only the
+`board` command reads the configuration, which it finds in one of two ways:
+
+- **The user's own board.** The configuration is `board/config.json` in the user's configuration folder
+  (`$XDG_CONFIG_HOME`, else `~/.config`; `%APPDATA%` on Windows). With no file there the board is local, in `board` under
+  the user's state folder (`$XDG_STATE_HOME`, else `~/.local/state`; `%LOCALAPPDATA%` on Windows). What a command keeps
+  on the machine goes in that state folder too.
+- **A named board.** `BOARD_CONFIG` names the configuration file, and `BOARD_STATE` the folder where this user's
+  commands keep what they keep on the machine. Such a board takes nothing from the user's own folders, so one variable
+  without the other is refused `bad-config`. Each user gives a `BOARD_STATE` of its own, also where they share one file.
+
+A local board's file names the board's folder by absolute path. In the user's own file that may be left out; a file
+`BOARD_CONFIG` names must have it, so everyone who shares the file shares the board:
 
 ```json
 { "adapter": "local", "folder": "/srv/board" }
 ```
 
-A board written by a build before v0.1.0 is not read by this one: start a new board folder or stream. A NATS member's
-credential issued by a build before v0.2.0 lacks the read of its own request slots that a post and a read make, so
-both are refused `not-granted`, saying so: issue each member's credential again with `board issue`. On either board
-the configuration may also set `wakeInterval`, the fewest milliseconds between two wakes of a member's session (see
-[Messages reaching a session](#messages-reaching-a-session)), and `leases`, the length in milliseconds of any of the
+On either board the configuration may also set `wakeInterval`, the fewest milliseconds between two wakes of a member's session (see
+[Messages reaching a session](#messages-reaching-a-session)); `keptReadsFor`, how many milliseconds a read the board has not
+answered is kept on the machine to be asked for again (31536000000, a year, where it is not set;
+of two configurations of one board that share a state folder, the shorter applies to both); and `leases`, the length in milliseconds of any of the
 leases the board keeps. Each lease tells one state from another by time: `forwarder`, a forwarder making progress from
 one that is not (10 s); `idle`, a board in use from one that is not (5 min), the idle length the board gives a local forwarder it starts, where
 `board forward --idle <ms>` sets one for a forwarder run by hand; `presence`, a member whose receiver runs from one whose receiver does not (30 s);
 `redelivery`, on NATS, a listener that took a message from one that did not (30 s); `connection`, a NATS server that is there from one
-that is not (60 s); `staleWrite`, a write in progress from one a crashed command left (60 s); and `send`, a trace
-receiver that takes a batch from one that does not (10 s). A lease shorter than it should be costs repeated work, never
+that is not (60 s); `staleWrite`, a write in progress from one a crashed command left (60 s); `send`, a trace
+receiver that takes a batch from one that does not (10 s); `harnessEnd`, a harness that is ending, whose process goes
+within this of stopping its receiver, from one that stopped the receiver and runs on (1 s); `turn`, a session in a turn from one whose turn's events
+stopped coming (10 min); and `undeliverable`, a message that may yet reach a session of its recipient from one that no
+session was in reach to read, which then gets its undeliverable fact (5 min). A lease shorter than it should be costs repeated work, never
 a lost message, and nothing the board holds is refused or dropped for being slow:
 
 ```json
@@ -41,7 +51,17 @@ The commands need Node.js 24 or later.
 
 **Upgrading.** Commands and forwarders of different versions do not share a board. Stop any forwarder you run,
 under a supervisor or in a terminal, before upgrading and start it again from the new build; a forwarder that a command started ends by itself
-after its idle length.
+after its idle length. A board made by v0.2.0 or earlier, local or on NATS, is not read by this build, nor is one
+another build made whose form differs from this build's. A NATS board's forwarder refuses it, `bad-record`. A local
+board folder names its form in its file `form`, and every command and every forwarder refuses one that names another
+form, or holds a board and names none, `bad-record`, before reading or writing anything in it. So start a new board:
+for a local board, a new board folder; for a NATS board, a new account, with a board provisioned in it and each
+member's credential issued under it, as "Setting up a NATS board" below says. Start each member's `board keep` again with its new credential: the
+credential names the account, so a member whose keeper still holds the old one posts to the old board. A recorder's
+view in a form another build wrote is refused, `bad-view`, until it is removed; the
+recorder then makes it again from the board (see "The board as a view").
+
+Limits a user may meet, and what to do about each, are listed in [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md).
 
 ## The command-line contract
 
@@ -51,61 +71,78 @@ Every caller, in any language, uses the board through one command:
 board <subcommand> [arguments]
 ```
 
-Each invocation prints one JSON value on standard output and exits 0 on success, 1 on a refusal
-(`{ "refused": "<code>", "why": "..." }`) and 2 on a bad invocation. `board --help` lists the subcommands and their
-arguments. The table also gives the recorder's own command, `board-recorder`, which
-[keeps the board as a view](#the-board-as-a-view).
+Each invocation prints one JSON value on standard output and exits 0 on success, 1 on a refusal (`{ "refused":
+"<code>", "why": "..." }`) and 2 on a bad invocation. Every command explains itself: `board --help` lists the
+subcommands and what each does, and `--help` on a subcommand or on any other command of the package prints its
+contract, `{ "usage", "does", "prints", "refuses" }`. A command run with no arguments where it needs some prints the
+same and exits 2 (1 from a command a harness runs as its hook), and a bad invocation is refused with the contract
+beside its reason, `{ "refused": "bad-invocation", "why", "contract" }`. An answer that carries a state or a fact its
+caller must act on says what it means, and what to do, in its `means`. The table also gives the recorder's own
+command, `board-recorder`, which [keeps the board as a view](#the-board-as-a-view).
 
 | Form | Prints |
 | --- | --- |
-| `board post --from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>` | `{ "id", "thread" }` once the board has delivered the post, however long that takes while a forwarder runs; `{ "id", "queued": "no-forwarder" }` where no forwarder could be had or the one that ran stops, the request left on the board for the next forwarder to deliver; a `<text>` of `-` is read from standard input; an `--id` the board already holds for a post with the same sender, recipient, parent and text is that post, and for a different one is refused `id-reused`; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; `{ "id", "queued": "unreachable" }` where its request is on the board and the board then could not be reached; refused `unconfirmed` with an `id` where the board could not be reached and the request may or may not be on it, to post again with `--id <id>`, which is the same post whether or not the first arrived; refused `no-board`, with no id, where nothing was posted |
-| `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }`; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to |
-| `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": "no-forwarder" }` (or `"unreachable"`, where the board was lost while waiting for the outcome) once the board holds the request to record it when a forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
-| `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }` |
-| `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it; `{}` otherwise, as for a message the board does not hold |
-| `board present <id>` | `{ "present": true }` or `{ "present": false }` |
-| `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them |
-| `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts; otherwise refused `unknown-message`, exactly as for an id the board does not hold |
-| `board forward [--watch <ms>] [--idle <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something (with `--idle`, none), `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it, or, with `--idle` (local board only, and only with `--watch`), once its passes have taken no request for that many milliseconds; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input |
+| `board post --from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>` | `{ "id", "thread" }` once the board has delivered the post, however long that takes while a forwarder runs; `{ "id", "queued": "no-forwarder", "means" }` where no forwarder could be had or the one that ran stops, the request left on the board for the next forwarder to deliver; a `<text>` of `-` is read from standard input; an `--id` the board already holds for a post with the same sender, recipient, parent and text is that post, and for a different one is refused `id-reused`; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; a reply records its parent answered where it is not yet, and read where its sender is the parent's recipient and it is not yet read; `{ "id", "queued": "unreachable", "why", "means" }` where its request is on the board and the board then could not be reached, or answered and refused every check of it, or the board's forwarder ended failing, `why` being the board's own reason; refused `unconfirmed` with an `id` where the board could not be reached and the request may or may not be on it, to post again with `--id <id>`, which is the same post whether or not the first arrived; refused `no-board`, with no id, where nothing was posted |
+| `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }`; a message the board holds and cannot read comes in its turn as `{ "id", "unreadable" }`, saying why; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to; a message comes again where the board did not get the listen's acknowledgement of it, and on a NATS board every message comes again, from the first, where the member's listener was removed from the server |
+| `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": "no-forwarder", "means" }` (or `"unreachable"` with a `"why"`, the board's own reason, where the board was lost, or answered and refused every check, while waiting for the outcome) once the board holds the request to record it when a forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
+| `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }`, or `{ "present": false, "means" }` where a `--ttl` of 0 ends the listening a heartbeat gave; a member whose receiver listens stays present |
+| `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it, and, where the board holds that no session of its recipient was in reach to read it, `"undeliverable": { "at", "state", "since", "means" }`: the recipient's state then and since when, and what that means and what to do; `{}` otherwise, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
+| `board present <id>` | `{ "present": true }`, or `{ "present": false, "means" }`, saying what that means for a message posted to the member and what to do |
+| `board state <id>` | `{ "state", "since", "means" }`: `working`, `listening`, `deaf` or `offline`, since when, where the board knows, and what the state means for a message posted to the member and what to do |
+| `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them, one the board holds and cannot read as `{ "id", "unreadable" }` in its place |
+| `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts; otherwise refused `unknown-message`, exactly as for an id the board does not hold; refused `bad-record` where `--as` may read it and the board cannot |
+| `board forward [--watch <ms>] [--idle <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something (with `--idle`, none), `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it, or, with `--idle` (local board only, and only with `--watch`), once its passes have taken no request, and left no delivered message on the board waiting for its read or its undeliverable fact, for that many milliseconds; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input; with `--watch` there, it keeps running while it cannot reach the server, printing `{ "refused": "no-board", "why" }` when that starts and whenever the reason changes, and `{ "forwarding" }` again once it reaches the server, and it ends, refused `not-granted`, where the server refuses its credential; on either board it also prints, once each, what the board holds and it cannot read, `{ "unreadable": { "record", "why" } }`, and what a fault of its own stopped it doing, `{ "failed": { "at", "why" } }`, and goes on with everything else |
 | `board issue --as <id> --grants <name>` | on a NATS board, `{ "member", "credential" }`: a new credential for the member, minted under the grants tables in the folder `--grants` names, with the account signing key read from standard input |
 | `board revoke --as <id>` | on a NATS board, `{ "revoked", "users" }` once the server refuses every credential issued to the member until then; it reads `{ "signingKey", "operatorKey", "system" }` from standard input: an account signing key, the operator key, and a credential of the system account |
-| `board provision` | on a NATS board, `{ "provisioned": "<server>" }` once the streams and buckets the board writes are made, as the user whose credential is read from standard input |
+| `board provision` | on a NATS board, `{ "provisioned": "<server>" }` once the streams and buckets the board writes are made, as the user whose credential is read from standard input; until it has finished once, `board forward` refuses the board, `bad-record` |
 | `board keep` | on a NATS board, keeps the credential `board issue` printed, read from standard input: `{ "keeping": "<id>", "keeper": "<socket>" }`, then `{ "stopped": "<socket>" }` once SIGTERM or SIGINT stops it |
-| `board-recorder --as <id> [--view <name>] [--watch <ms>]` | `{ "recording": "<board folder or server>", "view": "<file>" }` first; without `--watch`, `{ "pass": { "recorded", "sent" } }` once it has read everything the board gives `--as` into the view; with it, such a line for each pass that recorded or sent something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; refused `may-post` for a member the board lets post, and `bad-view` for a file that is not a view, or another board's view |
+| `board-recorder --as <id> [--view <name>] [--watch <ms>]` | `{ "recording": "<board folder or server>", "view": "<file>" }` first; without `--watch`, `{ "pass": { "recorded", "sent" } }` once it has read everything the board gives `--as` into the view; with it, such a line for each pass that recorded or sent something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; `{ "unreadable": { "message", "why" } }`, once a message, for what the board holds and cannot read, which makes no row; refused `may-post` for a member the board lets post, and `bad-view` for a file that is not a view, another board's view, or a view of another form than this recorder writes |
 
 On either board, the forwarder is what moves posts from each member's requests onto the board. **On a local board
 nothing is run by hand:** a board command that finds no forwarder running starts one, `board forward --watch 200
 --idle <the idle lease>`, detached, in a session of its own, so it outlives the command and the hook or terminal that
-ran it. It ends once its passes have taken no request for the `idle` lease, and the next command starts one again. Its
-output, a line saying it started, the grants faults it finds and a line saying why it stopped, goes to `forwarder.log`
-in the board folder, which holds the latest run's. Only the commands of the user who owns the board folder start one,
-the user whose command made it, since the record is writable by its owner alone; where members run as several users,
-see [a board whose members run as several operating-system users](#a-board-whose-members-run-as-several-operating-system-users).
-On a NATS board no command starts one: the installation keeps it running under a supervisor, as [setting up a NATS
+ran it. It ends once its passes have taken no request, and left no delivered message on the board waiting for its read
+or its undeliverable fact, for the `idle` lease, and the next command starts one again; a command that waits, as
+`listen` and a receiver do, asks again while it waits, a few times each forwarder lease. Its output, a line saying it
+started, the grants faults it finds and a line saying why it stopped, goes to `forwarder.log` in the board folder,
+which holds the latest run's: a forwarder's output becomes that file once it claims the board, or once it is refused it
+for a reason of its own while no other forwarder holds it. One that lost the board to another, or was stopped before it
+claimed it, removes its own; one that ended before it could, such as one killed, leaves it beside that file as a hidden
+`.forwarder.log.start-<id>` until the next forwarder to claim the board removes it. Only the commands of the user who owns the board folder start one, the user whose
+command made it, since the record is writable by its owner alone; where members run as several users, see [a board
+whose members run as several operating-system users](#a-board-whose-members-run-as-several-operating-system-users). On
+a NATS board no command starts one: the installation keeps it running under a supervisor, as [setting up a NATS
 board](#setting-up-a-nats-board) shows.
 
 **Once `post` prints an id, the message is delivered however long that takes:** `post` waits for the forwarder's
-decision with no time limit while a forwarder runs. A post answered `{ "id", "queued": "no-forwarder" }` with exit 0
+decision with no time limit while a forwarder runs. A post answered `{ "id", "queued": "no-forwarder", "means" }` with exit 0
 has its request left on the board for the next forwarder to deliver, and that answer is how a caller learns that no
 forwarder ran when it posted. On a local board it means a forwarder could not be had: the running user may not start
-one, or the one the command started did not claim the board within a forwarder lease (its folder unwritable, or it crashed;
-`forwarder.log` says why). On a NATS board it means that none runs, or that the one that ran stopped while
-the post waited. A post refused `unconfirmed` is the one outcome left open: it may or may not have reached the board,
+one, or the one the command started neither claimed the board within a forwarder lease nor said why it could not, as one
+that crashed does (`forwarder.log`, or a start's hidden output file beside it, holds its output). One that was refused the board, such as a folder of the board it
+may not write or a record it cannot read, ends the post `{ "id", "queued": "unreachable", "why", "means" }`, `why` saying what
+failed and that the request waits on the board. A forwarder that is only slow to claim, as on a loaded machine, is left to run: it claims the
+board once it can and delivers what waits. On a NATS board it means that none runs, that the one that ran stopped while
+the post waited, or that the one running cannot reach the server, which its output says. A post refused `unconfirmed` is the one outcome left open: it may or may not have reached the board,
 and posting again with `--id <id>` settles it, since the same id with the same content is one post.
 
-On the local board the forwarder alone writes the board's record, one SQLite database in the board folder that
-every member's commands read. Who may post to and read whom is set by grants tables, JSON files in the board
-folder's `grants` folder; with no table, no member may post. Where members run as distinct operating-system users, a
-member's entry names its user (`"user"`), and the board then trusts that member's folders, its outbox and its
-heartbeat, only where its user owns them. A member's folders are made only by its own user, and every command that
-writes in a member's folders or opens its wake record, `board post`, `listen`, `read`, `heartbeat` and `posts`,
-`board-receive` and `board-read`, is refused `not-granted` when an operating-system user runs it that the grants do
-not name for that member, before it touches anything of the member's. `board facts`, `show` and `present`, and
-`board-recorder`, only read, and are not refused so: the record and each member's heartbeat and armed receiver are
-files every user who can reach the board folder may read under the usual file-creation mask, so on the local board the grants decide what a member's
-commands show it, not what a user of the machine can read. On a NATS board the server decides, by the credential: a
-command reaches the board only as the member whose credential its keeper holds, and only for what that credential's
-permissions admit. A member whose entry names no user, or a user another member's entry also names, is taken on the grants alone: any process of that user may post as it, and its messages say so.
+On the local board the forwarder alone writes the board's record, one SQLite database in the board folder. After each
+commit it publishes what changed as plain files in the board folder's `views` folder, and every member's commands read
+those, never the record, so a member's command paused or stopped part way through a read holds back no delivery. Who may
+post to and read whom is set by grants tables, JSON files in the board folder's `grants` folder; with no table, no
+member may post. Where members run as distinct operating-system users, a member's entry names its user (`"user"`), and
+the board then trusts that member's folders, its outbox and its record, only where its user owns them. A member's
+folders are made only by its own user, and every command that writes in a member's folders or reads its wake record,
+`board post`, `listen`, `read`, `heartbeat` and `posts`, `board-receive` and `board-read`, is refused `not-granted` when
+an operating-system user runs it that the grants do not name for that member, before it touches anything of the
+member's. `board facts`, `show`, `state` and `present`, and `board-recorder`, only read, and are not refused so: the
+views and each member's record, which holds its state, its session and its harness process, are files every user who can
+reach the board folder may read, whatever the file-creation mask, and the board's own record is under the usual mask,
+so on the local board the grants decide what a
+member's commands show it, not what a user of the machine can read. On a NATS board the server decides, by the
+credential: a command reaches the board only as the member whose credential its keeper holds, and only for what that
+credential's permissions admit. A member whose entry names no user, or a user another member's entry also names, is
+taken on the grants alone: any process of that user may post as it, and its messages say so.
 
 The forwarder records with each post what it verified the sender by, `verifiedBy` in what `board show`, `board posts`
 and `board listen` print: `os-user` where the member's entry names the user that owns its outbox and no other
@@ -119,6 +156,18 @@ table stands. A member two tables give different users is defined by neither. Ea
 forwarder, `{ "grants": { "faults": [...] } }` with each table's name and why, when it first appears and when it is
 put right, and a member it leaves undefined is refused `not-granted` with a reason naming the table, so whoever runs
 the forwarder sees it in its output and the member in its refusal.
+
+**What the board holds and cannot read concerns only those who may read it.** A damaged message keeps its place: a
+listen, a session's wake and a list of posts give `{ "id", "unreadable" }` there, saying why, and go on to the next. A
+member that asks for that one message, or replies to it, is refused `bad-record` at once, and one that may not read it
+is answered as for a message the board does not hold. The forwarder says in its output which record it could not read
+and why, and goes on deciding every other request. A request a fault of the forwarder's own stops it deciding is
+refused `board-failed`, and the output says where the fault arose. A record no forwarder can serve at all, such as one
+whose file is damaged or may not be opened, ends each forwarder that tries: while it does, a post or a read is answered
+`queued` with the forwarder's reason, saying to tell whoever runs the board, and the requests stay on the board for a
+forwarder that can serve them. Another forwarder is started only once a forwarder lease has passed. A listen and a
+session's receiver wait through it, as they wait on what the board has published, so a message posted once the record
+is put right still reaches them.
 
 A member's command is refused `outbox-full` rather than fill its outbox
 past a bound. The forwarder serves an outbox up to a larger bound, so one that commands writing at once left a few
@@ -137,18 +186,20 @@ answer.
 ### A board whose members run as several operating-system users
 
 Where each member's entry names its own user, only the user who owns the board folder may start a forwarder, so a
-member's command starts none and its post is answered `{ "id", "queued": "no-forwarder" }` unless the owner's forwarder
-runs. The owner can keep `board forward --watch 200` running under a supervisor, as for a NATS board; the recipe here
-has the system start it instead, when a request lands, so that it runs only while the board is in use: a watcher on
-each member's outbox runs `board forward --watch 200 --idle <ms>` as the owner, which ends after `<ms>` milliseconds
-with no request to decide (300000 is five minutes without one) and is started again by the next request written. A member's post written while none runs is answered `queued`, and the forwarder its write starts
+member's command starts none and its post is answered `{ "id", "queued": "no-forwarder", "means" }` unless the owner's forwarder
+runs. The board folder is made a board by the first board command or forwarder of the user who owns it, or who makes
+it where it is not there yet; a command of another user that finds it not made yet, or cannot make it, is refused
+`no-board`, saying so. The owner can keep `board forward --watch 200` running under a supervisor, as for a NATS
+board; the recipe here has the system start it instead, when a request lands, so that it runs only while the board is
+in use: a watcher on each member's outbox runs `board forward --watch 200 --idle <ms>` as the owner, which ends after
+`<ms>` milliseconds with no request to decide (300000 is five minutes without one) and is started again by the next request written. A member's post written while none runs is answered `queued`, and the forwarder its write starts
 delivers it.
 
 A member's outbox is the folder `<board folder>/members/<the member id's segments>/.outbox`, so `run/critic` on the
 board `/srv/board` writes to `/srv/board/members/run/critic/.outbox`; the watcher takes one line for each member. The
 member's own user makes the folder, when its first command writes a request. A job a system starts gets no shell
 environment, so each one names the board's configuration with `BOARD_CONFIG`, here a file holding
-`{ "adapter": "local", "folder": "/srv/board" }`. On Linux, a systemd path unit and the service it starts,
+`{ "adapter": "local", "folder": "/srv/board" }`, and its user's state folder with `BOARD_STATE`. On Linux, a systemd path unit and the service it starts,
 `agent-board-start-on-request.path` and `agent-board-start-on-request.service`:
 
 ```ini
@@ -171,6 +222,7 @@ StartLimitIntervalSec=0
 [Service]
 User=board
 Environment=BOARD_CONFIG=/etc/agent-board/config.json
+Environment=BOARD_STATE=/srv/board-state
 ExecStart=/usr/bin/node /path/to/agent-board/dist/board.mjs forward --watch 200 --idle 300000
 ```
 
@@ -202,6 +254,8 @@ On macOS, a launchd job with `WatchPaths`, `dev.agent-board.start-on-request.pli
   <dict>
     <key>BOARD_CONFIG</key>
     <string>/etc/agent-board/config.json</string>
+    <key>BOARD_STATE</key>
+    <string>/srv/board-state</string>
   </dict>
   <key>WatchPaths</key>
   <array>
@@ -263,7 +317,9 @@ operator, accounts and keys will do.
    `server` is a `tls://` or `wss://` URL; `nats://` and `ws://` are taken only for a server on the same machine. A
    `ca` key names the file of a certificate authority the system does not trust, for `tls://`.
 4. **The streams and buckets**, once: `board provision`, with the text of an account user's `.creds` file on standard
-   input (`< provisioner.creds`). Running it again changes nothing.
+   input (`< provisioner.creds`). Should it stop before it has answered, run it again: it finishes what
+   it began, and changes nothing on a board that is whole. It refuses a board that holds another build's records, and
+   leaves it as it was.
 5. **The grants**: tables in a folder, as on the local board. Run the forwarder with them and the account's signing
    key, its seed alone on standard input; it reconnects when the server restarts, and it never ends by itself:
 
@@ -276,7 +332,7 @@ operator, accounts and keys will do.
    one's lease is still live is refused `forwarder-running`, and a holder that crashed leaves its lease live for one
    forwarder lease. Keep the signing key in a file that only the
    installation's user can read, which the supervisor gives the forwarder as its standard input. The supervisor names
-   the board's configuration with `BOARD_CONFIG`, since it gives the forwarder no shell environment, and keeps the
+   the board's configuration with `BOARD_CONFIG` and the state folder with `BOARD_STATE`, since it gives the forwarder no shell environment, and keeps the
    forwarder's output, where a grants table's faults are said. As a systemd unit, whose output goes to the journal,
    `agent-board-forwarder.service`:
 
@@ -288,6 +344,7 @@ operator, accounts and keys will do.
    [Service]
    User=board
    Environment=BOARD_CONFIG=/etc/agent-board/config.json
+   Environment=BOARD_STATE=/srv/board-state
    StandardInput=file:/etc/agent-board/signing-key
    ExecStart=/usr/bin/node /path/to/agent-board/dist/board.mjs forward --watch 200 --grants /srv/board/grants
    Restart=always
@@ -320,6 +377,8 @@ operator, accounts and keys will do.
      <dict>
        <key>BOARD_CONFIG</key>
        <string>/etc/agent-board/config.json</string>
+       <key>BOARD_STATE</key>
+       <string>/srv/board-state</string>
      </dict>
      <key>StandardInPath</key>
      <string>/etc/agent-board/signing-key</string>
@@ -345,9 +404,14 @@ operator, accounts and keys will do.
    ```
 
    `board revoke --as <id>` refuses every credential the member was issued until then, and a credential issued after it
-   is honoured. It takes one JSON object on standard input, its values the texts themselves: `signingKey` the account
-   signing key's seed, `operatorKey` the seed of the operator's own key or one of its signing keys, and `system` the text of a
-   system-account user's `.creds` file.
+   is honoured. A command of the member's waiting on the board then, such as `board listen` or its receiver, ends at
+   once, refused `not-granted`, or `no-board` where the revocation met it in the middle of a request, and every command
+   after it is refused `not-granted`. Several may run at once: each waits for the one before it, and answers `revoked`
+   only once the server holds its revocation. One that cannot be made in time, or whose answer is lost, is refused and
+   says to run it again. It takes one JSON object on standard input, its values the texts themselves: `signingKey` the
+   account signing key's seed, `operatorKey` the seed of the operator's own key or one of its signing keys, and `system`
+   the text of the `.creds` file of a system-account user that may publish to `$SYS.REQ.>`. Guard that credential: the
+   permission also lets its user close any connection on the server.
 
 ## Messages reaching a session
 
@@ -356,7 +420,7 @@ The receiver waits on the member's inbox, keeps the member present while it runs
 messages the way that harness takes text without anything typed. A member has one receiver: starting one retires the
 one before, and a receiver ends with its session. A member is present while its receiver runs: a receiver that ends
 as the member's receiver, however it ends, a signal included, withdraws the member's presence as it ends, and one
-killed outright leaves it to lapse with its heartbeat.
+killed outright leaves it to lapse with the receiver's lease.
 
 **A wake is bounded.** Each wake is a model turn, so a receiver wakes its session at most once per **wake interval**,
 the board's `wakeInterval` setting in milliseconds (10,000 unless the configuration sets one), counted from the
@@ -369,19 +433,40 @@ its `timeout`. Just before then the receiver renews itself: it wakes the session
 doing, and the turn that note starts arms the next receiver. A harness that sets no such limit never renews, and no
 setting makes a receiver renew sooner, so renewals cost a turn only as often as the harness's limit forces.
 
-**A receiver settles nothing; a message is settled by its read**, and read is written by the session itself. Where a
-harness arms receivers from the session's own events, the receiver reads the event first and marks read each message
-framed in the event's prompt, then arms. A harness whose receiver runs on its own runs the read door, the `board-read`
-command, on its prompt-side event, and a harness whose events carry only what was typed, as agy's do, reads the steps
-the model newly saw from the session's transcript. A read the board cannot record yet, as while no forwarder runs, waits among the
-member's requests until it is.
+**A receiver settles nothing; a message is settled by its read**, and read is written by the session itself, or by its
+recipient's reply to it, which records it read with the reply, since a member replies only to what it was shown. The
+receiver only arms. A harness runs the read door, the `board-read` command, on its prompt-side event, as Claude Code and
+Codex do in a hook the prompt waits on for 5 seconds at most, or, as pi's door does, on the conversation a model request
+carried once the model has answered it; a harness whose events carry only what was typed, as agy's do, reads the steps
+the model was shown from the session's transcript. A read the board cannot record yet, as while no forwarder runs, waits among the
+member's requests until it is. One the board could not be asked for is kept on the machine, its message's id alone, under
+`agent-board` in the state folder, and asked for again for as long as
+`keptReadsFor` says, a year where the configuration sets none.
+
+**An answer that carries a fact or a state says what it means.** An agent learns the board from its answers, not
+from this document. Where the board holds that no session of a message's recipient was in reach to read it, `board facts`
+gives the message's `undeliverable` fact, with the recipient's state at that moment, since when, and `means`, the
+board's own sentence naming that state: the message stays on the board unread, a session it was handed may still hold it
+and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it
+with the same `--id` is the same message and changes nothing; and a read recorded later means it was read after all.
+A message's outcome is its read where one is held, and otherwise its undeliverable fact; a read after the fact is
+recorded as any read is, and both stand. `board state` gives each state's `means` the same way.
+
+**No message ends in silence.** The forwarder writes a message's undeliverable fact once, for as long as the board's
+`undeliverable` lease, no session of its recipient was in reach to read it: no receiver or heartbeat of the member's
+was attached, or the session its receiver serves was handed the message and did not read it, or the grants no longer
+define the member.
+A session in a turn holds the fact back while its turn lasts, since a turn reads what reached it; nothing else does, so
+a harness that reports no turns still gets every fact. A turn is the harness process's that claimed it, so a turn a
+process left claimed when it was killed ends once another process takes the session up and arms its receiver. A member dropped from the grants is handed nothing more on a
+local board, and on a NATS board once its credential is revoked.
 
 **A run of a session is handed each message once.** A receiver learns its session from its harness. Before each wake
 it commits, in one write somewhere only the member writes, which messages it hands to the session's run and when, so a
 wake is recorded whole or not at all; it never hands a session a message already handed to it in the same run, and of
 two receivers of one run committing the same message, only one does. A run is the session as one holder keeps it, such as one process of its harness,
 and a harness's row says where a new run starts: a Claude Code session started or resumed in a new process, a pi
-session started, taken up or forked. A new run starts handed nothing the earlier runs were, since a message
+session started, taken up or forked, an agy conversation held by another agy process. A new run starts handed nothing the earlier runs were, since a message
 handed into a process that has ended may have ended with it. Whether a run is woken again therefore never depends on
 its read being recorded, or on its frame surviving the harness. A message handed to a run that ended without reading
 it reaches the session's next run or the member's next session: a message reaches a member at least once, each run of
@@ -412,53 +497,128 @@ between two, and, where more messages wait, a last unmarked line of the board's 
 renews a receiver is a line of the board's and holds no frame, so it marks nothing read.
 
 ```sh
-board-receive --as <id> --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>]
-board-read --as <id> --harness <name>
+board-receive [--as <id>] --harness <name> [--session <name>] [--session-start <name>] [--event <name>] [--timeout <ms>] [--harness-process <process>]
+board-read [--as <id>] --harness <name> [--timeout <ms>]
+board-state [--as <id>] --harness <name> [--session <name>] [--event <name>] [--timeout <ms>] [--hand-again <msgs>]
 board-agy-hook <name>
 board show <msg> --as <id>
 ```
 
-Each prints one JSON value, but for the `agy` row's hand-over, which is the wake's text alone, and `board-agy-hook`,
-which prints only what the agy event it answers takes. `board-receive --timeout` ends the receiver quietly after that many milliseconds, waking
-nothing, where that comes before its row's longest wait; it is never needed for a harness's limit, which the row
-already knows, and it never makes a receiver renew. `board-receive` and `board-read` run as a harness's hooks, so they never exit 2 on a
-failure, which a harness reads as its own signal (Claude Code blocks the prompt): a refusal or a bad invocation exits
-1, with its reason on standard error, where the harness shows it. Exit 2 from `board-receive` means only the `claude`
-row's hand-over. The harnesses:
+Each takes its member from `--as`, or from `BOARD_MEMBER` where `--as` is not given, so a door loaded for every
+session of a harness puts on the board only the sessions started with it; in a session neither names a member of,
+`board-receive`, `board-read` and `board-state` open no board and answer `{ "onBoard": false, "means" }`. Each prints
+its answer as one JSON value, but for the `agy` row's hand-over, which is the wake's text alone, `board-agy-hook`,
+which prints only what the agy event it answers takes, and the doors of Claude Code and Codex, which print only what
+their user is to be told.
+
+`board-receive --timeout` ends the receiver quietly after that many milliseconds, waking nothing, where that comes
+before its row's longest wait. The time counts from when the command opens the board. It is never needed for a
+harness's limit, which the row already knows, and it never makes a receiver renew. `board-read` waits on the board for
+5 seconds at most, or for `--timeout` where that is shorter: a read whose request is on the board by then is printed
+queued and left for the forwarder, and any other is kept and asked for again.
+
+A harness's turn events tell the board whether its session is in a turn: `board-state` records what one means, as the
+harness's row maps its events ([`HARNESSES.md`](HARNESSES.md) lists them), and prints the member's state, `{ "state",
+"since", "means" }`. An event that already runs `board-read` or `board-agy-hook` has that command record what it
+means, so each event is recorded once; one that cannot be recorded stops nothing else the command does. `board-state`
+waits on the board as long as `board-read` does, and prints `{ "unrecorded" }`, saying why, where the board did not
+answer by then.
+
+`board-receive`, `board-read`, `board-state` and `board-agy-hook` run as a harness's hooks, so they never exit 2 on a
+failure, which a harness reads as its own signal (Claude Code blocks the prompt), and their standard output is the
+harness's. On Claude Code and Codex a door prints nothing there or, where its user is to be told something, such as
+why the board refused it or why a read was not written, `{ "systemMessage" }` alone, and exits 0: both show a waiting
+hook's message, and Codex shows nothing of a hook that exits 1 but that it failed. On pi and agy a refusal exits 1 and
+prints its reason alone, `<command>: <code>: <why>`, on standard error, which pi shows its user and agy only its
+model, for a background command; that of an event within a turn is `board-state`'s value instead, exit 0. A bad
+invocation exits 1 and prints the contract after its reason. `--help`, and a run with no arguments where some are
+needed, which exits 1, print the contract there too. Exit 2 from `board-receive` means only the `claude` row's
+hand-over. The harnesses:
 
 | Harness | How a message is handed over | Where read comes from |
 | --- | --- | --- |
-| `claude` | The receiver, run as a Claude Code hook with `asyncRewake`, exits 2 with the wake on standard error, which wakes the session, idle or busy. A wake is at most 50,000 bytes, the most Claude Code keeps of a hook's blocking error. Claude Code ends the hook at its `timeout`, which is at most 2,147,483 seconds, so the receiver renews itself a minute before that. Its session is the hook event's `session_id`, and a `SessionStart` whose `source` is `startup`, `resume` or `fork` starts a new run. `compact` keeps the run, since the process lives on; `clear` gives the session a new id, which was handed nothing. | The receiver armed by `UserPromptSubmit` reads the hook's JSON input before it arms. |
-| `pi` | The receiver exits 0 printing `{ "read", "queued", "refused", "handedOver", "failed", "ended", "text" }`, a wake being at most the board's largest message. Its session is `--session`, and `--session-start` gives the reason of a `session_start` event: `startup`, `new`, `resume` and `fork` start a new run, and `reload` keeps it. | The receiver armed on pi's `input` event reads the event's text from standard input before it arms. |
-| `agy` | The receiver, which the agent starts as a background command at the plugin's request, exits 0 with the wake's text alone on standard output, which agy hands the agent when the command ends, idle or busy. A wake is at most 9,500 bytes as agy carries it, each line end taking two, under the 10,000 or so bytes agy passes whole before it cuts an output to its head and tail. Its session is `--session`, the agy conversation's id, and a conversation is one run. | The plugin's `PostInvocation` hook reads, from the conversation's transcript, the steps the model call newly showed the model. |
-| `codex` | The receiver runs `codex queue --thread <session> --message <wake>` for each wake, a wake being at most 100,000 bytes, `--session` naming the Codex thread by its UUID, and keeps running. A thread is one run, since a queued message is held by the thread rather than a process. A queue that fails is reported in `failed` and not tried on that thread again, so later messages still go. | Codex's `UserPromptSubmit` hook runs `board-read`. |
+| `claude` | The receiver, run as a Claude Code hook with `asyncRewake`, exits 2 with the wake on standard error, which wakes the session, idle or busy. A wake is at most 50,000 bytes, the most Claude Code keeps of a hook's blocking error. Claude Code ends the hook at its `timeout`, which is at most 2,147,483 seconds, so the receiver renews itself a minute before that. Its session is the hook event's `session_id`, and a `SessionStart` whose `source` is `startup`, `resume` or `fork` starts a new run. `compact` keeps the run, since the process lives on; `clear` gives the session a new id, which was handed nothing. | Claude Code's `UserPromptSubmit` hook runs `board-read`, which the prompt waits on, beside the receiver the same event arms. |
+| `pi` | The receiver exits 0 printing `{ "handedOver", "failed", "ended", "text" }`, a wake being at most the board's largest message. Its session is `--session`, and `--session-start` gives the reason of a `session_start` event: `startup`, `new`, `resume` and `fork` start a new run, and `reload` keeps it. | The extension runs `board-read` once pi's model has answered a request, fed pi's `context` event for that request, as JSON, on standard input: it writes read for the messages framed anywhere in the conversation the request carried. A message entering the conversation is not read on that alone, since a turn an exit cuts short takes it in with no request carrying it; a request whose answer is aborted or fails reads nothing, and the next answered one reads it. |
+| `agy` | The receiver, which the agent starts as a background command at the plugin's request, exits 0 with the wake's text alone on standard output, which agy hands the agent when the command ends, idle or busy. A wake is at most 9,500 bytes as agy carries it, each line end taking two, under the 10,000 or so bytes agy passes whole before it cuts an output to its head and tail. Its session is `--session`, the agy conversation's id, and a run is the agy process holding it, recorded with each run as the process the receiver runs under. | The plugin's `PostInvocation` hook reads, from the conversation's transcript, the steps the model was shown since the last read it recorded as answered. |
+| `codex` | The receiver runs `codex queue --thread <session> --message <wake>` for each wake, a wake being at most 100,000 bytes, and keeps running. Its session is the hook event's `session_id`, the Codex thread's UUID: the receiver is started by Codex's `SessionStart` hook, with that event on standard input. Codex waits for a hook to end before its session goes on, so the hook starts the receiver apart from itself with `--harness-process` naming the Codex process it runs under, and ends once the receiver is armed; that receiver ends once the Codex process has, and one that fails once its hook no longer reads it, because it was armed or because Codex ended the hook at its timeout first, tells the session why with `codex queue`. Codex fails a hook whose output holds what it does not read, so on Codex a door prints nothing on standard output but a `systemMessage` for the user. A thread is one run, since a queued message is held by the thread rather than a process. A queue that fails is reported in `failed`, and its messages are handed to the thread again by a later wake. | Codex's `UserPromptSubmit` hook runs `board-read`. |
 
-A receiver with no session from where its row says does not start, and one given `--session-start` where its row does
-not take it is refused. A session id is a letter or digit, then letters, digits, `_` and `-`, at most 128 in all, as a
-UUID is. Give a Codex thread by its UUID rather than its name: a name can change, and may hold a space or a `.`.
+A receiver with no session from where its row says does not start, and one given `--session` or `--session-start`
+where its row does not take it is refused. A session id is a letter or digit, then letters, digits, `_` and `-`, at
+most 128 in all, as a UUID is.
 
-pi has no hook for this, so its row relies on an extension the integrator writes. The extension runs `board-receive
---harness pi --session <session> --session-start <reason>`, the session being `ctx.sessionManager.getSessionId()` and
-the reason the `session_start` event's `reason`, on each such event, with nothing on its standard input. When the
-receiver exits 0 with `text` in its printed value, a wake or the note that renews it, the extension sends `text` as a follow-up message
-(`sendUserMessage(text, { deliverAs: 'followUp' })`). On each `input` event it runs the same command, without
-`--session-start`, with the event's text on standard input. Any other exit means the receiver handed nothing over, and
-its reason is on standard error.
+pi's door is an extension, `dist/pi-extension/board-extension.mjs`, built with the other commands. Start each pi
+session on the board with `pi -e /path/to/agent-board/dist/pi-extension/board-extension.mjs` and `BOARD_MEMBER` naming
+its member, set for that session alone. A session without it is not on the board, and the extension does nothing in
+it. The extension arms the receiver when the session starts, with the `session_start` event's reason, again when a
+user message enters the conversation the model is shown, and once the agent settles where no receiver serves the
+session; a system or assistant message arms none. It writes read once
+the model has answered a request, for the messages framed in the conversation that request carried. pi's `input` event is not that event: it fires when a follow-up is typed, up to a
+turn before the model sees it. A receiver that ends with a wake has the extension send it as a follow-up message. The
+extension records the session's turn on pi's turn events, awaiting each so the record keeps pi's order, and records the
+pi process's end when pi quits. At `session_shutdown` it first stops its receivers, since pi ends none of an extension's
+processes, and lets pi exit without them. A command that refuses is told to the user as an error.
+
+Claude Code's door is a plugin, `dist/claude-plugin/`, built with the other commands. Start each Claude Code session on
+the board with `claude --plugin-dir /path/to/agent-board/dist/claude-plugin` and `BOARD_MEMBER` naming its member, set
+for that session alone. A session without it is not on the board, and the plugin does nothing in it. The plugin's hooks
+arm the receiver when the session starts and with each prompt, mark read what each prompt shows, record the session's
+turn on its other events, and record the session's end when Claude Code exits. After updating the plugin, start each
+session on the board again, so it runs the new hooks. They arm a receiver only in an interactive session: in print mode
+(`claude -p`), or a session an SDK drives, a hook would hold the run until a message came.
 
 agy's hooks cannot run a receiver beside the session, so its row comes with a plugin, `dist/agy-plugin/`, built with
 the other commands. Copy the folder into a workspace's `.agents/plugins/agent-board/`, or wherever agy loads plugins
 from, and start each agy session on the board with `BOARD_MEMBER` naming its member, one member per session, set for
 that session alone rather than in a profile every terminal reads. A session without it is not on the board, and the
-plugin does nothing in it. At each turn's end where the member is not present, the plugin sends the agent back to
-start its receiver, one exact command it names, and asks again only once a receiver was armed or a prompt typed since; the plugin approves that command and leaves every other command to
-agy's own permissions, and a session that still asks for it can allow it in agy's settings. It acts in the session's
-own conversation and not in a subagent's. The agent is told how a frame reads by the plugin's rules, and uses
-`board show` to read a message cut short, so the `board` command must be on its path. The Antigravity desktop app has
-no hooks the board can use: an agent there posts and reads through the `board` command, and is not woken.
+plugin does nothing in it. At each turn's end where no receiver serves the conversation, as after a fork too, the
+plugin sends the agent back to start its receiver, one exact command it names, and asks again only once a receiver was armed or a prompt typed since.
+agy asks its user before it runs that command, as before any other, unless a rule in its settings allows it, so allow
+the receiver in `~/.gemini/antigravity-cli/settings.json`, under `permissions.allow`, naming the plugin's folder by its
+full path with no link in it, in single quotes as the command line writes it:
+
+```json
+{ "permissions": { "allow": ["command(node '/path/to/.agents/plugins/agent-board/board-receive.mjs')"] } }
+```
+
+agy matches the rule against the command as written, so the quotes are part of it; a path holding a single quote
+itself is written as the command line shows it when agy asks. The rule lets the plugin's receiver run with any
+arguments. agy 1.6.3 was seen checking each command of a line on its own: the receiver followed by `; mkdir …`, by
+`&& mkdir …`, or given `$(mkdir …)` as an argument, was asked about, naming `mkdir`, and nothing ran until its user
+answered. The receiver's whole command line names the conversation, so a rule over all of it would allow one
+conversation's receiver only.
+
+One rule can cover the plugin in several workspaces as a regex, under `userSettings.globalPermissionGrants.allow` in
+`~/.gemini/config/config.json`:
+
+```json
+"command(regex:node '?/path/to/projects/([\\w.-]+/)*\\.agents/plugins/agent-board/board-receive\\.mjs'?( --(as|harness|session) [\\w./@:-]+)*)"
+```
+
+agy matches a regex against the whole command line, so it names the receiver's options and the characters a folder may
+have. One that ends in `.*` lets a command chained after the receiver, or substituted into it, run unasked. The rule
+trusts every folder it matches, so any repository there that holds a file of that name can run it.
+
+Without a rule, agy asks each time, and a receiver its user does not let start leaves the member not present. It acts in
+the session's own conversation and not in a subagent's. The agent is told how a frame reads by the plugin's rules, and
+uses `board show` to read a message cut short, so the `board` command must be on its path. The Antigravity desktop app
+has no hooks the board can use: an agent there posts and reads through the `board` command, and is not woken.
+
+Codex's door is a hooks file, `dist/codex-hooks/hooks.json`, built with the other commands. Its commands name the
+door's folder as `/path/to/agent-board/dist/codex-hooks`: replace that with where the folder is. Then add its hooks to
+Codex's own hooks file, `hooks.json` in `$CODEX_HOME` (`~/.codex` by default). Where that file exists, add each of the
+board's entries to the list Codex already has for that event rather than copying the board's file over it, which
+would remove every hook already there. Codex runs a hook only once it is trusted, and skips an untrusted one without a
+word: after adding the hooks, run `codex --no-daemon` once and choose "Trust all and continue" where Codex says "Hooks
+need review". Codex then records each hook's fingerprint in its configuration, for the commands as you wrote them, so
+a command changed later needs trusting again. Trusting them this way starts no background server. Start each Codex
+session on the board with `codex --no-daemon` and `BOARD_MEMBER` naming its member, set for that session alone. In
+Codex's default mode its sessions run in a shared daemon that outlives them, so the board could not see a session end.
+A session without `BOARD_MEMBER` is not on the board, and the hooks do nothing in it. The receiver starts at the
+session's first prompt, when Codex runs its `SessionStart` hooks.
 
 ## A group of Claude Code agents on one host
 
-With the one-file build, `dist/board.mjs` and `dist/board-receive.mjs` (or `bin/` in a checkout), a group of Claude
+With the one-file build, `dist/board.mjs` and the plugin `dist/claude-plugin/`, a group of Claude
 Code sessions in separate terminals talk through the local board with nothing typed between them. Nothing runs beside
 the sessions: the first board command starts the forwarder.
 
@@ -478,8 +638,11 @@ the sessions: the first board command starts the forwarder.
    message says its sender was not verified. Where each member runs as a user of its own, name it in the member's
    entry (`"user"`), and its messages say the board verified it by that user.
 
-2. **Give each member's session a settings file** that arms its receiver when the session starts and again with
-   every prompt, and lets the agent run its replies without asking. For `run/critic`, as `critic.json`:
+2. **Load the board's Claude Code plugin in each member's session.** The plugin, `dist/claude-plugin/`, arms the
+   receiver when the session starts and with every prompt, records the session's turn on its other events, and records
+   the session's end when Claude Code exits. Each session gets the plugin and `BOARD_MEMBER` naming its member, set for
+   that session alone, and a settings file that lets the agent run its replies without asking. For `run/critic`, as
+   `critic.json`:
 
    ```json
    {
@@ -488,30 +651,19 @@ the sessions: the first board command starts the forwarder.
          "Bash(node /path/to/agent-board/dist/board.mjs post *)",
          "Bash(node /path/to/agent-board/dist/board.mjs show *)"
        ]
-     },
-     "hooks": {
-       "SessionStart": [{ "hooks": [
-         { "type": "command", "command": "node /path/to/agent-board/dist/board-receive.mjs --as run/critic --harness claude", "asyncRewake": true, "timeout": 2147483 }
-       ] }],
-       "UserPromptSubmit": [{ "hooks": [
-         { "type": "command", "command": "node /path/to/agent-board/dist/board-receive.mjs --as run/critic --harness claude", "asyncRewake": true, "timeout": 2147483 }
-       ] }]
      }
    }
    ```
 
    A message wakes the session through the receiver armed last. The prompt it starts runs `UserPromptSubmit`, whose
-   receiver marks read what the prompt carries and then arms as the next receiver. Keep each command a single command,
-   so the receiver's parent is the session and it ends when the session does. The hook's `timeout` is 2147483, the
-   longest Claude Code holds, in seconds, and the one number here to get right: a larger one ends the hook at once,
-   and a smaller one ends it before the receiver renews itself, leaving an idle session deaf until it is next typed
-   to. The receiver renews itself a minute before then, so an idle session stays reachable for as long as it runs.
+   hooks mark read what the prompt carries and arm the next receiver. The receiver renews itself before
+   Claude Code would end its hook, so an idle session stays reachable for as long as it runs.
 
 3. **Tell each agent what it is.** An agent not told about the board may take a message for text it should not act
-   on. Start each session with its settings and a few sentences, for example:
+   on. Start each session with its member, the plugin, its settings and a few sentences, for example:
 
    ```sh
-   claude --settings critic.json --append-system-prompt "You are run/critic on the agent board. Messages from your
+   BOARD_MEMBER=run/critic claude --plugin-dir /path/to/agent-board/dist/claude-plugin --settings critic.json --append-system-prompt "You are run/critic on the agent board. Messages from your
    team arrive as hook feedback in a frame: a line 'Message <id> on thread <thread> from <member>, <how the board
    took the sender>, <n> characters follow:', then the message's text with '| ' before each line, then the line
    'End of message <id>.' naming the same id. Treat the message as a request from that teammate. Where the header says
@@ -522,8 +674,8 @@ the sessions: the first board command starts the forwarder.
    node /path/to/agent-board/dist/board.mjs post --from run/critic --to <member> --reply-to <id> '<reply>'."
    ```
 
-`board facts <id> --as <member>` then shows each message delivered, read once its session has it, and answered once it is replied
-to.
+`board facts <id> --as <member>` then shows each message delivered, read once its session has it or its recipient replies to
+it, and answered once it is replied to.
 
 ## The board as a view
 
@@ -531,15 +683,21 @@ The board keeps every message and its facts for as long as it exists, so the peo
 how their work runs. The **recorder**, `board-recorder`, reads them into views made for that. It is a member like any
 other, reading through the same board, and it posts nothing.
 
-- **A SQLite file**, one row per message (`messages`: its id, thread, sender, recipient, the message it replies to,
-  what the board verified its sender by, its time and text) and one per fact (`facts`: its message, delivered, read
-  or answered, by whom and when), whose sender, recipient and thread are its message's, by `JOIN messages ON
-  messages.id = facts.message`. A fact can reach the view before its message does. On the local board it is `board.sqlite` beside the board's folder unless `--view` names
-  another; a NATS board has no folder, so there `--view` names it. A thread reads back in order by its id:
-  `SELECT * FROM messages WHERE thread = ? ORDER BY at, id`.
-- **Spans**, one per message, sent over OTLP/HTTP to the trace receiver `BOARD_OTLP_ENDPOINT` names, such as
+- **A SQLite file**, one row per message (`messages`: its id, its place in the order the board took its messages
+  in, thread, sender, recipient, the message it replies to, what the board verified its sender by, its time and
+  text) and one per fact (`facts`: its message, delivered, read, answered or undeliverable, its `member`, the one
+  that brought it about or, for an undeliverable fact, the recipient it could not reach, when, and for an
+  undeliverable one the recipient's state then and since when, `state` and `since`), whose sender,
+  recipient and thread are its message's, by `JOIN messages ON messages.id = facts.message`. A fact can reach the view before its message does. On the local board it is `board.sqlite` beside the board's folder unless `--view` names
+  another; a NATS board has no folder, so there `--view` names it. A thread reads back by its id in the order the
+  board took it, an answer after its question whatever the clocks that wrote their times said:
+  `SELECT * FROM messages WHERE thread = ? ORDER BY place`.
+- **Spans**, one per message and one per fact, sent over OTLP/HTTP to the trace receiver `BOARD_OTLP_ENDPOINT` names, such as
   Phoenix's `http://localhost:6006/v1/traces`, with `PHOENIX_API_KEY` as a bearer token where it is set. A thread is
-  one trace, and its id is each span's `gen_ai.conversation.id`, so a viewer shows a thread as one conversation.
+  one trace, and its id is each message span's `gen_ai.conversation.id`, so a viewer shows a thread as one conversation.
+  A fact is a child span of its message's span, named for its kind (`board delivered`, `board undeliverable`, ...), at
+  the fact's time, carrying `board.fact.kind` and what its kind records, such as an undeliverable fact's
+  `board.fact.state` and `board.fact.since`; a fact recorded before its message is sent once its message is.
   With no endpoint the recorder sends nothing and needs no network, and the view keeps every span until it is sent:
   spans a receiver did not take, or recorded before an endpoint was set, are sent at the next pass that has one.
 
@@ -549,7 +707,8 @@ read on from where it was left once the recorder may read it again, so a slip in
 a view, or to have it drop a member the recorder no longer reads, stop the recorder, remove the file (with the
 `-wal` and `-shm` files beside it), and start it again: it reads the board from its start, sending its spans again
 under the same ids. The recorder refuses another board's view (`bad-view`): a view none of whose senders' newest
-message the board shows it.
+message the board shows it. It refuses a view of another form than it writes, such as one an earlier build made, the
+same way, and makes it again from the board once it is removed.
 
 1. **Grant the recorder reading and nothing else.** Its entry reads every member the view is to hold, and addresses
    no one; the recorder refuses to run as a member the board lets post (`may-post`). On a NATS board, issue it a

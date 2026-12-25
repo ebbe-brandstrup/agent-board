@@ -1,0 +1,8 @@
+{
+  "recorded": "pi 1.10.0, T9's recording probe: the session_shutdown of /reload in an interactive session, after which the pi process goes on, whole, from ~/.cache/agent-board-never-silent/probe/pi/t9/dumps/i1/002-session_shutdown.json; the session id is the extension context's",
+  "sessionId": "01a29b44-ed32-7466-b165-c72f02831411",
+  "event": {
+    "type": "session_shutdown",
+    "reason": "reload"
+  }
+}

@@ -1,7 +1,8 @@
 /**
  * The receiver's session: the process that started it, read when this module is evaluated. A
  * receiver's command imports this module first, so it is read before anything else the process
- * does, and as close to the receiver's start as JavaScript can.
+ * does, and as close to the receiver's start as JavaScript can. This module imports nothing, so
+ * nothing is evaluated before it.
  */
 const SESSION = process.ppid;
 
@@ -12,4 +13,9 @@ const SESSION = process.ppid;
  */
 export function sessionEnded() {
   return SESSION === 1 || process.ppid !== SESSION;
+}
+
+/** @returns {number} the process id of the receiver's session, its parent when it started */
+export function sessionProcessId() {
+  return SESSION;
 }

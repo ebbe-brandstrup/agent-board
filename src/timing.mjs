@@ -9,7 +9,7 @@ export const DEFAULT_LEASES = Object.freeze({
   forwarder: 10_000,
   /** A board in use from one that is not: the idle length the board gives a forwarder it starts; `board forward --idle` sets one for a run by hand. */
   idle: 300_000,
-  /** A member's heartbeat: a member whose receiver runs from one whose receiver does not. */
+  /** A member's waiter lease, as its receiver and `board heartbeat` renew it: a member that listens from one that does not. */
   presence: 30_000,
   /** A message handed to a NATS listener: a listener that took it from one that did not. */
   redelivery: 30_000,
@@ -19,6 +19,19 @@ export const DEFAULT_LEASES = Object.freeze({
   staleWrite: 60_000,
   /** A batch sent to a trace receiver: a receiver that takes it from one that does not. */
   send: 10_000,
+  /**
+   * A harness process, watched by a receiver asked to stop: a harness that is ending, which goes within
+   * this of signalling its receiver, from one that stopped the receiver and runs on.
+   */
+  harnessEnd: 1_000,
+  /** A member's turn claim, as each event of its turn renews it: a session in a turn from one whose turn's events stopped coming. */
+  turn: 600_000,
+  /**
+   * A message out of reach of every session of its recipient: one that may yet be handed over from one
+   * that gets its undeliverable fact. Longer than the gap between a wake and the turn that re-arms its
+   * receiver, and long enough that a person answering a held session usually comes first.
+   */
+  undeliverable: 300_000,
 });
 
 /**
@@ -34,21 +47,24 @@ const LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES
 const REFUSAL = { code: 'bad-config', what: "the board's leases" };
 
 /**
- * @typedef {Readonly<{ clock: import('./system-clock.mjs').Clock, leases: Readonly<Record<keyof typeof DEFAULT_LEASES, number>>, requestWait: number }>} Timing
- *   the clock everything reads, the length of each lease, and how long a NATS request waits for its
- *   answer before it is asked again (`REQUEST_WAIT_MS`)
+ * @typedef {Readonly<{ clock: import('./system-clock.mjs').Clock, leases: Readonly<Record<keyof typeof DEFAULT_LEASES, number>>, requestWait: number, deadline: number }>} Timing
+ *   the clock everything reads, the length of each lease, how long a NATS request waits for its
+ *   answer before it is asked again (`REQUEST_WAIT_MS`), and the deadline of the command the board
+ *   is opened for, on that clock, by which every wait the board makes for it ends: `Infinity` for a
+ *   command with no time limit
  */
 
 /**
  * @param {Record<string, number> | undefined} settings the lengths a configuration sets, `leases`
  * @param {import('./system-clock.mjs').Clock} clock
- * @returns {Timing} each lease at its setting, or its default where none is set, and the request
- *   wait at `REQUEST_WAIT_MS`
+ * @param {{ deadline?: number }} [command] the command's deadline on `clock`, where it has a time limit
+ * @returns {Timing} each lease at its setting, or its default where none is set, the request
+ *   wait at `REQUEST_WAIT_MS`, and the command's deadline, `Infinity` where none is given
  * @throws {BoardRefusal} `bad-config` for a lease that is unknown or not a whole number of
  *   milliseconds above 0
  */
-export function timingOf(settings, clock) {
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS });
+export function timingOf(settings, clock, { deadline = Infinity } = {}) {
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline });
 }
 
 /**

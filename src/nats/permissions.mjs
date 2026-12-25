@@ -10,9 +10,8 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  * The grants as one NATS user's permissions: what the server lets a member's credential publish and
  * subscribe to, closed by default.
  *
- * - **It writes only requests**, to its own slots, each named, and its own keys: its presence, armed
- *   receiver, wake record and unread entries. Every record of the board is the
- *   forwarder's to write.
+ * - **It writes only requests**, to its own slots, each named, and its own keys: its record, wake
+ *   record and unread entries. Every record of the board is the forwarder's to write.
  * - **It reads under its grants**, by direct get by subject: the records of messages to it, and of
  *   messages from itself and from each member it may read; the refusals of its own requests; and the
  *   forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
@@ -38,13 +37,10 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  */
 export function permissionsFor(grants, member) {
   refuseUnlessDefined(grants, member);
-  const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
   const key = SUBJECTS.memberKey(member);
-  const lengths = (members) => [...new Set(members.map((one) => one.segments.length))].sort((a, b) => a - b);
-  const readable = defined.filter((from) => mayRead(grants, member, from));
-  const addressedBy = (from) => lengths(defined.filter((to) => mayPost(grants, from, to)));
-  const postsFrom = readable.flatMap((from) => addressedBy(from).map((length) => SUBJECTS.postsFrom(from, length)));
-  const factsFrom = readable.flatMap((from) => addressedBy(from).map((length) => SUBJECTS.factsFrom(from, length)));
+  const sources = sourcesRead(grants, member);
+  const postsFrom = sources.map(({ from, length }) => SUBJECTS.postsFrom(from, length));
+  const factsFrom = sources.map(({ from, length }) => SUBJECTS.factsFrom(from, length));
   const listener = SUBJECTS.listener(member);
   const views = SUBJECTS.views(member);
   const ownKeys = (bucket) => `$KV.${bucket}.${key}.=.>`;
@@ -53,13 +49,12 @@ export function permissionsFor(grants, member) {
   const listings = [
     ...listed.map((filter) => [STREAM, filter]),
     [`KV_${BUCKETS.unread}`, ownKeys(BUCKETS.unread)],
-    [`KV_${BUCKETS.receivers}`, `$KV.${BUCKETS.receivers}.${key}`],
+    [`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`],
     [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`],
   ];
   const allow = [
     ...Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(member, slot)),
     `$KV.${BUCKETS.presence}.${key}`,
-    `$KV.${BUCKETS.receivers}.${key}`,
     `$KV.${BUCKETS.wakes}.${key}`,
     `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`,
     ...[...records, SUBJECTS.refusalsOf(member)].map((filter) => `${DIRECT}${filter}`),
@@ -76,11 +71,34 @@ export function permissionsFor(grants, member) {
   return { pub: { allow }, sub: { allow: [`${SUBJECTS.inboxPrefix(member)}.>`] } };
 }
 
+/** Whose messages a member may read, besides those to it: each such sender, with each length of the ids it may address. */
+function sourcesRead(grants, member) {
+  const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
+  const lengths = (members) => [...new Set(members.map((one) => one.segments.length))].sort((a, b) => a - b);
+  return defined.filter((from) => mayRead(grants, member, from))
+    .flatMap((from) => lengths(defined.filter((to) => mayPost(grants, from, to))).map((length) => ({ from, length })));
+}
+
+/**
+ * Every filter of posts the grants let a member read, which are those its credential may get by
+ * subject (`postFilters`) where it was issued under them.
+ *
+ * @param {import('../grants.mjs').Grants} grants
+ * @param {MemberId} member
+ * @returns {string[]} the posts to it alone, for a member the grants do not define
+ */
+export function postFiltersUnder(grants, member) {
+  return [SUBJECTS.postsTo(member), ...sourcesRead(grants, member).map(({ from, length }) => SUBJECTS.postsFrom(from, length))];
+}
+
 /**
  * The permissions of a forwarder, the installation's writer of the board: it reads every request and
- * removes each once decided, reads and writes the board's record, keeps its own record in
- * `forwarders`, and reads which members the installation issued credentials to in `issued`. It
- * makes no stream, and writes no member's keys.
+ * removes each once decided, reads and writes the board's record, from its leader where a message's
+ * place or a write just refused is asked about, keeps its own record in
+ * `forwarders`, and reads which members the installation issued credentials to in `issued`. To
+ * decide which messages no session was in reach to read, it reads the posts not yet read in `unread`, and
+ * each member's record in `presence` and wake record in `wakes`. It makes no stream, and writes no
+ * member's keys.
  *
  * @returns {{ pub: { allow: string[] }, sub: { allow: string[] } }}
  */
@@ -90,14 +108,14 @@ export function forwarderPermissions() {
       allow: [
         'board.>',
         `$KV.${BUCKETS.forwarders}.>`,
+        `${API}.STREAM.INFO.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}.>`,
-        `${API}.DIRECT.GET.${REQUESTS}`,
-        `${API}.DIRECT.GET.${REQUESTS}.>`,
         `${API}.STREAM.MSG.DELETE.${REQUESTS}`,
+        ...[STREAM, REQUESTS, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
+        `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}.>`,
-        `${API}.DIRECT.GET.KV_${BUCKETS.issued}`,
       ],
     },
     sub: { allow: ['_INBOX.>'] },
@@ -106,7 +124,7 @@ export function forwarderPermissions() {
 
 /**
  * The permissions of the installation's own doors, `board issue` and `board revoke`: the record of
- * the user keys issued to each member, and nothing of the board's.
+ * the user keys issued to each member, whose turn it is to revoke, and nothing of the board's.
  *
  * @returns {{ pub: { allow: string[] }, sub: { allow: string[] } }}
  */

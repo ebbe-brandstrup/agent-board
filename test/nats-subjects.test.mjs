@@ -74,3 +74,7 @@ test('a key of the issued bucket reads back as the member it was issued to, what
     assert.equal(SUBJECTS.issuedMember(SUBJECTS.issued(member, 'UABCDEF')).toString(), text);
   }
 });
+
+test("the key that names whose turn it is to revoke is read as no member's", () => {
+  assert.equal(SUBJECTS.issuedMember(SUBJECTS.revoking), undefined);
+});

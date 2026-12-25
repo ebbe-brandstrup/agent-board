@@ -2,15 +2,15 @@ import { describe, test, afterEach, eventually } from '../support/values/watchdo
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { newNatsBoard } from '../support/places/nats/board-factory.mjs';
-import { recordWatching, viewTablesIfBuilt } from '../support/places/recorder.mjs';
+import { recordWatching, viewTablesIfReadable } from '../support/places/recorder.mjs';
 import { scratchFolders } from '../support/places/scratch.mjs';
 import { GRANTS, MEMBERS, RECORDER_GRANTS } from '../support/values/members.mjs';
 
 const { builder, critic } = MEMBERS;
 const newScratch = scratchFolders('board-outage-');
 
-/** The ids of the messages a view holds; none while the recorder has not built it. */
-const idsIn = (view) => (viewTablesIfBuilt(view)?.messages ?? []).map(({ id }) => id);
+/** The ids of the messages a view holds; none while it cannot be read whole (`viewTablesIfReadable`). */
+const idsIn = (view) => (viewTablesIfReadable(view)?.messages ?? []).map(({ id }) => id);
 
 /** A server outage takes the server a board runs on, so the case runs on a server of its own. */
 describe('a server outage, on the NATS board', () => {

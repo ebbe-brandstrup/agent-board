@@ -1,30 +1,39 @@
-import { headers } from '@nats-io/nats-core';
 import { asPort } from '../adapter.mjs';
 import { refuseUnlessMayAddress } from '../addressing.mjs';
-import { noMessage, refuseUnlessRecipient } from '../forwarder/decisions.mjs';
-import { ASKS, parseRequest, postRequest, readRequest, serialiseRequest } from '../forwarder/requests.mjs';
-import { leaseSlice } from '../forwarder/liveness.mjs';
-import { answerOfPost, submitPost, submitRead, wroteNothing } from '../forwarder/submission.mjs';
-import { BoardId, requireBoardId } from '../ids.mjs';
+import { refuseUnlessRecipient } from '../forwarder/message-shown.mjs';
+import { ASKS, postRequest, readRequest } from '../forwarder/requests.mjs';
+import { answerOfPost, submitPost, submitRead } from '../forwarder/submission.mjs';
+import { BoardId } from '../ids.mjs';
 import { requireMemberId } from '../member-id.mjs';
-import { handedMessage, parseRecord } from '../records.mjs';
-import { isLive as isLease, leaseUntil } from '../lease.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
-import { asRefusal, BUCKETS, connectBoard, isLive, reconnecting } from './board-client.mjs';
-import { hasForwarder } from './forwarding.mjs';
+import { connectBoard } from './connect.mjs';
+import { reconnecting } from './reconnecting.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
-import { REQUEST_NAME_HEADER, REQUESTS, SLOTS, STREAM } from './layout.mjs';
-import { postFilters, readableFilters } from './permissions.mjs';
+import { STREAM } from './layout.mjs';
+import { requestsOf } from './request-slots.mjs';
+import { factsRead, handedItem } from '../unreadable.mjs';
+import { isHeldAt, itemOf, postAt, readableMessage, shownMessage } from './messages.mjs';
+import { readableFilters } from './permissions.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { unreadOf } from './unread.mjs';
-import { lastWakeOf, withRunStarted, withWake } from '../wake-record.mjs';
+import { lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
 import { wakeRecordsOf } from './wake-records.mjs';
+import { natsMemberRecords } from './member-records.mjs';
+import { memberRecordOperations } from '../member-records.mjs';
+import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
 
 /** How long one pull of the listener's consumer waits for a message before it is made again. */
 const PULL_MS = 30_000;
-const json = (value) => JSON.stringify(value);
+/**
+ * The least a pull asks the server to wait, however little time its caller has left. The server may
+ * let a pull that waits a moment end before it hands over a message it holds, so this is the time it
+ * has for that, counted from when the pull reaches it and not shortened by a slow link.
+ */
+const LEAST_PULL_MS = 250;
+/** The least time from one look to the next, so a server that answers each at once is not asked without pause. */
+const LOOK_PACE_MS = 500;
 
 /**
  * The NATS board's port. It reaches the server as the member whose keeper `BOARD_KEEPER` names, so
@@ -42,10 +51,13 @@ const json = (value) => JSON.stringify(value);
  * `take` is the member's durable listener: a message is settled for listening by its
  * acknowledgement, and one taken and not acknowledged holds back the later ones and is taken again
  * once the `redelivery` lease has passed. A receiver's unread messages are looked for as `unread.mjs` says,
- * and its member's wake record is kept as `wake-records.mjs` says.
+ * and its member's wake record is kept as `wake-records.mjs` says. A member's record is kept as
+ * `nats/member-records.mjs` says, and read and written through the operations `member-records.mjs`
+ * gives every board, with its harness process checked through `harnessLives`.
  *
- * Every operation settles `no-board` once the connection closes, whatever it waits on. A post and a
- * read settle so step by step, through their door, so a request that may have been written is
+ * Every operation settles once the connection closes, whatever it waits on: `not-granted` where the
+ * server closed it for the credential, as when the member is revoked, and `no-board` otherwise. A
+ * post and a read settle so step by step, through their door, so a request that may have been written is
  * answered queued rather than as though nothing were sent (`submission.mjs`). An operation begun
  * after the connection was lost, or could not be made, makes it again, so a process that goes on
  * past a `no-board`, such as a watching recorder, reaches a server that is back. Once `close` is
@@ -55,36 +67,35 @@ const json = (value) => JSON.stringify(value);
  * @param {{ server: string, ca?: string }} config
  * @param {Record<string, string | undefined>} env the environment, for `BOARD_KEEPER`
  * @param {import('../timing.mjs').Timing} timing the clock the port reads
+ * @param {{ harnessLives?: (recorded: object | undefined) => Promise<'alive' | 'gone' | 'unknown'> }} [checks]
+ *   how a recorded harness process is checked; on this host, by default
  * @returns {{ port: import('../adapter.mjs').BoardPort, close: () => Promise<void> }}
  */
-export function openNatsBoard(config, env, timing) {
-  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then((made) => withReceiversParts(made, timing.clock)), config.server);
-  const run = (operation, settled) => async (...args) => {
-    try {
-      const opened = await connection.open();
-      return await settled(opened, operation(opened, ...args));
-    } catch (error) {
-      throw asRefusal(error, config.server);
-    }
-  };
-  /** An operation that settles `no-board` as a whole once the connection closes. */
-  const as = (operation) => run(operation, (opened, work) => opened.whileOpen(work));
+export function openNatsBoard(config, env, timing, { harnessLives = harnessLivesHere } = {}) {
+  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server);
+  /** An operation that settles as a whole once the connection closes. */
+  const as = (operation) => (...args) => connection.whileOpen((opened) => operation(opened, ...args));
   /** A submission, whose door settles each step itself, on the connection as it is then, so it knows whether its request may be written. */
-  const submitting = (operation) => run(operation, (_, work) => work);
+  const submitting = (operation) => async (...args) => operation(await connection.open(), ...args);
+  const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives });
   const port = asPort({
     post: submitting((client, message) => post(client, connection, message, timing)),
     take: as((client, member, options) => take(client, member, options, timing)),
     markRead: submitting((client, id, reader) => markRead(client, connection, id, reader, timing)),
-    heartbeat: as((client, member, ttl) => heartbeat(client, member, ttl, timing.clock)),
+    heartbeat: members.heartbeat,
+    recordBaseline: members.recordBaseline,
+    recordLayer: members.recordLayer,
+    memberState: members.memberState,
     facts: as(facts),
-    present: as((client, member) => present(client, member, timing.clock)),
+    present: members.present,
+    ownPresence: members.ownPresence,
     posts: as(posts),
     show: as(show),
-    nextUnread: as((client, member, options) => nextUnread(client, member, options, timing.clock)),
+    nextUnread: as(nextUnread),
     startRun: as(startRun),
     commitWake: as(commitWake),
-    armReceiver: as(armReceiver),
-    armedReceiver: as(armedReceiver),
+    releaseHandOver: as(releaseHandOver),
+    armedReceiver: members.armedReceiver,
     unreadCount: as(unreadCount),
     lastWake: as(lastWake),
     records: as(records),
@@ -94,10 +105,10 @@ export function openNatsBoard(config, env, timing) {
 }
 
 /** A connection's client, with the member's unread messages and wake record kept over it. */
-function withReceiversParts(made, clock) {
+function withReceiversParts(made) {
   const unreadRef = {};
   const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
-  unreadRef.unread = unreadOf(made, made.member, wakes, clock);
+  unreadRef.unread = unreadOf(made, made.member, wakes);
   return { ...made, unread: unreadRef.unread, wakes };
 }
 
@@ -115,13 +126,10 @@ async function post(client, connection, { from, to, text, replyTo, id }, timing)
   const address = { to: request.to, id: asked.message, from };
   refuseUnlessAddressable(client, address);
   const door = requestsOf(connection, timing.clock, {
-    held: async (now) => {
-      const stored = await now.get(STREAM, SUBJECTS.post(address));
-      return stored === null ? undefined : parseRecord(stored.string());
-    },
-    posted: (now) => readableMessage(now, asked.message),
+    held: (now) => postAt(now, address),
+    posted: async (now) => (await readableMessage(now, asked.message))?.post(),
   });
-  const settled = await submitPost(door, asked, request, { from, clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: timing.leases.connection });
+  const settled = await submitPost(door, asked, request, { from, timing, reachWithin: timing.leases.connection });
   return answerOfPost(asked.message.toString(), settled);
 }
 
@@ -139,141 +147,25 @@ function refuseUnlessAddressable(client, address) {
   refuseUnlessMayAddress(from, to, readableFilters(client.permissions, from).includes(filter));
 }
 
-/**
- * The member's slots and the board's records, as the door `submission.mjs` submits a request
- * through: a request goes to the first of the member's slots that holds none, and the forwarder
- * removes it once the board holds its outcome; `held` gets what settles it. Each step is made on the
- * connection as it is then, made again where it closed, settles `no-board` once that connection
- * closes, and reports every failure of the server's as a board refusal, as the submission reads
- * them. A write whose connection cannot be opened has written nothing, so it is marked `wroteNothing`,
- * as `asRefusal` marks a request the server refused for the credential's permissions.
- *
- * @param {{ open: () => Promise<object> }} connection
- * @param {import('../system-clock.mjs').Clock} clock
- * @param {{ held: (client: object) => Promise<unknown>, posted?: (client: object) => Promise<unknown> }} looks
- *   what the board holds for the request, and for a post its id wherever the sender may read it
- */
-export function requestsOf(connection, clock, { held, posted }) {
-  const step = (work) => async (...args) => {
-    try {
-      const client = await connection.open();
-      return await client.whileOpen(work(client, ...args));
-    } catch (error) {
-      throw asRefusal(error);
-    }
-  };
-  return {
-    held: step(async (client) => (await held(client)) ?? undefined),
-    ...(posted === undefined ? {} : { posted: step(async (client) => (await posted(client)) ?? undefined) }),
-    refusal: step(async (client, name) => {
-      const refused = await client.get(STREAM, SUBJECTS.refused(client.member, name));
-      if (refused === null) return undefined;
-      const { code, why } = refused.json();
-      return new BoardRefusal(code, why);
-    }),
-    hasForwarder: step((client) => hasForwarder(client, clock.now())),
-    write: async (name, request) => {
-      let client;
-      try {
-        client = await connection.open();
-      } catch (error) {
-        throw wroteNothing(asRefusal(error));
-      }
-      try {
-        const existing = await client.whileOpen(queuedUnder(client, name));
-        if (existing === undefined) await client.whileOpen(send(client, name, serialiseRequest(request)));
-        return { remove: async () => {}, existing };
-      } catch (error) {
-        throw asRefusal(error);
-      }
-    },
-  };
-}
-
-/**
- * What the request already queued under `name` in the member's own slots asks for, as a post of the
- * member's, as the local board's outbox gives it back; undefined where none is queued under the
- * name, or the one queued asks for no post. The member's credential reads its own slots and no one's
- * else.
- */
-async function queuedUnder(client, name) {
-  const slots = await Promise.all(Array.from({ length: SLOTS }, (_, slot) => client.get(REQUESTS, SUBJECTS.request(client.member, slot))));
-  const queued = slots.find((message) => message !== null && message.header.get(REQUEST_NAME_HEADER) === name);
-  if (queued === undefined) return undefined;
-  try {
-    const { to, text, replyTo } = parseRequest(queued.string());
-    return { from: client.member, to, text, replyTo };
-  } catch (error) {
-    if (error instanceof BoardRefusal) return undefined;
-    throw error;
-  }
-}
-
-/**
- * Sends a request to the first of the member's slots that holds none.
- *
- * @throws {BoardRefusal} `outbox-full`, marked `wroteNothing`, where every slot holds a request
- */
-async function send(client, name, text) {
-  const start = Math.floor(Math.random() * SLOTS);
-  for (let offset = 0; offset < SLOTS; offset += 1) {
-    const sent = await client.writeOnce(SUBJECTS.request(client.member, (start + offset) % SLOTS), text, { headers: headed(name) });
-    if (sent !== undefined) return;
-  }
-  throw wroteNothing(new BoardRefusal('outbox-full', `${client.member} has ${SLOTS} requests waiting for the forwarder, the most it may; wait for the forwarder to take them`));
-}
-
-function headed(name) {
-  const named = headers();
-  named.set(REQUEST_NAME_HEADER, name);
-  return named;
-}
-
-/** @returns {Promise<import('../records.mjs').Post | undefined>} the message `id`, where the member may read it */
-async function readableMessage(client, id) {
-  for (const filter of postFilters(client.permissions)) {
-    const stored = await client.get(STREAM, SUBJECTS.withId(filter, id));
-    if (stored !== null) return parseRecord(stored.string());
-  }
-  return undefined;
-}
-
-/**
- * @returns {Promise<import('../records.mjs').Post>} the message `id`
- * @throws {BoardRefusal} `unknown-message` where the board holds no message of that id the member may
- *   read, the same answer whether it holds one the member may not read or none
- */
-async function messageFor(client, id) {
-  const found = await readableMessage(client, id);
-  if (found === undefined) throw noMessage(id);
-  return found;
-}
-
 async function markRead(client, connection, id, reader, timing) {
   requireCaller(client, reader);
   const message = BoardId.parse(String(id));
-  const found = await client.whileOpen(messageFor(client, message));
-  refuseUnlessRecipient(found, reader, message);
+  const found = await client.whileOpen(shownMessage(client, message));
+  refuseUnlessRecipient({ to: found.isToTheMember ? client.member : undefined }, reader, message);
   const asked = { message, fact: ASKS.read, attempt: BoardId.fresh(timing.clock) };
-  const door = requestsOf(connection, timing.clock, { held: (now) => now.get(STREAM, SUBJECTS.fact('read', found)) });
-  return submitRead(door, asked, readRequest(), { clock: timing.clock, forwarderAskedEvery: leaseSlice(timing.leases.forwarder), reachWithin: timing.leases.connection });
+  const door = requestsOf(connection, timing.clock, { held: async (now) => await isHeldAt(now, found.subjectOf('read')) || undefined });
+  return submitRead(door, asked, readRequest(), { timing, reachWithin: timing.leases.connection });
 }
 
 async function facts(client, reader, id) {
   requireCaller(client, reader);
   const found = await readableMessage(client, BoardId.parse(String(id)));
-  if (found === undefined) return {};
-  const times = {};
-  for (const kind of ['delivered', 'read', 'answered']) {
-    const fact = await client.get(STREAM, SUBJECTS.fact(kind, found));
-    if (fact !== null) times[kind] = parseRecord(fact.string()).at;
-  }
-  return times;
+  return found === undefined ? {} : factsRead(await found.facts());
 }
 
 async function show(client, reader, id) {
   requireCaller(client, reader);
-  return messageFor(client, BoardId.parse(String(id)));
+  return (await shownMessage(client, BoardId.parse(String(id)))).post();
 }
 
 async function posts(client, reader, from) {
@@ -281,102 +173,94 @@ async function posts(client, reader, from) {
   const filters = readableFilters(client.permissions, requireMemberId(from));
   refuseUnlessMayListPosts(reader, from, filters.length > 0);
   const stored = (await Promise.all(filters.map((filter) => client.list(STREAM, filter)))).flat().sort((a, b) => a.seq - b.seq);
-  return stored.map((one) => parseRecord(one.string()));
+  return stored.map(itemOf).filter((item) => item !== undefined);
 }
 
 /**
+ * The member's next message from its listener, looked for until `timeout` has passed and once at
+ * least. Each look states the listener before it pulls, so one removed from the server while the
+ * wait goes on is made again, and hands over the board's messages to the member from the first.
+ *
+ * Each request of a look waits for its answer only so long (`requestWait`) and is waited for until
+ * then, so a message the server hands over is not left untaken, and nothing is asked once this has
+ * answered. So the wait runs past `timeout` by the rest of the look under way as it passes: the
+ * server's answers to a statement and a pull of `LEAST_PULL_MS` at least, 10.25 s at most. A message
+ * that waits as the wait begins is heard, whatever `timeout` is, where the server answers in that time.
+ *
+ * A message taken is the taker's whatever becomes of its acknowledgement, which is published and
+ * flushed to the server rather than asked for and waited on, since the server hands the message again
+ * where it did not arrive. What the server hands over that is at no message's subject is acknowledged
+ * and passed over, so it holds back none of the member's messages.
+ *
  * @param {object} client a member's client
  * @param {import('../member-id.mjs').MemberId} member
  * @param {{ timeout?: number }} [wait]
- * @param {import('../timing.mjs').Timing} timing the clock the wait is read on, and the redelivery lease
+ * @param {{ leases: { redelivery: number } }} timing
+ * @returns {Promise<{ message: object, ack: () => Promise<void> } | undefined>} undefined where the
+ *   wait ends with no message
  */
-export async function take(client, member, { timeout } = {}, { clock, leases }) {
+export async function take(client, member, { timeout } = {}, { leases }) {
   requireCaller(client, member);
-  const listener = SUBJECTS.listener(member);
-  await listenerAfter(client, listener, member, leases.redelivery);
+  const { clock } = client;
   const deadline = timeout === undefined ? Infinity : clock.now() + timeout;
   for (;;) {
-    const pulled = await client.pullOne(STREAM, listener, Math.min(PULL_MS, deadline - clock.now()));
-    if (pulled !== undefined) return taken(client, pulled);
+    const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline);
+    const pulled = await lookedOnce(client, member, deadline, leases.redelivery);
+    const message = pulled === undefined ? undefined : itemOf(pulled);
+    if (message !== undefined) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
+    if (pulled !== undefined) await client.acknowledge(pulled.reply);
+    if (clock.now() < paced) await clock.sleep(paced - clock.now());
     if (clock.now() >= deadline) return undefined;
   }
 }
 
+/** One look for the member's next message; undefined where it finds none, or the server left its listener unstated. */
+async function lookedOnce(client, member, deadline, redelivery) {
+  const config = listenerOf(member, redelivery);
+  if (!(await client.stateConsumer(STREAM, config))) return undefined;
+  const left = deadline - client.clock.now();
+  return client.pullOne(STREAM, config.durable_name, Math.max(LEAST_PULL_MS, Math.min(PULL_MS, left)));
+}
+
 /**
- * Makes the member's durable listener, which hands a taken message again once `redelivery`
- * milliseconds have passed without its acknowledgement, or, where it exists already under another
- * length, as one made under another setting, gives it this one.
- *
- * Both are one request, which states the listener's whole configuration and asks the server to make
- * it or update it, on the subject that makes the member's listener and nothing else. The library's
+ * The member's durable listener, which hands a taken message again once `redelivery` milliseconds
+ * have passed without its acknowledgement. It is the whole configuration, stated in one request that
+ * makes the listener or, where it exists under another length, as one made under another setting,
+ * gives it this one, on the subject that makes the member's listener and nothing else. The library's
  * `update` would first ask for the consumer's information, a request the member's permissions do not
  * admit for its listener and need not: the board states every field of the listener, so it has
  * nothing to read back.
  */
-async function listenerAfter(client, listener, member, redelivery) {
-  await client.jsm.consumers.addOrUpdate(STREAM, {
-    durable_name: listener,
+function listenerOf(member, redelivery) {
+  return {
+    durable_name: SUBJECTS.listener(member),
     filter_subject: SUBJECTS.postsTo(member),
     ack_policy: 'explicit',
     ack_wait: redelivery * 1_000_000,
     max_ack_pending: 1,
     deliver_policy: 'all',
-  });
-}
-
-/**
- * A message taken, whose acknowledgement is published and flushed to the server rather than asked
- * for and waited on: a message taken is the taker's whatever becomes of its acknowledgement, which
- * the server hands the message again for where it did not arrive.
- */
-function taken(client, pulled) {
-  return {
-    message: handedMessage(parseRecord(pulled.string())),
-    ack: async () => {
-      client.nc.publish(pulled.reply, '+ACK');
-      await client.nc.flush();
-    },
   };
 }
 
-async function heartbeat(client, member, ttl, clock) {
-  requireCaller(client, member);
-  const until = leaseUntil(clock.now(), ttl);
-  await (await client.bucket(BUCKETS.presence)).put(SUBJECTS.memberKey(member), json({ until }));
-  return { until };
-}
-
-async function present(client, member, clock) {
-  const entry = await (await client.bucket(BUCKETS.presence)).get(SUBJECTS.memberKey(requireMemberId(member)));
-  return entry?.operation === 'PUT' && isLease(entry.json().until, clock.now());
-}
-
-async function armReceiver(client, member, receiver) {
-  requireCaller(client, member);
-  await (await client.bucket(BUCKETS.receivers)).put(SUBJECTS.memberKey(member), json({ receiver: requireBoardId(receiver).toString() }));
-}
-
-async function armedReceiver(client, member) {
-  requireCaller(client, member);
-  const [entry] = await client.list(`KV_${BUCKETS.receivers}`, `$KV.${BUCKETS.receivers}.${SUBJECTS.memberKey(member)}`, { lastPerSubject: true });
-  return entry !== undefined && isLive(entry) ? BoardId.parse(JSON.parse(new TextDecoder().decode(entry.data)).receiver) : undefined;
-}
-
-async function nextUnread(client, member, { session, timeout, except = [] } = {}, clock) {
+async function nextUnread(client, member, { session, holder, timeout, except = [] } = {}) {
   requireCaller(client, member);
   requireSessionId(session);
-  return client.unread.next(session, timeout === undefined ? Infinity : clock.now() + timeout, except.map(String));
+  return client.unread.next({ session, holder }, timeout === undefined ? Infinity : client.clock.now() + timeout, except.map(String));
 }
 
-async function unreadCount(client, member, session) {
+async function unreadCount(client, member, session, holder) {
   requireCaller(client, member);
-  return client.unread.count(requireSessionId(session));
+  return client.unread.count({ session: requireSessionId(session), holder });
 }
 
-async function commitWake(client, member, { session, ids, at, follows }) {
+async function commitWake(client, member, { session, ids, at, follows, holder }) {
   requireCaller(client, member);
-  const wake = { session: requireSessionId(session), ids: ids.map((id) => BoardId.parse(String(id)).toString()), at, follows };
-  return client.wakes.change((record, read) => withWake(record, wake, read));
+  return client.wakes.change((record, read) => withWake(record, { session, ids, at, follows, holder }, read));
+}
+
+async function releaseHandOver(client, member, { session, ids, holder }) {
+  requireCaller(client, member);
+  await client.wakes.change((record, read) => withHandOverReleased(record, { session, ids, holder }, read));
 }
 
 async function lastWake(client, member) {
@@ -384,10 +268,9 @@ async function lastWake(client, member) {
   return lastWakeOf((await client.wakes.read()).record);
 }
 
-async function startRun(client, member, session) {
+async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
   requireCaller(client, member);
-  const started = requireSessionId(session);
-  await client.wakes.change((record, read) => withRunStarted(record, started, read));
+  await client.wakes.change((record, read) => withRunStarted(record, { session, holder, keptForItsHolder }, read));
 }
 
 async function records(client, reader, { after } = {}) {

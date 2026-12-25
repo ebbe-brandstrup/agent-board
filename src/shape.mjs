@@ -9,10 +9,12 @@ const TYPES = {
   string: { accepts: (value) => typeof value === 'string', described: 'text' },
   line: { accepts: isShortLine, described: `one line of text of at most ${MAX_SHORT_LINE_LENGTH} characters` },
   path: { accepts: isAbsolutePath, described: `an absolute path of one line and at most ${MAX_PATH_LENGTH} characters` },
+  boolean: { accepts: (value) => typeof value === 'boolean', described: 'true or false' },
   list: { accepts: Array.isArray, described: 'a list' },
   object: { accepts: isJsonObject, described: 'a JSON object' },
   time: { accepts: isTime, described: 'a UTC time as Date#toISOString writes it, with a four-digit year' },
-  milliseconds: { accepts: (value) => Number.isSafeInteger(value) && value > 0, described: 'a whole number of milliseconds above 0' },
+  milliseconds: { accepts: isPositiveInteger, described: 'a whole number of milliseconds above 0' },
+  'positive-integer': { accepts: isPositiveInteger, described: 'a whole number above 0' },
 };
 
 /** UTC as `Date#toISOString` writes it for a year of four digits, the form that orders as text. */
@@ -20,7 +22,8 @@ const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
  * @typedef {Record<string, string>} Fields each field's type: `text`, `string`, `line`, `path`,
- *   `list`, `object`, `time` or `milliseconds`, with a `?` suffix for an optional field
+ *   `boolean`, `list`, `object`, `time`, `milliseconds` or `positive-integer`, with a `?` suffix for an
+ *   optional field
  * @typedef {{ code: string, what: string }} Refusal the code to refuse with, and how the refusal's
  *   reason names the value
  */
@@ -74,6 +77,41 @@ export function kinded(value, { key, kinds, absent }, refusal) {
   return { [key]: kind, ...shaped(fields, kinds[kind], refusal) };
 }
 
+/**
+ * Reads JSON text.
+ *
+ * @param {string} text
+ * @param {Refusal} refusal
+ * @returns {unknown} the value the text holds
+ * @throws {BoardRefusal} with `refusal.code` for text that is not JSON, naming `refusal.what`
+ */
+export function parsedJson(text, refusal) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new BoardRefusal(refusal.code, `${refusal.what} is JSON: ${error.message}`);
+  }
+}
+
+/**
+ * Reads a value that a thing holds, so a refusal of the value is the thing's refusal.
+ *
+ * @param {Refusal} refusal the thing's code and name
+ * @param {() => T} read reads the held value, as an id's `parse`
+ * @returns {T} what `read` returns
+ * @throws {BoardRefusal} with `refusal.code`, naming `refusal.what` and the reason, where `read`
+ *   refuses; any other error `read` throws passes unchanged
+ * @template T
+ */
+export function holding(refusal, read) {
+  try {
+    return read();
+  } catch (error) {
+    if (error instanceof BoardRefusal) throw new BoardRefusal(refusal.code, `${refusal.what} holds ${error.message}`);
+    throw error;
+  }
+}
+
 function fieldSpec(spec) {
   const optional = spec.endsWith('?');
   return { type: optional ? spec.slice(0, -1) : spec, optional };
@@ -87,6 +125,10 @@ function refuserFor({ code, what }) {
 
 function isTime(value) {
   return typeof value === 'string' && TIME.test(value) && timeText(msOfTime(value)) === value;
+}
+
+function isPositiveInteger(value) {
+  return Number.isSafeInteger(value) && value > 0;
 }
 
 function isJsonObject(value) {

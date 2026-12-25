@@ -29,3 +29,16 @@ export function refuseUnlessMayListPosts(reader, from, mayRead) {
 export function refuseRecordsToAPoster(reader, mayPost) {
   if (mayPost) throw new BoardRefusal('not-granted', `${reader} may post, and the board gives its records only to a member that posts nothing`);
 }
+
+/**
+ * A record as the board's `records` gives it: a post with its place in the board's order of posts,
+ * and a fact or a message's stand-in as it is.
+ *
+ * @param {import('./records.mjs').Post | import('./records.mjs').Fact | Readonly<{ id: object, unreadable: string }>} item
+ * @param {number} place where the board stored the record, as a whole number, greater for a record
+ *   stored later and the same every time it is read; a post is given it as its `place` (`ListedPost`)
+ * @returns {import('./adapter.mjs').ListedPost | import('./records.mjs').Fact | Readonly<{ id: object, unreadable: string }>}
+ */
+export function listedRecord(item, place) {
+  return item.kind === 'post' ? Object.freeze({ ...item, place }) : item;
+}

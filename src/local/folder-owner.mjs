@@ -46,15 +46,6 @@ function isUserOfOneMember(grants, user) {
 }
 
 /**
- * @param {{ grants: import('../grants.mjs').Grants, userIds: Map<string, number>, member: MemberId, uid: number }} input
- *   as `membersFolderRefusal` takes it
- * @returns {boolean} whether the folder is the member's
- */
-export function isMembersFolder(input) {
-  return membersFolderRefusal({ ...input, what: 'the folder' }) === undefined;
-}
-
-/**
  * The rule for making a member's folders, which only the member's own user may do: the one rule of
  * `membersFolderRefusal`, asked of the user making them and again of a folder that is there
  * already, so that a folder another user made is refused rather than written into. Where the

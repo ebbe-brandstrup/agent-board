@@ -1,33 +1,37 @@
 import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 
 /**
- * What a NATS installation of the board holds: two streams and six key-value buckets.
+ * What a NATS installation of the board holds: two streams and five key-value buckets.
  *
  * - `BOARD`, over `board.>`: the board's record, which only forwarders write (`subjects.mjs` names
  *   its subjects). It keeps every record with no age limit and takes one message per subject,
- *   refusing a second, so each record is written once at the subject its identity gives it. A
- *   decision's records are written in one atomic batch, so a decision is held whole or not at all,
- *   and a second forwarder's batch for the same decision is refused whole.
+ *   refusing a second, so each record is written once at the subject its identity gives it. Its
+ *   first record names the form the rest are in (`BOARD_FORM` in `board-form.mjs`), written once
+ *   everything else here is made. A decision's records are written in one atomic batch, so a
+ *   decision is held whole or not at all, and a second forwarder's batch for the same decision is
+ *   refused whole.
  * - `REQUESTS`, over `req.>`: members' requests, one per slot, a second refused, so a member has at
  *   most `MAX_OUTBOX_ENTRIES` waiting; a forwarder removes each once the board holds its outcome.
- * - `presence`: each member's heartbeat, `{ until }`, under its key.
- * - `receivers`: each member's armed receiver, `{ receiver }`, under its key; read through the
- *   stream's leader, never a replica, so a read after an arm sees that arm or a later one.
+ * - `presence`: each member's record (`member-record.mjs`), its receiver included, under its key,
+ *   written against the revision it was read at, so a write made on an older revision is refused;
+ *   read by any member directly, and by the member itself also through the stream's leader, so its
+ *   read after a write sees that write or a later one.
  * - `unread`: one entry per post, which the server copies from `BOARD` itself, keyed by the post's
  *   address; a member's receivers remove an entry once its read is held.
  * - `wakes`: each member's wake record (`wake-record.mjs`) under its key, committed whole against
  *   the revision it was changed from, so a change made on an older revision is refused; read through
- *   the stream's leader, as `receivers` is, so a read after a commit sees it.
+ *   the stream's leader, never a replica, so a read after a commit sees it.
  * - `forwarders`: each running forwarder's record, `{ holder, until }`, under its holder.
  * - `issued`: the user keys the installation issued to each member, which the installation reads and
- *   writes, and a forwarder reads to learn whom credentials were issued to.
+ *   writes, and a forwarder reads to learn whom credentials were issued to; and, under a key no member
+ *   has, whose turn it is to revoke (`revocation-turn.mjs`).
  *
  * Removing a key leaves a marker that lapses after `MARKER_TTL`, so a bucket lists only what it
  * holds, never what it once held.
  */
 export const STREAM = 'BOARD';
 export const REQUESTS = 'REQUESTS';
-export const BUCKETS = Object.freeze({ presence: 'presence', receivers: 'receivers', unread: 'unread', wakes: 'wakes', forwarders: 'forwarders', issued: 'issued' });
+export const BUCKETS = Object.freeze({ presence: 'presence', unread: 'unread', wakes: 'wakes', forwarders: 'forwarders', issued: 'issued' });
 export const MARKER_TTL = '1s';
 /** The header a request's message carries its name in, as the local board names a request's file. */
 export const REQUEST_NAME_HEADER = 'Board-Request';
@@ -64,7 +68,6 @@ export function streams() {
 export function bucketOptions() {
   return {
     [BUCKETS.presence]: { history: 1, allow_direct: true },
-    [BUCKETS.receivers]: { history: 1, allow_direct: false },
     [BUCKETS.unread]: { history: 1, allow_direct: true, markerTTL: 1000 },
     [BUCKETS.wakes]: { history: 1, allow_direct: false },
     [BUCKETS.forwarders]: { history: 1, allow_direct: true, markerTTL: 1000 },

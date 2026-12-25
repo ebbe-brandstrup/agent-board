@@ -11,16 +11,26 @@ import { keep } from '../src/nats/keeper.mjs';
 import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
 import { permissionsFor } from '../src/nats/permissions.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
+import { meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { timingOf } from '../src/timing.mjs';
+import { timeText } from '../src/time-forms.mjs';
 import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/members.mjs';
 import { systemTiming } from './support/values/clock.mjs';
+import { memberRecordOf } from './support/places/nats/decided-records.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 
 /** The instant the case's wake is stamped with, taken from no clock. */
 const AT_MS = 1_700_000_000_000;
+/** The length of the case's waiter lease and turn claim. */
+const RECORD_LEASE_MS = 60_000;
+/**
+ * The instant the record's events carry, later than any machine's clock: the heartbeat before them is
+ * stamped with the machine's clock, and an event earlier than it would be left out as late.
+ */
+const RECORD_AT_MS = 4_102_444_800_000;
 /** A redelivery lease other than the board's default, as an installation that sets `leases.redelivery` has. */
 const CHANGED_REDELIVERY_MS = 45_000;
 
@@ -50,7 +60,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.ok(first.thread !== undefined, JSON.stringify(first));
     assert.equal(await builders.mayPost(builder), true);
     await critics.heartbeat(critic, 60_000);
-    assert.equal(await builders.present(critic), true);
+    assert.equal((await builders.present(critic)).present, true);
 
     const taken = await critics.take(critic);
     assert.equal(taken.message.id.toString(), first.id);
@@ -61,14 +71,23 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.equal((await listenerOf(critic)).config.ack_wait, CHANGED_REDELIVERY_MS * 1_000_000);
 
     const receiver = BoardId.fresh(systemClock);
-    await critics.armReceiver(critic, receiver);
-    assert.equal((await critics.armedReceiver(critic))?.toString(), receiver.toString());
     const session = SessionId.parse('composition');
+    await critics.recordBaseline(critic, { kind: 'waiter-armed', session, at: AT_MS, waiter: receiver, until: AT_MS + 60_000 });
+    assert.equal((await critics.armedReceiver(critic))?.toString(), receiver.toString());
     await critics.startRun(critic, session);
     assert.equal(await critics.unreadCount(critic, session), 2);
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
     assert.equal(await critics.commitWake(critic, { session, ids: [first.id], at: AT_MS, follows: undefined }), true);
     assert.equal(await critics.lastWake(critic), AT_MS);
+    await critics.releaseHandOver(critic, { session, ids: [first.id] });
+    assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
+    await critics.recordBaseline(critic, { kind: 'waiter-armed', session, at: RECORD_AT_MS, waiter: receiver, replaces: receiver, until: RECORD_AT_MS + RECORD_LEASE_MS });
+    await critics.recordLayer(critic, { kind: 'turn-started', session, at: RECORD_AT_MS, turnLease: RECORD_LEASE_MS });
+    const record = await memberRecordOf(board.server, critic);
+    assert.deepEqual([record.session, record.turn], ['composition', 'in']);
+    assert.deepEqual(await builders.memberState(critic), { state: 'working', since: timeText(RECORD_AT_MS), means: meaningOfState('working') });
+    const own = await critics.ownPresence(critic);
+    assert.deepEqual([own.present, own.receiver?.toString(), own.session], [true, receiver.toString(), 'composition']);
 
     assert.deepEqual(await critics.markRead(first.id, critic), { recorded: true });
     assert.deepEqual(Object.keys(await critics.facts(critic, first.id)).sort(), ['delivered', 'read']);

@@ -1,7 +1,13 @@
 import { connect, credsAuthenticator, headers } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
+import { a22State } from './support/places/a22-state.mjs';
 import { boardPortSuite } from './support/places/board-port-suite.mjs';
+import { damagedRecordsSuite, damagedUndeliverableSuite } from './support/places/damaged-records-suite.mjs';
+import { undeliverableSuite } from './support/places/undeliverable-suite.mjs';
+import { recordsSuite } from './support/places/records-suite.mjs';
+import { damagesOnServer, damageFact, placeDamaged } from './support/places/nats/damaged-record.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
+import { memberRecordOf, recordedAsDecided, undeliverableAppended, wakeRecordAsTheForwarderReadsIt } from './support/places/nats/decided-records.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
 import { requestFileName } from '../src/forwarder/requests.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -9,18 +15,29 @@ import { REQUEST_NAME_HEADER, SLOTS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { postTo } from './support/values/local/outbox-requests.mjs';
 import { MEMBERS } from './support/values/members.mjs';
+import { systemTiming } from './support/values/clock.mjs';
+import { timingOf } from '../src/timing.mjs';
 
 const natsServer = natsServerPerFile();
 
-/** The NATS board, an account of its own on the file's server for each case; each port acts under its member's issued credential. */
-async function openNatsBoard() {
-  const board = await newNatsBoard({ account: await natsServer.account() });
+/** The NATS board, an account of its own on the file's server for each case, under the factory's `options`; each port acts under its member's issued credential. */
+async function openNatsBoard(options) {
+  const board = await newNatsBoard({ ...options, account: await natsServer.account() });
   return {
-    portAs: (member) => board.port(member),
+    portAs: (member, command) => board.port(member, timingFor(command)),
+    holdDelivery: () => board.holdDelivery(),
     grant: (table, name) => board.grant(table, name),
     start: () => board.start(),
     stop: () => board.stop(),
     fillOutbox: (member) => fillSlots(board.server, member),
+    placeRecordText: (member, text) => board.placeRecordText(member, text),
+    forwarderLines: () => board.forwarderLines(),
+    placeDamaged: (damages, between) => placeDamaged(board.server, damages, between),
+    damageFact: (id, fact, between) => damageFact(board.server, { ...between, id }, fact),
+    recordAsDecided: (records, between) => recordedAsDecided(board.server, records, between),
+    appendUndeliverable: (facts, between) => undeliverableAppended(board.server, facts, between),
+    wakeRecordAsTheForwarderReadsIt: (member) => wakeRecordAsTheForwarderReadsIt(board.server, member),
+    recordOf: (member) => memberRecordOf(board.server, member),
     close: () => board.close(),
   };
 }
@@ -46,3 +63,15 @@ function named(name) {
 }
 
 boardPortSuite(openNatsBoard, { capabilities: newNatsBoard.capabilities, verifiesSenders: newNatsBoard.verifiesSenders });
+a22State(openNatsBoard);
+recordsSuite(openNatsBoard);
+undeliverableSuite(openNatsBoard);
+damagedRecordsSuite(openNatsBoard, damagesOnServer);
+damagedUndeliverableSuite(openNatsBoard, damagesOnServer);
+
+/** The timing a command opens the board with: the machine's clock, and the deadline its time limit sets from now, where it has one. */
+function timingFor(command) {
+  if (command === undefined) return undefined;
+  const { clock } = systemTiming;
+  return timingOf(undefined, clock, { deadline: clock.now() + command.timeLimit });
+}

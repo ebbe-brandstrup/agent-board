@@ -1,0 +1,13 @@
+{
+  "recorded": "Codex 0.170.0, embedded (--no-daemon), T1's probe: the UserPromptSubmit hook's standard input in ~/.cache/agent-board-never-silent/probe/codex/dumps/embedded/1797063978.952-UserPromptSubmit-30948.json, the home folder written as /home/someone",
+  "event": {
+    "session_id": "01a2695b-da7a-7170-889e-b56cd35fea6f",
+    "turn_id": "01a2695c-2dee-7ea1-89f7-b4f550aebde4",
+    "transcript_path": "/home/someone/.cache/agent-board-never-silent/probe/codex/home/sessions/2026/12/12/rollout-2026-12-12T09-25-57-01a2695b-da7a-7170-889e-b56cd35fea6f.jsonl",
+    "cwd": "/home/someone/.cache/agent-board-never-silent/probe/codex/work",
+    "hook_event_name": "UserPromptSubmit",
+    "model": "gpt-6-luna",
+    "permission_mode": "bypassPermissions",
+    "prompt": "Reply with the single word: pong"
+  }
+}

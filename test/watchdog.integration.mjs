@@ -49,6 +49,19 @@ test('a case declared once the cases have ended', () => {});
 `;
 
 /**
+ * A file of cases, as `node --test` runs one, whose suite's teardown fails after its one case has
+ * passed, as a flow's teardown fails when something it started is still running.
+ */
+const FAILED_TEARDOWN = `
+import { after, describe, test } from ${JSON.stringify(WATCHDOG)};
+
+describe('a suite', () => {
+  after(() => { throw new Error('its teardown found something still running'); });
+  test('a case that passes', () => {});
+});
+`;
+
+/**
  * The file's run by `node --test` with no flag beside the reporter, as one file is run by hand, with
  * the watchdog lowered to `ms`. The runner marks the processes it starts as its own; the run is made
  * without that mark, so it runs as a runner of its own. The run is killed after `FIXTURE_RUN_MS`, a
@@ -85,5 +98,13 @@ describe('the watchdog', () => {
     assert.equal(code, 1, stdout);
     assert.match(stdout, /a case or hook was declared after the file's cases had ended; declare every case before any top-level `await` that follows one/);
     assert.doesNotMatch(stdout, /ok \d+ - a case declared once the cases have ended/);
+  });
+
+  test("a suite's teardown that fails fails the file, though every case passed", async () => {
+    const file = path.join(folder, 'teardown.test.mjs');
+    await writeFile(file, FAILED_TEARDOWN);
+    const { code, stdout } = await runAlone(file, 300);
+    assert.equal(code, 1, stdout);
+    assert.match(stdout, /its teardown found something still running/);
   });
 });

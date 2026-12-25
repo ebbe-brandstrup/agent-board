@@ -1,7 +1,11 @@
-import { idsDecisionReads, requestOrUndefined } from '../forwarder/decisions.mjs';
-import { parseRecord, serialiseRecord } from '../records.mjs';
-import { BoardRefusal } from '../refusal.mjs';
-import { isWrittenOnce } from './board-client.mjs';
+import { idsDecisionReads, refusedDecision, requestOrUndefined } from '../forwarder/decisions.mjs';
+import { requestFileName } from '../forwarder/requests.mjs';
+import { givenOr, readOr } from '../forwarder/faults-said.mjs';
+import { FACT_KINDS, parseFactOf, parsePostOf, serialiseRecord } from '../records.mjs';
+import { BoardRefusal, isOfOneMessage, recordedRefusal } from '../refusal.mjs';
+import { parsedJson, shaped } from '../shape.mjs';
+import { heldFacts, unreadableMessage, unreadableRefusal } from '../unreadable.mjs';
+import { isWrittenOnce } from './stream-writes.mjs';
 import { STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
@@ -15,78 +19,182 @@ import { SUBJECTS } from './subjects.mjs';
  * now, as the shared decision reads a record (`RecordLookUp`). Asked about any other message, it
  * throws, since a decision that reads one would be deciding on what was not read.
  *
+ * It never refuses for a record that cannot be read: it says so to `sayFault`, and the look-up gives the
+ * reason only where the decision asks for what the record held, so the decision's own order says who
+ * is told. The reason a member is given names the message and quotes nothing stored.
+ *
  * @param {object} client a forwarder's client
  * @param {{ owner: import('../member-id.mjs').MemberId, name: string, text?: string }} entry
- * @returns {Promise<import('../forwarder/decisions.mjs').RecordLookUp>}
+ * @param {{ filters: () => string[], sayFault: import('../forwarder/faults-said.mjs').SayFault }} reading `filters`
+ *   gives those of the posts the request's member may read, asked for only where the record of a
+ *   message's id does not lead to its post; `sayFault` is told each record that cannot be read, by its subject
+ * @returns {Promise<import('../forwarder/decisions.mjs').RecordLookUp>} whose `refusal` is the stored
+ *   message, unread, since a decision asks only whether there is one
+ * @throws what the server or the connection raised, and nothing for what the board holds
  */
-export async function recordFor(client, entry) {
+export async function recordFor(client, entry, { filters, sayFault }) {
   const messages = new Map();
-  for (const id of idsDecisionReads(entry)) messages.set(id.toString(), await messageAt(client, id));
-  const refusal = requestOrUndefined(entry.name) === undefined ? undefined : await refusalOf(client, entry.owner, entry.name);
+  for (const id of idsDecisionReads(entry)) messages.set(id.toString(), await messageAt(client, id, { filters, sayFault }));
+  const refusal = requestOrUndefined(entry.name) === undefined ? undefined : await storedAt(client, SUBJECTS.refused(entry.owner, entry.name), () => true, sayFault);
   const read = (id) => {
     if (!messages.has(id.toString())) throw new Error(`a decision read the message ${id}, which was not read ahead of it`);
     return messages.get(id.toString());
   };
   return {
-    post: (id) => read(id)?.post,
+    post: (id) => read(id)?.post(),
     addressed: (id) => {
-      const post = read(id)?.post;
-      return post === undefined ? undefined : { from: post.from, to: post.to, acknowledged: false };
+      const message = read(id);
+      return message === undefined ? undefined : { from: message.address?.from, to: message.address?.to, acknowledged: false };
     },
-    facts: (id) => read(id)?.facts ?? {},
+    facts: (id) => read(id)?.facts() ?? {},
     refusal: (owner, name) => (owner.equals(entry.owner) && name === entry.name ? refusal : undefined),
   };
 }
 
-/** @returns {Promise<{ post: import('../records.mjs').Post, facts: object } | undefined>} a message by its id */
-async function messageAt(client, id) {
-  const indexed = await client.get(STREAM, SUBJECTS.id(id));
-  if (indexed === null) return undefined;
-  const address = SUBJECTS.parseAddress(indexed.string());
-  const post = parseRecord((await client.get(STREAM, SUBJECTS.post(address))).string());
-  const facts = {};
-  for (const kind of ['delivered', 'read', 'answered']) {
-    const fact = await client.get(STREAM, SUBJECTS.fact(kind, address));
-    if (fact !== null) facts[kind] = parseRecord(fact.string()).at;
+/**
+ * A message by its id: its address, and its post and its facts (`heldFacts`), each given where asked
+ * for, or thrown why it cannot be. Where the record of its id does not lead to its post, the post is
+ * looked for as the request's member finds it itself, by its id among those it may read, so what the
+ * member is told of a message is the same whether it asks the board or the forwarder.
+ *
+ * @returns {Promise<{ address?: object, post: () => import('../records.mjs').Post, facts: () => object } | undefined>}
+ *   no address for an id the board holds whose post is found neither way; undefined for an id the board does not hold
+ */
+async function messageAt(client, id, { filters, sayFault }) {
+  const indexed = await storedAt(client, SUBJECTS.id(id), (text) => addressOfMessage(id, text), sayFault);
+  if (indexed === undefined) return undefined;
+  const found = await postIndexed(client, id, indexed.value, sayFault) ?? await postAmong(client, id, filters(), sayFault);
+  if (found === undefined) return { post: () => { throw unreadableMessage(id); }, facts: () => ({}) };
+  const given = (read) => givenOr(read, () => unreadableMessage(id));
+  const facts = [];
+  for (const kind of FACT_KINDS) {
+    const fact = await storedAt(client, SUBJECTS.fact(kind, found.address), (text) => parseFactOf(text, { id, kind }), sayFault);
+    if (fact !== undefined) facts.push([kind, () => given(fact)]);
   }
-  return { post, address, facts };
+  return { address: found.address, post: () => given(found.post), facts: () => heldFacts(facts) };
 }
 
-async function refusalOf(client, owner, name) {
-  const stored = await client.get(STREAM, SUBJECTS.refused(owner, name));
-  if (stored === null) return undefined;
-  const { code, why } = stored.json();
-  return new BoardRefusal(code, why);
+/** The post at the address the record of its id gives; undefined where that could not be read, or the board holds no post there, which is said. */
+async function postIndexed(client, id, address, sayFault) {
+  if (address === undefined) return undefined;
+  const found = await postAddressed(client, address, sayFault);
+  if (found === undefined) sayFault(SUBJECTS.id(id), new BoardRefusal('bad-record', `the board holds no post at the address ${SUBJECTS.id(id)} names`));
+  return found;
+}
+
+/** The post of the message `id` among those `filters` match, undefined for none. */
+async function postAmong(client, id, filters, sayFault) {
+  for (const filter of filters) {
+    const stored = await client.first(STREAM, SUBJECTS.withId(filter, id));
+    if (stored !== null) return postAddressed(client, SUBJECTS.parsePost(stored.subject), sayFault);
+  }
+  return undefined;
+}
+
+async function postAddressed(client, address, sayFault) {
+  const post = await storedAt(client, SUBJECTS.post(address), (text) => parsePostOf(text, address), sayFault);
+  return post === undefined ? undefined : { address, post };
+}
+
+function addressOfMessage(id, text) {
+  const address = SUBJECTS.parseAddress(text);
+  if (!address.id.equals(id)) throw new BoardRefusal('bad-record', `the address is another message's, ${address.id}`);
+  return address;
 }
 
 /**
- * Appends a decision's outcome. A post's records, its facts (its delivered fact and, for a reply
- * that answers its parent, the parent's answered fact) and the record of its id go in one atomic
- * batch, the post last;
- * a read is one record; a refusal is kept under its request's name, where that is a request's name.
- * Every record is written once: a batch or record another forwarder wrote first is refused by the
- * stream, and the decision is left to be found settled at the next pass.
+ * The record stored at a subject, read by `parse`.
+ *
+ * @template T
+ * @param {object} client
+ * @param {string} subject
+ * @param {(text: string) => T} parse
+ * @param {(at: string, error: unknown) => void} sayFault
+ * @returns {Promise<{ value: T } | { error: unknown } | undefined>} as `readOr` reads it; undefined where none is stored
+ * @throws what the server or the connection raised
+ */
+export async function storedAt(client, subject, parse, sayFault) {
+  const stored = await client.get(STREAM, subject);
+  return stored === null ? undefined : readOr(subject, () => parse(stored.string()), sayFault);
+}
+
+/**
+ * The refusal recorded for a member's request, marked as of one message where it was recorded so. A
+ * refusal whose record cannot be read is one all the same, so its member is told that its request was
+ * refused and why the reason is not known.
+ *
+ * @param {object} client the member's own client
+ * @param {import('../member-id.mjs').MemberId} owner
+ * @param {string} name the request's name
+ * @returns {Promise<BoardRefusal | undefined>} undefined where none is recorded; `bad-record` for one that cannot be read
+ */
+export async function refusalOf(client, owner, name) {
+  const stored = await client.get(STREAM, SUBJECTS.refused(owner, name));
+  return stored === null ? undefined : readRefusal(stored, { owner, name });
+}
+
+const REFUSAL = { code: 'text', why: 'string', ofOneMessage: 'boolean' };
+
+function readRefusal(stored, { owner, name }) {
+  const unreadable = { code: 'bad-record', what: 'the recorded refusal' };
+  try {
+    return recordedRefusal(shaped(parsedJson(stored.string(), unreadable), REFUSAL, unreadable));
+  } catch (error) {
+    if (!(error instanceof BoardRefusal)) throw error;
+    return unreadableRefusal({ owner, name });
+  }
+}
+
+/**
+ * Appends a decision's outcome. A post's records, its facts (its delivered fact and, for a reply, the
+ * facts it records about its parent, its answered and read facts) and the record of its id go in one atomic batch, the post
+ * last; a read is one record; a refusal is kept under its request's name, where that is a request's name.
+ * Every record is written once: a batch or record another forwarder wrote first is refused by the stream,
+ * and the decision is left to be found settled at the next pass. A post refused so for a record the board
+ * holds under its id while it holds no message of that id, which no forwarder leaves, would be refused so
+ * at every pass, so the request is refused instead.
  *
  * @param {object} client a forwarder's client
  * @param {import('../forwarder/decisions.mjs').RecordLookUp} record what the decision read
  * @param {import('../forwarder/decisions.mjs').Decision} decision
- * @returns {Promise<boolean>} whether the request is done with: its outcome is held, or it never
- *   will be on this board; false where it waits for a later pass
+ * @param {import('../forwarder/faults-said.mjs').SayFault} sayFault told of such a record
+ * @returns {Promise<string | undefined>} the outcome the request is done with: held, or one that never
+ *   will be on this board; undefined where it waits for a later pass
  */
-export async function append(client, record, decision) {
+export async function append(client, record, decision, sayFault) {
+  const post = decision.records?.find((one) => one.kind === 'post');
   try {
-    return await APPEND[decision.outcome](client, record, decision);
+    return await APPEND[decision.outcome](client, record, decision) ? decision.outcome : undefined;
   } catch (error) {
-    if (isWrittenOnce(error)) return false;
-    throw error;
+    if (!isWrittenOnce(error)) throw error;
+    if (post === undefined || await wasWrittenByAnother(client, record, decision)) return undefined;
   }
+  const refusal = unreadableMessage(post.id);
+  sayFault(SUBJECTS.id(post.id), new BoardRefusal('bad-record', `the board holds a record of a message ${post.id}, and no message under that id`));
+  return append(client, record, refusedDecision({ owner: post.from, name: requestFileName({ message: post.id }) }, refusal), sayFault);
 }
+
+/**
+ * Whether another forwarder's decision is why a post's batch was refused: it recorded the same post,
+ * whose id it then holds, since a batch is written whole, or a fact the batch records about the
+ * parent, its answered or read fact. Asked of the
+ * stream's leader, which refused the batch.
+ */
+async function wasWrittenByAnother(client, record, { records }) {
+  const post = records.find((one) => one.kind === 'post');
+  const aboutTheParent = records.filter((one) => one.kind === 'fact' && !one.about.equals(post.id)).map((fact) => factSubject(record, fact));
+  for (const subject of [SUBJECTS.id(post.id), ...aboutTheParent]) if (await client.first(STREAM, subject) !== null) return true;
+  return false;
+}
+
+/** The subject of a fact about a message the decision read. */
+const factSubject = (record, fact) => SUBJECTS.fact(fact.fact, { ...record.addressed(fact.about), id: fact.about });
 
 const APPEND = {
   recorded: async (client, record, { records }) => {
     const post = records.find((one) => one.kind === 'post');
     if (post === undefined) {
-      for (const fact of records) await client.writeOnce(SUBJECTS.fact(fact.fact, addressOf(record.post(fact.about))), serialiseRecord(fact));
+      for (const fact of records) await client.writeOnce(factSubject(record, fact), serialiseRecord(fact));
       return true;
     }
     await client.batch(postRecords(record, post, records));
@@ -94,7 +202,7 @@ const APPEND = {
   },
   refused: async (client, record, { owner, name, refusal }) => {
     if (requestOrUndefined(name) === undefined) return true;
-    await client.writeOnce(SUBJECTS.refused(owner, name), JSON.stringify({ code: refusal.code, why: refusal.message }));
+    await client.writeOnce(SUBJECTS.refused(owner, name), JSON.stringify({ code: refusal.code, why: refusal.message, ofOneMessage: isOfOneMessage(refusal) }));
     return true;
   },
   acknowledged: async () => true,
@@ -103,16 +211,12 @@ const APPEND = {
 };
 
 function postRecords(record, post, records) {
-  const address = addressOf(post);
-  const about = (fact) => (fact.about.equals(post.id) ? address : addressOf(record.post(fact.about)));
-  const facts = records.filter((one) => one.kind === 'fact').map((fact) => ({ subject: SUBJECTS.fact(fact.fact, about(fact)), payload: serialiseRecord(fact) }));
+  const address = { to: post.to, id: post.id, from: post.from };
+  const subjectOf = (fact) => (fact.about.equals(post.id) ? SUBJECTS.fact(fact.fact, address) : factSubject(record, fact));
+  const facts = records.filter((one) => one.kind === 'fact').map((fact) => ({ subject: subjectOf(fact), payload: serialiseRecord(fact) }));
   return [
     { subject: SUBJECTS.id(post.id), payload: SUBJECTS.post(address).slice('board.post.'.length) },
     ...facts,
     { subject: SUBJECTS.post(address), payload: serialiseRecord(post) },
   ];
-}
-
-function addressOf({ to, id, from }) {
-  return { to, id, from };
 }

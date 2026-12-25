@@ -1,7 +1,8 @@
-import { decode, encodeUser, fmtCreds, parseCreds } from '@nats-io/jwt';
+import { encodeUser, fmtCreds, parseCreds } from '@nats-io/jwt';
 import { createUser, fromPublic, fromSeed } from '@nats-io/nkeys';
 import { MemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
+import { claimsOf } from './jwt-claims.mjs';
 import { MAX_CREDENTIAL_BYTES } from './layout.mjs';
 import { permissionsFor } from './permissions.mjs';
 
@@ -60,7 +61,7 @@ function refuseLongerThanALine(jwt, name) {
 export async function credentialFrom(text, { account }) {
   try {
     const { jwt, key, aid } = await parseCreds(new TextEncoder().encode(text));
-    const claims = decode(jwt);
+    const claims = claimsOf(jwt);
     const user = fromSeed(new TextEncoder().encode(key));
     if (aid !== account) throw new Error(`it is issued for the account ${aid}, not ${account}`);
     if (claims.sub !== user.getPublicKey()) throw new Error('its seed is not its user');
@@ -68,6 +69,18 @@ export async function credentialFrom(text, { account }) {
   } catch (error) {
     throw new BoardRefusal('bad-credential', `not a member's credential for this board: ${error.message}`);
   }
+}
+
+/**
+ * The user a credential is of, as a refusal names it to whoever gave the credential.
+ *
+ * @param {string} text a credentials file's text
+ * @returns {Promise<string>} the user's name and public key
+ */
+export async function userOf(text) {
+  const { jwt } = await parseCreds(new TextEncoder().encode(text));
+  const { name, sub } = claimsOf(jwt);
+  return `${name} (${sub})`;
 }
 
 function accountKey(seed) {

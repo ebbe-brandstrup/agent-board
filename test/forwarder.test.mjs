@@ -2,13 +2,13 @@ import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { decideRequest, isDeferred, isSettled, namesToDecide } from '../src/local/forwarder.mjs';
 import { acknowledgeRequest, parseRequestFileName, postRequest, readRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
-import { newPost, newFact } from '../src/records.mjs';
+import { newPost, newFact, outcomeOf } from '../src/records.mjs';
 import { recordOf } from './support/values/record-lookup.mjs';
 import { grantsFrom, grantsFromTables } from '../src/grants.mjs';
 import { decideRequest as decideByTheRule } from '../src/forwarder/decisions.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
 
 const [builder, critic, lead] = ['run/builder', 'run/critic', 'run/lead'].map((id) => MemberId.parse(id));
 const grants = grantsFrom({
@@ -88,6 +88,41 @@ test('a post from a member the tables do not define is refused as not-granted', 
   assert.equal(refusedWith(decide(recordOf([]), postEntry(MemberId.parse('run/stranger'), P2, postText(critic, 'x')))), 'not-granted');
 });
 
+test('a read is refused as of the one message where the message was sent to someone else, and not where the grants do not define its reader', () => {
+  for (const [reader, ofTheMessage] of [[builder, true], [MemberId.parse('run/stranger'), false]]) {
+    const decided = decide(withLoggedPost(), readEntry(reader, P1));
+    assert.deepEqual([refusedWith(decided), isOfOneMessage(decided.refusal)], ['not-granted', ofTheMessage], reader.toString());
+  }
+});
+
+/** The board's record `held`, whose post P1 and its facts cannot be read, and which says it is between `between`. */
+const unreadable = (held, between) => {
+  const damaged = new BoardRefusal('bad-record', 'the record cannot be read');
+  const refusing = (lookUp) => (id) => { if (id.equals(P1)) throw damaged; return lookUp(id); };
+  return { ...held, post: refusing(held.post), facts: refusing(held.facts), addressed: (id) => (id.equals(P1) ? { ...between, acknowledged: false } : held.addressed(id)) };
+};
+const told = (decision) => (decision.outcome === 'refused' ? [decision.refusal.code, decision.refusal.message, isOfOneMessage(decision.refusal)] : decision.outcome);
+
+test('a member is told the same of a message it may not read whether the board can read its record, cannot, or cannot say who it is between, and the damage only of one it may read', () => {
+  const asksOf = (member) => [postEntry(member, P2, postText(critic, 'a reply', P1)), postEntry(member, P1, postText(critic, 'again')), readEntry(member, P1)];
+  const elsewhere = { members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/lead'] }, 'run/lead': { address: ['run/critic'], read: ['run/critic'] } } };
+  const given = grantsFrom(elsewhere);
+  const between = { from: critic, to: lead };
+  const post = newPost({ id: P1, ...between, text: 'first', verifiedBy: 'grants-alone', at: earlier, threadOf: () => undefined });
+  const intact = recordOf([post, newFact({ fact: 'delivered', about: P1, by: critic, at: earlier })]);
+  const answers = (record, member) => asksOf(member).map((entry) => told(decide(record, entry, { given })));
+  const toldOfIntact = answers(intact, builder);
+  assert.deepEqual(toldOfIntact.map(([code]) => code), ['unknown-parent', 'id-reused', 'unknown-message']);
+  for (const who of [between, { from: undefined, to: undefined }]) assert.deepEqual(answers(unreadable(intact, who), builder), toldOfIntact);
+  assert.deepEqual(answers(unreadable(intact, between), lead).map(([code]) => code), ['bad-record', 'id-reused', 'bad-record']);
+});
+
+test('a request of a member the grants do not define is refused for the member, where the record of what it asks about cannot be read either', () => {
+  const stranger = MemberId.parse('run/stranger');
+  const decided = decide(unreadable(withLoggedPost(), { from: stranger, to: stranger }), readEntry(stranger, P1));
+  assert.deepEqual(told(decided), ['not-granted', 'run/stranger is not a member the grants define', false]);
+});
+
 for (const [name, entry, code] of [
   ['a post claiming another sender', postEntry(builder, P2, JSON.stringify({ kind: 'post', from: 'run/critic', to: 'run/builder', text: 'as the critic' })), 'bad-record'],
   ['a post over the size limit', postEntry(builder, P2, JSON.stringify({ kind: 'post', to: 'run/critic', text: 'a'.repeat(1024 * 1024 + 1) })), 'too-large'],
@@ -129,6 +164,49 @@ test("a reply's decision records its parent answered by it, and a later reply re
   const second = decide(recordOf([logged, loggedDelivered, ...first.records]), postEntry(critic, P3, postText(builder, 're again', P1)));
   assert.deepEqual(second.records.filter((record) => record.kind === 'fact' && record.fact === 'answered'), []);
   assert.deepEqual(decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 'not a reply'))).records.filter((record) => record.fact === 'answered'), []);
+});
+
+/** The facts a decision records about the message `about`, each as its kind, member and time. */
+const factsAbout = (decision, about) => decision.records.filter((record) => record.kind === 'fact' && record.about.equals(about)).map(({ fact, by, at }) => [fact, by.toString(), at]);
+
+test("a reply by the recipient of the message it answers records that message read by the recipient, in the reply's own decision", () => {
+  const replied = decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 're', P1)));
+  assert.deepEqual(factsAbout(replied, P1), [['answered', critic.toString(), now], ['read', critic.toString(), now]]);
+});
+
+test("a reply by the message's sender, or by a member that may read it and was not sent it, records no read of it", () => {
+  const byTheSender = decide(withLoggedPost(), postEntry(builder, P2, postText(critic, 'and another thing', P1)));
+  assert.deepEqual(factsAbout(byTheSender, P1), [['answered', builder.toString(), now]]);
+  const reader = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'] }, 'run/lead': { address: ['run/builder'], read: ['run/builder'] } } });
+  const byAReader = decide(withLoggedPost(), postEntry(lead, P2, postText(builder, 'seen it', P1)), { given: reader });
+  assert.deepEqual(factsAbout(byAReader, P1), [['answered', lead.toString(), now]]);
+});
+
+test('a reply by the recipient to a message already read records no second read, and a second reply records nothing more about it', () => {
+  assert.deepEqual(factsAbout(decide(recordOf([logged, loggedDelivered, loggedRead]), postEntry(critic, P2, postText(builder, 're', P1))), P1), [['answered', critic.toString(), now]]);
+  const first = decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 're', P1)));
+  const second = decide(recordOf([logged, loggedDelivered, ...first.records]), postEntry(critic, P3, postText(builder, 're again', P1)));
+  assert.deepEqual(factsAbout(second, P1), []);
+});
+
+test("a reply by the recipient to a message held undeliverable records it read beside that fact, so the message's outcome is its read", () => {
+  const undeliverable = newFact({ fact: 'undeliverable', about: P1, by: critic, at: earlier, state: 'listening' });
+  const replied = decide(recordOf([logged, loggedDelivered, undeliverable]), postEntry(critic, P2, postText(builder, 're', P1)));
+  assert.deepEqual(factsAbout(replied, P1), [['answered', critic.toString(), now], ['read', critic.toString(), now]]);
+  const after = recordOf([logged, loggedDelivered, undeliverable, ...replied.records]);
+  assert.deepEqual([Object.keys(after.facts(P1)).sort(), outcomeOf(after.facts(P1))], [['answered', 'delivered', 'read', 'undeliverable'], 'read']);
+});
+
+test("a reply to a message whose recipient the record cannot say records it answered and not read, where the replier may read its sender's traffic", () => {
+  const reader = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': { address: ['run/builder'], read: ['run/builder'] }, 'run/lead': {} } });
+  const recipientUnsaid = { ...withLoggedPost(), addressed: (id) => (id.equals(P1) ? { from: builder, acknowledged: false } : withLoggedPost().addressed(id)) };
+  const replied = decide(recipientUnsaid, postEntry(critic, P2, postText(builder, 're', P1)), { given: reader });
+  assert.deepEqual(factsAbout(replied, P1), [['answered', critic.toString(), now]]);
+});
+
+test("the recipient's read request decided after its reply is settled, recording nothing", () => {
+  const replied = decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 're', P1)));
+  assert.deepEqual(decide(recordOf([logged, loggedDelivered, ...replied.records]), readEntry(critic, P1)), { outcome: 'settled' });
 });
 
 test('a reply to a post the board does not hold is refused as unknown-parent', () => {

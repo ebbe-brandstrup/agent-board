@@ -22,7 +22,7 @@ const allowedOf = (member) => permissionsFor(grants, member).pub.allow;
 test("a member writes nothing of the board's: only requests to its own slots, each named, and its own keys", () => {
   const written = allowedOf(critic).filter((subject) => !subject.startsWith('$JS.'));
   const slots = Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(MemberId.parse('run/critic'), slot));
-  assert.deepEqual(written, [...slots, '$KV.presence.run.critic', '$KV.receivers.run.critic', '$KV.wakes.run.critic', '$KV.unread.run.critic.=.>']);
+  assert.deepEqual(written, [...slots, '$KV.presence.run.critic', '$KV.wakes.run.critic', '$KV.unread.run.critic.=.>']);
   assert.ok(!allowedOf(builder).some((subject) => subject.startsWith('board.')));
 });
 
@@ -34,6 +34,13 @@ test("a member reads only the records of messages to it, from it, and from whom 
   const gets = allowedOf(critic).filter((subject) => subject.startsWith('$JS.API.DIRECT.GET.BOARD.'));
   for (const subject of ['board.fact.*.run.critic.=.>', 'board.fact.*.*.*.*.=.*.run.builder', 'board.refused.run.critic.=.>']) assert.ok(gets.includes(`$JS.API.DIRECT.GET.BOARD.${subject}`), subject);
   assert.ok(!gets.some((subject) => subject.endsWith('run.orchestrator') || subject.includes('board.id.') || subject.includes('board.known.')), gets.join(' '));
+});
+
+test("a member lists its own record and wake record through the buckets' leaders, under each of its views, and no other member's", () => {
+  const listings = (member) => allowedOf(member).map((subject) => /^\$JS\.API\.CONSUMER\.CREATE\.(KV_(?:presence|wakes))\.([^.]+)\.(.+)$/.exec(subject)).filter(Boolean).map(([, stream, view, filter]) => `${stream} ${view} ${filter}`);
+  const views = SUBJECTS.views(critic);
+  const expected = [['KV_presence', '$KV.presence.run.critic'], ['KV_wakes', '$KV.wakes.run.critic']].flatMap(([stream, key]) => views.map((view) => `${stream} ${view} ${key}`));
+  assert.deepEqual(listings(critic), expected);
 });
 
 test("a member is given no stream's information, no get by anything but subject, and no message by sequence, so it learns nothing beyond its grants", () => {
@@ -90,7 +97,7 @@ test("the forwarder writes the board and removes requests, and the installation'
 
 test('the forwarder may read which members were issued credentials, and write nothing there', () => {
   const forwarder = forwarderPermissions().pub.allow;
-  assert.ok(forwarder.includes('$JS.API.DIRECT.GET.KV_issued'));
+  assert.ok(forwarder.includes('$JS.API.STREAM.MSG.GET.KV_issued'));
   assert.ok(!forwarder.some((subject) => subject.startsWith('$KV.issued')));
 });
 

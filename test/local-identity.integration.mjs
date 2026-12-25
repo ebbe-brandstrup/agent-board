@@ -1,17 +1,22 @@
 import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { MEANING_OF_ABSENCE } from '../src/records.mjs';
 import { access, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
-import { readForwarderRecords } from '../src/local/forwarder-record.mjs';
+import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
 import { temporaryNameFor } from '../src/local/files.mjs';
+import { firstRecordFile } from '../src/local/owned-record.mjs';
 import { ASKS, acknowledgeRequest, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
-import { heartbeatFor, serialiseHeartbeat } from '../src/local/heartbeat.mjs';
+import { serialiseMemberRecord } from '../src/member-record.mjs';
+import { timeText } from '../src/time-forms.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { SessionId } from '../src/session-id.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 /** Instants a fixture takes from, so none of them is read from a clock: one long past, whatever the board's time, and one far ahead of it. */
@@ -20,6 +25,7 @@ const FAR_AHEAD_MS = 4_102_444_800_000;
 
 const builder = MemberId.parse(MEMBERS.builder);
 const critic = MemberId.parse(MEMBERS.critic);
+const session = SessionId.parse('s');
 
 describe('the local board, whose records carry the identities they were given', () => {
   let board;
@@ -60,12 +66,12 @@ describe('the local board, whose records carry the identities they were given', 
     assert.deepEqual([status, first.refused, more], [1, 'forwarder-running', []]);
   });
 
-  test('a forwarder stopped with SIGTERM says so, removes its record, and a post is then answered queued at once', async () => {
+  test('a forwarder stopped with SIGTERM says so, lets its lease go, and a post is then answered queued at once', async () => {
     await board.start();
     const lines = board.forwarderLinesReader();
     await board.stop();
     assert.deepEqual((await lines()).at(-1), { stopped: board.folder });
-    assert.deepEqual(await readForwarderRecords(files.folder.forwarders), []);
+    assert.deepEqual(await liveForwarderRecords(files.folder.forwarders), []);
     const { value } = await post('anyone?');
     assert.deepEqual([value.queued, typeof value.id], ['no-forwarder', 'string']);
     assert.equal((await files.outboxFiles(builder)).length, 1, 'its request waits for a forwarder');
@@ -96,19 +102,28 @@ describe('the local board, whose records carry the identities they were given', 
     };
     const withBuilderUser = (user) => ({ members: { ...GRANTS.members, [MEMBERS.builder]: { ...GRANTS.members[MEMBERS.builder], user } } });
 
-    test("an acknowledgement in an outbox, and a heartbeat in a state folder, the member's user does not own are not heard, and the acknowledgement waits in its outbox unrefused", async () => {
+    test("an acknowledgement in an outbox, and a record in a state folder, the member's user does not own are not heard, and the acknowledgement waits in its outbox unrefused", async () => {
       await board.grant({ members: { ...GRANTS.members, [MEMBERS.critic]: { ...GRANTS.members[MEMBERS.critic], user: 'root' } } });
       await board.start();
       const { value } = await post('for the critic');
       await placedInFoldersNotTheMembers([
         [files.folder.outbox(critic), requestFileName({ message: BoardId.parse(value.id), fact: ASKS.acknowledge, attempt: BoardId.fresh(systemClock) }), serialiseRequest(acknowledgeRequest())],
-        [files.folder.state(critic), 'heartbeat.json', serialiseHeartbeat(heartbeatFor(FAR_AHEAD_MS, 60_000))],
+        [path.dirname(firstRecordFile(files.folder.memberRecord(critic))), path.basename(firstRecordFile(files.folder.memberRecord(critic))), serialiseMemberRecord({ session: 'the-session', until: timeText(FAR_AHEAD_MS), turn: 'out' })],
       ]);
-      assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false } });
+      assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false, means: MEANING_OF_ABSENCE } });
       await board.afterAPass({ from: MEMBERS.builder, to: MEMBERS.orchestrator });
       assert.deepEqual((await board.forwarderLines()).filter(({ pass }) => pass?.acknowledged > 0 || pass?.refused > 0), []);
       assert.equal((await listen(300)).value.refused, 'not-granted');
       assert.equal((await files.outboxFiles(critic)).length, 1);
+    });
+
+    test("a member's wake record is changed only by a process of the user its entry names: a wake, a release of hand-overs and a new run are refused as not-granted", async () => {
+      await board.grant(withBuilderUser('root'));
+      const port = board.port();
+      const refused = (error) => error instanceof BoardRefusal && error.code === 'not-granted';
+      await assert.rejects(port.commitWake(builder, { session, ids: [], at: FAR_AHEAD_MS }), refused);
+      await assert.rejects(port.releaseHandOver(builder, { session, ids: [BoardId.fresh(systemClock)] }), refused);
+      await assert.rejects(port.startRun(builder, session), refused);
     });
 
     const exists = (folder) => access(folder).then(() => true, () => false);

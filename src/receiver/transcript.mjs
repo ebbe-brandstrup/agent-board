@@ -5,30 +5,41 @@ const MODEL_RESPONSE = 'PLANNER_RESPONSE';
 const TYPED_PROMPT = 'USER_INPUT';
 
 /**
- * The text a model call newly showed the model, read from the conversation's transcript, which holds
- * one JSON object per line, one per step, each with its `step_index`, its `type` and, for most types,
- * the `content` the model saw. A model response that only calls tools has none, or an empty one.
+ * What a model call showed the model that the board has not been told it read, read from the
+ * conversation's transcript, which holds one JSON object per line, one per step, each with its
+ * `step_index`, its `type` and, for most types, the `content` the model saw.
  *
- * Every step the model sees for the first time in a call lies after its previous response, so the
- * window is the steps after the last model response before step `initialNumSteps`, the steps of
- * the call just made included, or every step where no response precedes it. A step agy injected for
- * the call may lie on either side of the count, and lies in the window on both. A step may lie in
- * two calls' windows, which reads its frames twice and changes nothing.
+ * A call is shown every step before its own response, the first model response at or after
+ * `initialNumSteps`, or, where that is not written yet, before `initialNumSteps`; a step agy
+ * injected for the call lies on either side of the count, and a tool's result written after the
+ * response is shown to the next call. The text is those steps from `from` on, where `from` is how
+ * far the board was last told of reads, kept by the caller and moved to `readThrough` only once
+ * the reads of this text are answered. So a frame stays in every later call's text until a read
+ * of it is answered, whichever hook did not run: Escape, which runs none, a kill between a
+ * response and its hook, and a hook that failed each leave the record where it was. A `from` past
+ * the transcript's last step is one kept for another transcript, and reads from its start.
  *
  * @param {{ initialNumSteps: number }} event the model call's event, whose count is the steps the
  *   conversation held when the call began
  * @param {string} transcript the transcript file's text
- * @returns {string} the windowed steps' contents, line ends as agy shows them, joined by `\n`; empty
- *   for an empty transcript
- * @throws {BoardRefusal} `bad-invocation` for a count that is not a whole number of steps, and for a
- *   line of the transcript that is not a step
+ * @param {number} from the first step whose reads the board has not been told of; 0 where it never was
+ * @returns {{ text: string, readThrough: number }} `text` the steps' contents, line ends as agy
+ *   shows them, joined by `\n`, empty for an empty transcript; `readThrough` the step the board is
+ *   told of reads up to once those of `text` are answered
+ * @throws {BoardRefusal} `bad-invocation` for a count or a `from` that is not a whole number of
+ *   steps, and for a line of the transcript that is not a step
  */
-export function transcriptWindow({ initialNumSteps }, transcript) {
-  requireStepCount(initialNumSteps);
+export function shownToTheModel({ initialNumSteps }, transcript, from) {
+  requireStepCount(initialNumSteps, "the event's initialNumSteps");
+  requireStepCount(from, 'the step reads were last told of');
   const steps = stepsOf(transcript);
-  const previousResponse = steps.findLastIndex(({ index, type }) => type === MODEL_RESPONSE && index < initialNumSteps);
-  return steps.slice(previousResponse + 1).map(({ content }) => content).join('\n');
+  const readThrough = steps.find(({ index, type }) => type === MODEL_RESPONSE && index >= initialNumSteps)?.index ?? initialNumSteps;
+  const start = from > lastIndex(steps) + 1 ? 0 : from;
+  const text = steps.filter(({ index }) => index >= start && index < readThrough).map(({ content }) => content).join('\n');
+  return { text, readThrough };
 }
+
+const lastIndex = (steps) => Math.max(-1, ...steps.map(({ index }) => index));
 
 /**
  * @param {string} transcript the transcript file's text
@@ -40,8 +51,8 @@ export function typedPrompts(transcript) {
   return stepsOf(transcript).filter(({ type }) => type === TYPED_PROMPT).length;
 }
 
-function requireStepCount(count) {
-  if (!Number.isSafeInteger(count) || count < 0) throw new BoardRefusal('bad-invocation', `the event's initialNumSteps is a whole number of steps, and this one is ${JSON.stringify(count)}`);
+function requireStepCount(count, what) {
+  if (!Number.isSafeInteger(count) || count < 0) throw new BoardRefusal('bad-invocation', `${what} is a whole number of steps, and this one is ${JSON.stringify(count)}`);
 }
 
 /** @returns {{ index: number, type: string, content: string }[]} the transcript's steps in its order */

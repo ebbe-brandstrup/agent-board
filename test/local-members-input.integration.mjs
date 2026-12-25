@@ -12,8 +12,11 @@ import { MemberId } from '../src/member-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
-/** A file another operating-system user owns, which this user may read. */
-const OTHERS_FILE = '/private/etc/shells';
+/**
+ * A file another operating-system user owns, which this user may read. Linux refuses this user a
+ * hard link to it, where `fs.protected_hardlinks` is set, as it is by default.
+ */
+const OTHERS_FILE = '/etc/shells';
 
 describe('what one member writes costs the others nothing', () => {
   let board;
@@ -54,7 +57,7 @@ describe('what one member writes costs the others nothing', () => {
     const asked = { message: BoardId.fresh(systemClock) };
     await mkdir(files.folder.outbox(builder), { recursive: true });
     const linked = await link(OTHERS_FILE, outboxFile(builder, asked)).then(() => true, () => false);
-    if (!linked || (await stat(OTHERS_FILE)).uid === process.getuid()) return context.skip(`${OTHERS_FILE} cannot be hard-linked here, or this user owns it`);
+    if (!linked || (await stat(OTHERS_FILE)).uid === process.getuid()) return context.skip(`this system refuses this user a hard link to ${OTHERS_FILE}, as Linux does where fs.protected_hardlinks is set, or this user owns it`);
     await board.start();
     const told = await toldWhenAskedAgain(asked);
     assert.equal(told.refused, 'bad-record');
