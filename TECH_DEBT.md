@@ -822,8 +822,8 @@ misfiled: `board ask` would then name the turn, which the prompt's note would ha
 ## A turn stopped in a session that is not taken up again is not posted
 
 No harness's event tells of an interrupted turn as a turn's end does, so it is filed at the session's next event and posted at its
-next turn's end. A session quit after the interrupt has neither. The owner has accepted this until the effort in
-[`ROADMAP.md`](ROADMAP.md#posting-a-turn-that-was-stopped-as-its-session-ended) closes it.
+next turn's end. A session quit after the interrupt has neither. The owner has accepted this until the
+effort `ROADMAP.md` names for it, posting a turn that was stopped as its session ended, closes it.
 
 Two prompts are left out by choice. Claude Code gives a prompt aborted before any answer back to its user, and the
 next prompt then follows the same entry, so posting both would show an edited prompt twice. A prompt given to a harness without
