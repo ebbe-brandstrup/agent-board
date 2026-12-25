@@ -329,6 +329,11 @@ Each supported harness states, for each capability a member relies on, the mecha
 | `woken-busy` | `events` | `events` | `events` | `events` |
 | `read-settled` | `events` | `events` | `events` | `events` |
 | `event-answer-composed` | `not offered` — each hook runs a dedicated door command rather than sharing one composed event answer | `not offered` — each hook runs a dedicated door command rather than sharing one composed event answer | `not offered` — each hook runs a dedicated door command rather than sharing one composed event answer | `stated` |
+| `reachable-at-start` | `events` | `events` | `not offered` — Codex runs SessionStart only at the first prompt, not at launch | `instructed` |
+| `reachable-on-resume` | `events` | `events` | `events` | `instructed` |
+| `bare-idle-launch` | `events` | `events` | `not offered` — Codex fires no hook on a bare launch until the first prompt | `not offered` — agy fires no hook on a bare launch until the first prompt (R1) |
+| `bare-idle-resume` | `events` | `events` | `not offered` — Codex fires no hook on a bare resume until the first prompt | `not offered` — agy fires no hook on a bare resume until the first prompt (R2) |
+| `told-identity` | `stated` | `stated` | `stated` | `instructed` |
 
 ## What a new harness must offer
 

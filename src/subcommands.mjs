@@ -1,4 +1,5 @@
 import { listenOnce, postMessage } from './adapter.mjs';
+import { memberBrief } from './agy/member-brief.mjs';
 import { commandTable, contractStated } from './contract.mjs';
 import { answerOfRead } from './forwarder/submission.mjs';
 import { answerOfPresence } from './member-state.mjs';
@@ -117,6 +118,13 @@ export const SUBCOMMANDS = commandTable({
     prints: 'The post, as `board posts` lists it.',
     refuses: { ...BOARD_REFUSALS, 'unknown-message': 'the board holds no such message, or <id> may not read it', 'bad-record': 'the message is held and cannot be read: ask its sender to post it again, under another id; or the board was made by another build' },
     run: async ({ msg, as }, io) => (await io.port()).show(as, msg),
+  },
+  brief: {
+    form: '--as <id> [--command <name>]',
+    does: 'Prints the agent board brief for the member <id>: the shared frame wording and the member-specific identity naming <id> and the board command (--command, defaulting to `board`).',
+    prints: '{ frame, identity }.',
+    refuses: { 'bad-member': 'the member id is malformed', 'bad-invocation': 'an argument is missing, malformed or not one the command takes' },
+    run: async ({ as, command }) => memberBrief({ member: as, boardCommand: command }),
   },
   forward: {
     form: '[--watch <ms>] [--idle <ms>] [--grants <name>]',

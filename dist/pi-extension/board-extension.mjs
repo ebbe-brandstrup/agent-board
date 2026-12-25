@@ -40,7 +40,17 @@ var MAX_TEXT_BYTES = 1024 * 1024;
 
 // src/receiver/harness-rows.mjs
 var CLAUDE_HOOK_TIMEOUT_LIMIT_S = 2147483;
-var CAPABILITIES = Object.freeze(["woken-idle", "woken-busy", "read-settled", "event-answer-composed"]);
+var CAPABILITIES = Object.freeze([
+  "woken-idle",
+  "woken-busy",
+  "read-settled",
+  "event-answer-composed",
+  "reachable-at-start",
+  "reachable-on-resume",
+  "bare-idle-launch",
+  "bare-idle-resume",
+  "told-identity"
+]);
 var MECHANISM_KINDS = Object.freeze(["events", "instructed", "stated", "launch-rules"]);
 var SESSION = "{session}";
 var TEXT = "{text}";
@@ -64,7 +74,12 @@ var HARNESS_ROWS = Object.freeze({
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
       "read-settled": { kind: "events", proofs: ["CAP3"] },
-      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" }
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" },
+      "reachable-at-start": { kind: "events", proofs: ["CAP1"] },
+      "reachable-on-resume": { kind: "events", proofs: ["CAP1"] },
+      "bare-idle-launch": { kind: "events", proofs: ["CAP1"] },
+      "bare-idle-resume": { kind: "events", proofs: ["CAP1"] },
+      "told-identity": { kind: "stated", proofs: ["A9"] }
     }
   }),
   pi: row({
@@ -86,7 +101,12 @@ var HARNESS_ROWS = Object.freeze({
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
       "read-settled": { kind: "events", proofs: ["CAP3"] },
-      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" }
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" },
+      "reachable-at-start": { kind: "events", proofs: ["CAP1"] },
+      "reachable-on-resume": { kind: "events", proofs: ["CAP1"] },
+      "bare-idle-launch": { kind: "events", proofs: ["CAP1"] },
+      "bare-idle-resume": { kind: "events", proofs: ["CAP1"] },
+      "told-identity": { kind: "stated", proofs: ["A9"] }
     }
   }),
   codex: row({
@@ -108,7 +128,12 @@ var HARNESS_ROWS = Object.freeze({
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
       "read-settled": { kind: "events", proofs: ["CAP3"] },
-      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" }
+      "event-answer-composed": { offered: false, reason: "each hook runs a dedicated door command rather than sharing one composed event answer" },
+      "reachable-at-start": { offered: false, reason: "Codex runs SessionStart only at the first prompt, not at launch" },
+      "reachable-on-resume": { kind: "events", proofs: ["CAP1"] },
+      "bare-idle-launch": { offered: false, reason: "Codex fires no hook on a bare launch until the first prompt" },
+      "bare-idle-resume": { offered: false, reason: "Codex fires no hook on a bare resume until the first prompt" },
+      "told-identity": { kind: "stated", proofs: ["A9"] }
     }
   }),
   agy: row({
@@ -130,7 +155,12 @@ var HARNESS_ROWS = Object.freeze({
       "woken-idle": { kind: "events", proofs: ["CAP1"] },
       "woken-busy": { kind: "events", proofs: ["CAP2"] },
       "read-settled": { kind: "events", proofs: ["CAP3"] },
-      "event-answer-composed": { kind: "stated", proofs: ["A6", "A7"] }
+      "event-answer-composed": { kind: "stated", proofs: ["A6", "A7"] },
+      "reachable-at-start": { kind: "instructed", proofs: ["A8"] },
+      "reachable-on-resume": { kind: "instructed", proofs: ["A8"] },
+      "bare-idle-launch": { offered: false, reason: "agy fires no hook on a bare launch until the first prompt (R1)" },
+      "bare-idle-resume": { offered: false, reason: "agy fires no hook on a bare resume until the first prompt (R2)" },
+      "told-identity": { kind: "instructed", proofs: ["A9"] }
     }
   })
 });

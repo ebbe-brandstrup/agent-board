@@ -33,10 +33,10 @@ export function stopInstruction(command) {
 
 const SAFE_WORD = /^[\w@%+=:,./-]+$/;
 
-function shellWord(word) {
+export function shellWord(word) {
   return SAFE_WORD.test(word) ? word : singleQuoted(word);
 }
 
-function singleQuoted(word) {
+export function singleQuoted(word) {
   return `'${word.replaceAll("'", "'\\''")}'`;
 }
