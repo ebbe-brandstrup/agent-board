@@ -73,7 +73,8 @@ one kind of fact, one step to the forwarder's pass, and one command, and it rais
   successor is put right, what waited is returned.
 - **Only a member the tables define is retired.** One they leave undefined, as where two tables give it different users,
   has nothing returned. A table refused whole states nothing, a retirement included, and the other tables stand.
-- **A retired member is cleared away in two steps.** Once its inbox shows nothing unread, everything it had is returned,
+- **A retired member is cleared away in two steps.** Once the board says it is retired and its inbox shows nothing
+  unread, everything it had is returned,
   and other members' `read` and `inbox` lists may drop it, once they need its messages no more: a coordinator's credential
   then has room for the next agent, so the room is for the agents listed at one time, not for all there ever were. Its
   own entry, and its place in others' `address` lists, are what tell a sender of the successor, so they stay for as long
@@ -84,7 +85,8 @@ one kind of fact, one step to the forwarder's pass, and one command, and it rais
 ### P-REFUSED: a post to a retired member
 
 The forwarder refuses it `retired`, naming the successor in the reason. It is judged after whether the sender may
-address the member, as every rule about a post is, so a sender that may not is told that alone. A post the board already
+address the member, as every rule about a post is, so a sender that may not is told that alone. That
+is the order of the rules and hides nothing, since any member may ask whether another is retired (P-SAID). A post the board already
 holds is judged as it is for any recipient, whether or not that one has been retired since: the retirement is asked about
 only where the board holds nothing under the post's id.
 
@@ -156,7 +158,7 @@ Each is the post as `board posts` lists it, with its `facts` as `board facts` gi
 
 - **A member reads its own inbox without a grant,** as it reads its own messages now. Another's takes the `inbox`
   grant, and is otherwise refused `not-granted`.
-- **`--unread` lists the messages with neither a read nor a return.** Its cost follows what is unread, not the
+- **`--unread` lists the messages with neither a read nor a return.** Its cost follows the member's unread entries, not the
   member's history. Listing everything follows the history, as `board posts` does.
 - **On NATS it is read in two steps, one way for both forms:** first where the messages are and how large, without their
   text, then the messages and their facts in groups of bounded size. A server closes a connection it has 64 MiB waiting
@@ -170,7 +172,9 @@ recorder granted an inbox records it, and a coordinator may reply in such a thre
 recipient's alone.
 
 **On NATS a grant is part of the credential,** so a coordinator is issued a new one when an agent is added, as `read`
-grants require now. An inbox's posts and unread entries are listed under every view name its reader has, as everything
+grants require now. A session already running keeps the credential it started with, so an installation that starts
+agents as it goes defines and grants them ahead, under ids it will use, and one credential then covers them. Otherwise a
+command is given the new credential's keeper, or the session is started again, and the refusal says so. An inbox's posts and unread entries are listed under every view name its reader has, as everything
 else it lists is, so nothing that lists asks which name it may use. Its facts are got message by message, and listed only
 by a member that posts to nobody, for its records, as now. Listing under one name alone would make a credential about half as long, and was
 rejected: it is a rule of its own at every listing, and makes reads that need that name take turns.
@@ -248,6 +252,9 @@ every change of form.
 | A post retried under its id | the recorded post answers | unchanged, whoever has been retired since |
 | A reply to a message from a member retired since | the reply also marks its parent read and answered | the reply is refused and marks nothing; the recipient's own read still does |
 | A NATS member's credential | a member that posts lists what it sent and not what it was sent | it lists its own inbox as well, as one that posts to nobody does already, whatever words its tables use |
+| A NATS forwarder's look for requests | it asks each member's slots in turn, which few members kept short | it asks once whose slots hold any, so members that send nothing, a retired one among them, cost a pass nothing |
+| A receiver's look at its unread entries on NATS | they come with their messages' text, which a session past 64 MiB of them never gets through | they come without it |
+| A message `answered` | by its recipient, or by a member that may read its sender | by one that may read its recipient's inbox too |
 | `board issue` | a credential within the board's limit is one the server takes | the server has taken it once, or it is not given |
 | A server set up for the board, and every other account on it | a client that has not logged in can have it hold 64 KiB | 1 MiB, once the installation raises the line |
 | Finding a message by its id on NATS, for `show`, `facts` and a reply | a member reads few enough others to ask one after another | they are asked together |
@@ -271,6 +278,8 @@ each new behaviour fails before its code.
 | A52 | The outcome is read, then returned, then undeliverable; neither fact of the forwarder's is written once a read is held; only the outcome carries a `means` | a return stands over a read, or is written after one, or an outranked fact still gives its advice |
 | A53 | A pass returns every unread message of a retired member, an undeliverable one among them, and no other; a second pass writes nothing | one is left, a read one is returned, or a fact is written twice |
 | A65 | On NATS an inbox larger than the server keeps waiting for one connection is listed whole, and returning messages asks for no message's text | the server closes the connection |
+| A66 | A NATS forwarder's pass asks once for the members whose slots hold requests, and then those members' slots alone | a member with none is asked about |
+| A67 | On NATS a member with more unread than the server keeps waiting for one connection is handed its oldest message | the server closes the connection |
 | A54 | On both boards a returned message is not handed over, to a session of any supported harness, nor counted as waiting; its text is still shown and its fact names the successor | any of them gives it, or the text is gone |
 | A55 | `state`, `present` and `heartbeat` give `retiredTo` and what it means, and stop once the table no longer retires the member | any of them still says to wait, or a retirement undone is still told |
 | A56 | `inbox` lists a member's own messages without a grant and another's under one, and is refused `not-granted` otherwise; `show` and `facts` follow the same grant, and marking read does not | a reader without the grant is shown a message, or one with it marks it read |

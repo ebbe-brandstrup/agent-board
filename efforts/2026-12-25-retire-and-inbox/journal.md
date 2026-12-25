@@ -238,3 +238,18 @@ the plan's T8.
 - The listing without text is made in the plan's T5, its first user, rather than in T9.
 - Not taken: having the forwarder look a damaged message up by its recipient's id length rather than under the member's
   filters. It is a tidier look-up on a path only damage reaches, and changes nothing a member sees.
+
+## 2026-12-25: review round 10: four findings, all taken
+
+- **A NATS pass asked every member's slots in turn,** and this effort is what makes members accumulate: some hundreds
+  over a 20 ms link would outlast the forwarder's lease. It lists the waiting requests once, without their text.
+- **A receiver's look had the 64 MiB fault that the inbox had,** and the fix was being built beside it. It uses it.
+- **A case over a counting store** would have broken `TESTING.md`; the count is taken at the wire's stand-in.
+- **A running coordinator keeps its first credential.** The documents say to grant agents ahead, and what to do
+  otherwise. A keeper that takes a replacement on the same socket would remove the case. It is a mechanism of its own, so
+  it is a question for the captain and not in this plan.
+- Rounds 5 to 10 kept finding one thing in new places: work whose size the short credential, or few members, had kept
+  small. Every listing, first look and loop in `src/nats/` was then read for it. What is left: `board posts` and a
+  recorder's `records` list whole messages, which the plan records as debt; a recorder lists once for each member it
+  reads, recorded already; and a forwarder that starts reads the unread entries one at a time, reporting progress after
+  each, so its lease holds and only its start is slower.
