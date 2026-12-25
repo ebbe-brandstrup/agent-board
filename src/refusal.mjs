@@ -35,6 +35,8 @@ export function ofOneMessage(refusal) {
   return refusal;
 }
 
+const RECORDED = new WeakSet();
+
 /**
  * The refusal a board recorded, marked as its maker marked it: the one way any board's record or view
  * of a refusal is read back as a refusal.
@@ -44,7 +46,16 @@ export function ofOneMessage(refusal) {
  */
 export function recordedRefusal({ code, why, ofOneMessage: isOfTheMessage }) {
   const refusal = new BoardRefusal(code, why);
+  RECORDED.add(refusal);
   return isOfTheMessage ? ofOneMessage(refusal) : refusal;
+}
+
+/**
+ * @returns {boolean} whether `error` is a refusal the board recorded, so its answer to that request whenever it is
+ *   asked, rather than one met on the way to asking. A refusal's code alone cannot say which: `board-failed` is both
+ */
+export function isRecorded(error) {
+  return RECORDED.has(error);
 }
 
 /** @returns {boolean} whether `error` is a refusal its maker marked with `ofOneMessage` */

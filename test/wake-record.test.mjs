@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
-import { EMPTY_WAKE_RECORD, handedAt, handedIds, handedTo, lastWakeOf, parseWakeRecord, serialiseWakeRecord, WAKE_RECORD_CHANGES, withHandOverReleased, withRunStarted, withWake } from '../src/wake-record.mjs';
+import { EMPTY_WAKE_RECORD, handedAt, handedIds, handedTo, isRunSuperseded, lastWakeOf, parseWakeRecord, serialiseWakeRecord, WAKE_RECORD_CHANGES, withHandOverReleased, withRunStarted, withWake } from '../src/wake-record.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 
@@ -58,19 +58,64 @@ const processOf = (pid, startedAt = '1798059838.207102') => ({ host: 'a-host', p
 const handedInProcess = (process) => withWake(EMPTY_WAKE_RECORD, { session, ids: [a], at, holder: process }, none);
 const keptFor = (process) => ({ session, holder: process, keptForItsHolder: true });
 
-test('a run kept for the process that holds it stays where the same process starts a receiver again, its hand-overs kept', () => {
-  assert.deepEqual([...handedTo(withRunStarted(handedInProcess(processOf(41)), keptFor(processOf(41)), none), session)], [a]);
+test('A15 a run kept for its process refuses a second wake of the same message under that live process, keeps its hand-overs across restarts in that process, and hands the message again under a new process', () => {
+  const p1 = processOf(41);
+  const p2 = processOf(42);
+  const handed = handedInProcess(p1);
+  assert.deepEqual([...handedTo(withRunStarted(handed, keptFor(p1), none), session, p1)], [a]);
+  assert.equal(withWake(handed, { session, ids: [a], at: at + 1, follows: at, holder: p1 }, none), undefined);
+  const taken = withRunStarted(handed, keptFor(p2), none);
+  assert.deepEqual([...handedTo(taken, session, p2)], []);
+  const handedAgain = withWake(taken, { session, ids: [a], at: at + 1, follows: at, holder: p2 }, none);
+  assert.deepEqual([...handedTo(handedAgain, session, p2)], [a]);
+  assert.deepEqual([...handedTo(withRunStarted(handedAgain, keptFor(p2), none), session, p2)], [a]);
 });
 
-test('a run kept for the process that holds it starts anew where another process takes the session up, handed nothing yet, and is held by the process its next wake names', () => {
-  const taken = withRunStarted(handedInProcess(processOf(41)), keptFor(processOf(42)), none);
-  assert.deepEqual([...handedTo(taken, session)], []);
-  const handedAgain = withWake(taken, { session, ids: [a], at: at + 1, follows: at, holder: processOf(42) }, none);
-  assert.deepEqual([...handedTo(withRunStarted(handedAgain, keptFor(processOf(42)), none), session)], [a]);
-});
-
-test('a process id used again by a process started later is another process, and starts a new run', () => {
+test('A16 a process id used again by a process started later is another process, and starts a new run', () => {
   assert.deepEqual([...handedTo(withRunStarted(handedInProcess(processOf(41)), keptFor(processOf(41, '1798059999.000001')), none), session)], []);
+});
+
+test('A17 a new conversation in the same process is another run, handed nothing yet, and accepts the same message', () => {
+  const p1 = processOf(41);
+  const record = handedInProcess(p1);
+  assert.deepEqual([...handedTo(record, other, p1)], []);
+  const wokenOther = withWake(record, { session: other, ids: [a], at: at + 1, follows: at, holder: p1 }, none);
+  assert.deepEqual([...handedTo(wokenOther, other, p1)], [a]);
+});
+
+test('A17b isRunSuperseded reports true for an older conversation once a newer conversation starts under the same process, false for the newest or another process or no holder, and newest round-trips through serialisation', () => {
+  const p1 = processOf(41);
+  const p2 = processOf(42);
+  const first = withRunStarted(EMPTY_WAKE_RECORD, { session, holder: p1, keptForItsHolder: true }, none);
+  assert.equal(isRunSuperseded(first, session, p1), false);
+  assert.equal(isRunSuperseded(first, session, undefined), false);
+
+  const wokenFirst = withWake(first, { session, ids: [a], at, holder: p1 }, none);
+  assert.equal(isRunSuperseded(wokenFirst, session, p1), false);
+
+  const second = withRunStarted(wokenFirst, { session: other, holder: p1, keptForItsHolder: true }, none);
+  assert.equal(isRunSuperseded(second, session, p1), true);
+  assert.equal(isRunSuperseded(second, other, p1), false);
+  assert.equal(isRunSuperseded(second, session, p2), false);
+  assert.equal(isRunSuperseded(second, session, undefined), false);
+
+  const restarted = withRunStarted(second, { session, holder: p1, keptForItsHolder: true }, none);
+  assert.equal(isRunSuperseded(restarted, session, p1), false);
+  assert.equal(isRunSuperseded(restarted, other, p1), true);
+
+  const otherProcess = withRunStarted(wokenFirst, { session: other, holder: p2, keptForItsHolder: true }, none);
+  assert.equal(isRunSuperseded(otherProcess, session, p1), false);
+  assert.equal(isRunSuperseded(otherProcess, other, p2), false);
+  const bothWoken = withWake(otherProcess, { session: other, ids: [a], at: at + 1, follows: at, holder: p2 }, none);
+  assert.deepEqual([[...handedTo(bothWoken, session, p1)], [...handedTo(bothWoken, other, p2)]], [[a], [a]]);
+  assert.equal(withWake(bothWoken, { session, ids: [a], at: at + 2, follows: at + 1, holder: p1 }, none), undefined);
+  assert.equal(withWake(bothWoken, { session: other, ids: [a], at: at + 2, follows: at + 1, holder: p2 }, none), undefined);
+
+  const roundTripped = parseWakeRecord(serialiseWakeRecord(second));
+  assert.deepEqual(roundTripped, second);
+  assert.equal(isRunSuperseded(roundTripped, session, p1), true);
+  assert.equal(isRunSuperseded(roundTripped, other, p1), false);
+  assert.throws(() => isRunSuperseded(EMPTY_WAKE_RECORD, 'the-session', undefined), refusedAsBadRecord);
 });
 
 test('a run kept for its holder names the process holding it: one started so with none is refused as bad-record, and a run no process was named for, as a row that keeps none leaves it, starts anew', () => {
@@ -108,10 +153,10 @@ test("the process holding a session's run is written with the record and read ba
   assert.deepEqual([...handedTo(withRunStarted(parseWakeRecord(serialiseWakeRecord(started)), keptFor(processOf(41)), none), session)], [a]);
 });
 
-test('a record holds nothing of a session whose run holds nothing: a run started, or one whose every message is read, leaves no holder and no run', () => {
+test('a run started, or one whose every message is read, leaves no holder and no run', () => {
   const started = withRunStarted(EMPTY_WAKE_RECORD, keptFor(processOf(41)), none);
   const read = withRunStarted(withWake(handedInProcess(processOf(41)), { session: other, ids: [b], at: at + 1, follows: at, holder: processOf(7) }, none), { session: other }, new Set([a]));
-  assert.deepEqual(JSON.parse(serialiseWakeRecord(started)), { runs: {} });
+  assert.deepEqual(JSON.parse(serialiseWakeRecord(started)), { runs: {}, newest: { 'a-host\u000041\u00001798059838.207102': 'the-session' } });
   assert.deepEqual(JSON.parse(serialiseWakeRecord(read)), { last: JSON.parse(serialiseWakeRecord(read)).last, runs: {} });
 });
 
@@ -185,6 +230,7 @@ test('the record is written as JSON naming the last wake and, for each run, each
 test('a wake record the board did not write is refused as bad-record', () => {
   const handedNow = `{"state":"handed","since":"2026-12-01T10:00:07.250Z"}`;
   for (const text of ['not json', '{"last":"yesterday","runs":{}}', '{"runs":{"bad session":{}}}', `{"runs":{"the-session":{"not-an-id":${handedNow}}}}`, '{"runs":{},"extra":1}', '{"runs":[]}', '{"runs":{},"holders":{"bad session":{"host":"h","pid":1,"startedAt":"1"}}}', '{"runs":{},"holders":{"the-session":{"host":"h","pid":"1","startedAt":"1"}}}',
+    '{"runs":{},"newest":[]}', '{"runs":{},"newest":{"":"the-session"}}', '{"runs":{},"newest":{"k":"bad session"}}', '{"runs":{},"newest":{"k":123}}',
     `{"runs":{"the-session":{"${a}":{"state":"lost","since":"2026-12-01T10:00:07.250Z"}}}}`, `{"runs":{"the-session":{"${a}":{"state":"handed"}}}}`, `{"runs":{"the-session":["${a}"]}}`, `{"last":"2026-12-01T10:00:07.250Z","runs":{"the-session":["${a}","${b}"]}}`]) {
     assert.throws(() => parseWakeRecord(text), refusedAsBadRecord, text);
   }

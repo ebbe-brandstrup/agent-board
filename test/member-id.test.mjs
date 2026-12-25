@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { longestMemberId, MAX_MEMBER_ID_LENGTH, MAX_SEGMENT_LENGTH, MemberId, requireMemberId } from '../src/member-id.mjs';
+import { longestMemberId, MAX_MEMBER_ID_LENGTH, MAX_SEGMENT_LENGTH, MemberId, MemberPrefix, requireMemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
@@ -104,3 +104,22 @@ test('the longest member id is as long as an id may be, and reads back unchanged
   assert.ok(longest.segments.every((segment) => segment.length <= MAX_SEGMENT_LENGTH));
   assert.ok(MemberId.parse(longest.toString()).equals(longest));
 });
+
+test('A36: a prefix covers members under it, at any depth, and not itself or a sibling that begins the same', () => {
+  const prefix = MemberPrefix.parse('run/team/*');
+  const covered = (text) => prefix.covers(MemberId.parse(text));
+  assert.deepEqual(['run/team/a', 'run/team/a/b/c'].map(covered), [true, true]);
+  assert.deepEqual(['run/team', 'run/teams/a', 'run/team-2/a', 'run', 'other/team/a'].map(covered), [false, false, false, false, false]);
+});
+
+test('a prefix reads back as it was written, and is asked with a member id value alone', () => {
+  assert.equal(MemberPrefix.parse('run/team/*').toString(), 'run/team/*');
+  assert.notDeepStrictEqual(MemberPrefix.parse('run/a/*'), MemberPrefix.parse('run/b/*'));
+  assert.throws(() => MemberPrefix.parse('run/*').covers('run/a'), refusedAs('bad-member'));
+});
+
+for (const value of ['*', '/*', 'run*', 'run/', 'run', 'run/*/a', 'run/*/*', 'a b/*', undefined, 7]) {
+  test(`a prefix refuses ${JSON.stringify(value) ?? 'undefined'}, which is not a member id followed by "/*"`, () => {
+    assert.throws(() => MemberPrefix.parse(value), refusedAs('bad-member'));
+  });
+}

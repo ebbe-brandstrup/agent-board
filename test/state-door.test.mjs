@@ -25,7 +25,7 @@ const turnFor = (harness, given) => {
 const MAPPED = {
   claude: { arguments: () => ({}), session: (event) => recordingOf('claude', event).event.session_id, events: { UserPromptSubmit: 'turn-started', PreToolUse: 'in-turn', PostToolUse: 'in-turn', Stop: 'turn-ended', StopFailure: 'turn-ended' } },
   codex: { arguments: () => ({}), session: (event) => recordingOf('codex', event).event.session_id, events: { UserPromptSubmit: 'turn-started', PreToolUse: 'in-turn', PostToolUse: 'in-turn', Stop: 'turn-ended', Interrupt: 'turn-ended' } },
-  agy: { arguments: (event) => ({ session: 'an-agy-conversation', event }), session: () => 'an-agy-conversation', events: { PreInvocation: 'turn-started', PostInvocation: 'in-turn', Stop: 'turn-ended' } },
+  agy: { arguments: (event) => ({ event, env: { ANTIGRAVITY_SOURCE_METADATA: JSON.stringify({ conversationId: 'an-agy-conversation' }) } }), session: () => 'an-agy-conversation', events: { PreInvocation: 'turn-started', PostInvocation: 'in-turn', Stop: 'turn-ended' } },
 };
 
 test('A26 for each row, each event its map names writes its meaning for the session its row names', () => {
@@ -61,6 +61,8 @@ test('a mapped event whose session is not where its row says is refused as a bad
   assert.throws(() => turnOf(HARNESS_ROWS.codex, { input: harnessEvent('codex', 'Stop', { session_id: undefined }) }), refusedAs('bad-invocation'));
   assert.throws(() => turnOf(HARNESS_ROWS.codex, { input: harnessEvent('codex', 'Stop'), session: recordedSession('codex') }), refusedAs('bad-invocation'));
   assert.throws(() => turnOf(HARNESS_ROWS.pi, { input: '', event: 'agent_start' }), refusedAs('bad-invocation'));
+  assert.throws(() => turnOf(HARNESS_ROWS.agy, { input: '', event: 'PreInvocation', env: {} }), refusedAs('bad-invocation'));
+  assert.throws(() => turnOf(HARNESS_ROWS.agy, { input: '', event: 'PreInvocation', session: 'an-agy-conversation', env: { ANTIGRAVITY_SOURCE_METADATA: JSON.stringify({ conversationId: 'an-agy-conversation' }) } }), refusedAs('bad-invocation'));
 });
 
 const critic = MemberId.parse('run/critic');
@@ -139,6 +141,44 @@ test("beside a door's own work, a turn event refused for where its session is, o
   const failing = boardRecordingTurns({ failure: new TypeError('disk on fire') });
   const notRecorded = await recordTurnBeside({ board: failing.board, member: critic, harness: HARNESS_ROWS.claude, given: { input: harnessEvent('claude', 'Stop') }, at: MADE });
   assert.deepEqual(notRecorded, { turnFailed: 'disk on fire' });
+});
+
+test("beside a door's own work, a supplied turn value or thunk is recorded, explicit undefined records nothing without calling turnOf, and a throwing thunk is reported as turnFailed", async () => {
+  const session = SessionId.parse('agy-conv-1');
+  const direct = boardRecordingTurns();
+  assert.deepEqual(
+    await recordTurnBeside({ board: direct.board, member: critic, turn: { kind: 'turn-started', session }, at: MADE }),
+    {},
+  );
+  assert.deepEqual(direct.calls, [['open'], ['recordLayer', 'run/critic', 'turn-started', 'agy-conv-1', MADE, TURN_LEASE]]);
+
+  const thunked = boardRecordingTurns();
+  assert.deepEqual(
+    await recordTurnBeside({ board: thunked.board, member: critic, turn: () => ({ kind: 'in-turn', session }), at: MADE }),
+    {},
+  );
+  assert.deepEqual(thunked.calls, [['open'], ['recordLayer', 'run/critic', 'in-turn', 'agy-conv-1', MADE, TURN_LEASE]]);
+
+  const explicitUndefined = boardRecordingTurns();
+  assert.deepEqual(
+    await recordTurnBeside({ board: explicitUndefined.board, member: critic, turn: undefined, at: MADE }),
+    {},
+  );
+  assert.deepEqual(explicitUndefined.calls, []);
+
+  const thunkUndefined = boardRecordingTurns();
+  assert.deepEqual(
+    await recordTurnBeside({ board: thunkUndefined.board, member: critic, turn: () => undefined, at: MADE }),
+    {},
+  );
+  assert.deepEqual(thunkUndefined.calls, []);
+
+  const throwing = boardRecordingTurns();
+  assert.deepEqual(
+    await recordTurnBeside({ board: throwing.board, member: critic, turn: () => { throw new BoardRefusal('bad-invocation', 'bad session'); }, at: MADE }),
+    { turnFailed: 'bad session' },
+  );
+  assert.deepEqual(throwing.calls, []);
 });
 
 test("an event its row names as its harness's end is that end, for the session the row names, and any other event is none", () => {

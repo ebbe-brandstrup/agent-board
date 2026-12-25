@@ -1,3 +1,4 @@
+import { entryName, placedName } from './thread-views.mjs';
 import { linkName, PAGE_SIZE } from './views.mjs';
 
 /**
@@ -18,7 +19,7 @@ export function pointerText({ commit, at, length, from = '', to = '' }) {
  *   `publication` reads it
  * @returns {{ commit: { number: number, text: string }, links: { name: string, target: string }[],
  *   pointers: Map<string, { commit: number, at: number, length: number }>, pages: { source: object, page: number }[],
- *   heads: { member: object, text: string }[], refusals: { owner: object, request: string, text: string }[], mark: string }}
+ *   heads: { member: object, text: string }[], threads: { member: object, name: string, text: string }[], joined: { thread: object, name: string }[], refusals: { owner: object, request: string, text: string }[], mark: string }}
  *   `pointers` says where each record sits in the commit's file, by its link's name; `pages`, the pages
  *   of the sources that hold the commit's records, which `pageOf` makes from the record
  */
@@ -30,6 +31,8 @@ export function publicationOf(rows) {
     pointers: new Map(placed.map(({ id, kind, where }) => [linkName(id, kind), where])),
     pages: pagesHolding(placed),
     heads: headsOf(rows),
+    threads: rows.threads.map(({ member, label, text: entry }) => ({ member, name: entryName(rows.commit, label), text: entry })),
+    joined: rows.joined.map((post) => ({ thread: post.thread, name: placedName(post) })),
     refusals: refusalsOf(rows),
     mark: markText(rows.commit, rows.token),
   };

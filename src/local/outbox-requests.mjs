@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { parseRequest, serialiseRequest } from '../forwarder/requests.mjs';
+import { parseRequest, parseRequestFileName, serialiseRequest } from '../forwarder/requests.mjs';
+import { givenPost } from '../forwarder/same-post.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { clearStaleInOwnFolders, removeInOwnFolder } from './board-folders.mjs';
 import { requestOrUndefined } from './forwarder.mjs';
@@ -15,14 +16,13 @@ import { readLookUp, unlessTheViewsCannotBeRead } from './view-reads.mjs';
 /** Writes a request into the member's outbox, as `writeIntoOutbox` does, and says what the request already there under its name asks for. */
 export async function writeRequest(own, name, request, { clock }) {
   const first = await writeIntoOutbox(own, { name, text: serialiseRequest(request) }, { now: clock.now });
-  return { remove: () => removeInOwnFolder(own, path.join(own.outbox, name)), existing: first === undefined ? undefined : postAsked(own.member, first) };
+  return { remove: () => removeInOwnFolder(own, path.join(own.outbox, name)), existing: first === undefined ? undefined : postAsked(own.member, name, first) };
 }
 
-/** What the request already in an outbox asks for, as a post of the outbox's member; undefined where it asks for none. */
-function postAsked(member, text) {
+/** The post the request already in an outbox asks for; undefined where it is no request. */
+function postAsked(member, name, text) {
   try {
-    const { to, text: said, replyTo } = parseRequest(text);
-    return { from: member, to, text: said, replyTo };
+    return givenPost(parseRequestFileName(name).message, member, parseRequest(text));
   } catch (error) {
     if (error instanceof BoardRefusal) return undefined;
     throw error;

@@ -1,5 +1,4 @@
 import { whileBusy } from '../busy.mjs';
-import { BoardId } from '../ids.mjs';
 import { loadSqlite } from '../local/sqlite.mjs';
 import { CARRIED_FIELDS } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
@@ -18,7 +17,7 @@ const VIEW_APPLICATION_ID = 0x426f7264;
  * form is refused rather than read, as the view has no upgrade path: it is rebuilt from the board by
  * removing it. A change to what the view stores changes this value.
  */
-const VIEW_FORM = 2;
+const VIEW_FORM = 3;
 
 /**
  * The write-ahead log lets people and tools read the view while the recorder writes it, and a
@@ -26,14 +25,32 @@ const VIEW_FORM = 2;
  */
 const PRAGMAS = 'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;';
 
+/** Each column of a post's row, by the field of a `MessageRow` it holds. */
+const POST_COLUMNS = Object.freeze({
+  id: 'id', place: 'place', thread: 'posted_in', sender: 'sender', recipient: 'recipient', replyTo: 'reply_to', verifiedBy: 'verified_by', recordedBy: 'recorded_by',
+  project: 'project', effort: 'effort', fields: 'fields', attachments: 'attachments', filedBy: 'filed_by', at: 'at', text: 'text',
+});
+
+/** Each column of a fact's row, by the field of a `FactRow` it holds. */
+const FACT_COLUMNS = Object.freeze({ id: 'id', message: 'message', kind: 'kind', number: 'number', by: 'member', at: 'at', ...Object.fromEntries(CARRIED_FIELDS.map((field) => [field, field])) });
+
+/**
+ * A post is stored as it was posted, and `messages` reads each in the thread it is in now, by the
+ * last fact that filed it. So a move is one more fact, and no order a post and its moves arrive in
+ * leaves a message in a thread it has left.
+ */
 const SCHEMA = `
   PRAGMA application_id = ${VIEW_APPLICATION_ID};
   PRAGMA user_version = ${VIEW_FORM};
-  CREATE TABLE messages (id TEXT PRIMARY KEY, place INTEGER NOT NULL, thread TEXT NOT NULL, sender TEXT NOT NULL,
-    recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL);
-  CREATE INDEX messages_by_thread ON messages (thread, place);
-  CREATE TABLE facts (message TEXT NOT NULL, kind TEXT NOT NULL, member TEXT NOT NULL, at TEXT NOT NULL, state TEXT, since TEXT,
-    PRIMARY KEY (message, kind));
+  CREATE TABLE posts (id TEXT PRIMARY KEY, place INTEGER NOT NULL, posted_in TEXT NOT NULL, sender TEXT NOT NULL,
+    recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, recorded_by TEXT, project TEXT, effort TEXT,
+    fields TEXT, attachments TEXT, filed_by TEXT, at TEXT NOT NULL, text TEXT NOT NULL);
+  CREATE TABLE facts (id TEXT PRIMARY KEY, message TEXT NOT NULL, kind TEXT NOT NULL, number INTEGER, member TEXT NOT NULL,
+    at TEXT NOT NULL, state TEXT, since TEXT, thread TEXT, project TEXT, effort TEXT);
+  CREATE INDEX facts_by_message ON facts (message, kind, number);
+  CREATE VIEW messages AS SELECT id, place, coalesce((SELECT facts.thread FROM facts
+    WHERE facts.message = posts.id AND facts.kind = 'filed' ORDER BY facts.number DESC LIMIT 1), posts.posted_in) AS thread,
+    posted_in, sender, recipient, reply_to, verified_by, recorded_by, project, effort, fields, attachments, filed_by, at, text FROM posts;
   CREATE TABLE position (only INTEGER PRIMARY KEY CHECK (only = 1), position TEXT NOT NULL);
   CREATE TABLE unsent_spans (seq INTEGER PRIMARY KEY, span TEXT NOT NULL UNIQUE, message TEXT NOT NULL, kind TEXT NOT NULL);
 `;
@@ -42,16 +59,17 @@ const SCHEMA = `
 const BUSY_CODES = new Set([5, 6]);
 
 /**
- * The recorder's SQLite view: one row per message and per fact it was given, an undeliverable fact's
- * with the state and since it carries, and where on the board
- * it has got to, so a recorder started again goes on from there. Every row is the board's: a row is
- * keyed by its message, or its message and kind, and a row given again changes nothing. Deleting the
+ * The recorder's SQLite view: one row per message and per fact it was given, each with everything its
+ * record carries, and where on the board it has got to, so a recorder started again goes on from
+ * there. Every row is the board's: a row is keyed by its message's or its fact's id, and a row given
+ * again changes nothing. `messages` gives each message in the thread it is in now, and as
+ * `posted_in` the one it was posted in. Deleting the
  * file is how the view is rebuilt, by the recorder reading the board from its start.
  *
  * A view also queues the span of each message and each fact it takes for the first time until `sent`
  * says it reached a trace receiver, by the span's id, the message's or the fact's, so neither a
  * receiver that is down nor one named only later loses a span, and a record given again is not queued
- * again. A fact's span takes its trace from its message's thread, so it is queued once its message is
+ * again. A fact's span takes its trace from the thread its message was posted in, so it is queued once its message is
  * in the view: with the fact where the message is there already, and otherwise after the message, as
  * it arrives. So the queue holds only spans that can be sent, and a fact whose message never reaches
  * the view, as one the board cannot read, queues nothing.
@@ -78,18 +96,16 @@ export async function openView(file, { clock, signal }) {
   const statements = {
     position: database.prepare('SELECT position FROM position'),
     setPosition: database.prepare('INSERT INTO position (only, position) VALUES (1, ?) ON CONFLICT (only) DO UPDATE SET position = excluded.position'),
-    message: database.prepare('INSERT OR IGNORE INTO messages (id, place, thread, sender, recipient, reply_to, verified_by, at, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
-    fact: database.prepare('INSERT OR IGNORE INTO facts (message, kind, member, at, state, since) VALUES (?, ?, ?, ?, ?, ?)'),
+    post: database.prepare(insertOf('posts', POST_COLUMNS)),
+    fact: database.prepare(insertOf('facts', FACT_COLUMNS)),
     queue: database.prepare('INSERT OR IGNORE INTO unsent_spans (span, message, kind) VALUES (?, ?, ?)'),
-    held: database.prepare('SELECT 1 FROM messages WHERE id = ?'),
-    factsOf: database.prepare('SELECT kind FROM facts WHERE message = ? ORDER BY rowid'),
-    newestOfEachSender: database.prepare('SELECT id, max(place) AS place FROM messages GROUP BY sender ORDER BY place DESC'),
+    held: database.prepare('SELECT 1 FROM posts WHERE id = ?'),
+    factsOf: database.prepare('SELECT id, kind FROM facts WHERE message = ? ORDER BY rowid'),
+    newestOfEachSender: database.prepare('SELECT id, max(place) AS place FROM posts GROUP BY sender ORDER BY place DESC'),
     newestFact: database.prepare('SELECT message FROM facts ORDER BY at DESC, message DESC LIMIT 1'),
-    unsent: database.prepare(`SELECT unsent_spans.span, unsent_spans.kind AS span_kind, messages.*, facts.member, facts.at AS fact_at,
-        ${CARRIED_FIELDS.map((field) => `facts.${field}`).join(', ')}
-      FROM unsent_spans JOIN messages ON messages.id = unsent_spans.message
-      LEFT JOIN facts ON facts.message = unsent_spans.message AND facts.kind = unsent_spans.kind
-      ORDER BY unsent_spans.seq LIMIT ?`),
+    unsent: database.prepare('SELECT span, message, kind FROM unsent_spans ORDER BY seq LIMIT ?'),
+    postOf: database.prepare(selectOf('posts', POST_COLUMNS)),
+    factOf: database.prepare(selectOf('facts', FACT_COLUMNS)),
     sent: database.prepare('DELETE FROM unsent_spans WHERE span = ?'),
   };
   return {
@@ -105,16 +121,16 @@ export async function openView(file, { clock, signal }) {
     apply: ({ messages, facts }, position) => writing(() => inTransaction(database, () => {
       let added = 0;
       for (const row of messages) {
-        const { changes } = statements.message.run(row.id, row.place, row.thread, row.sender, row.recipient, row.replyTo, row.verifiedBy, row.at, row.text);
+        const { changes } = statements.post.run(...valuesOf(row, POST_COLUMNS));
         added += changes;
         if (changes === 0) continue;
         statements.queue.run(row.id, row.id, MESSAGE_KIND);
-        for (const { kind } of statements.factsOf.all(row.id)) statements.queue.run(BoardId.parse(row.id).factId(kind), row.id, kind);
+        for (const { id, kind } of statements.factsOf.all(row.id)) statements.queue.run(id, row.id, kind);
       }
-      for (const { id, message, kind, by, at, state, since } of facts) {
-        const { changes } = statements.fact.run(message, kind, by, at, state, since);
+      for (const row of facts) {
+        const { changes } = statements.fact.run(...valuesOf(row, FACT_COLUMNS));
         added += changes;
-        if (changes > 0 && statements.held.get(message) !== undefined) statements.queue.run(id, message, kind);
+        if (changes > 0 && statements.held.get(row.message) !== undefined) statements.queue.run(row.id, row.message, row.kind);
       }
       statements.setPosition.run(position);
       return added;
@@ -124,7 +140,7 @@ export async function openView(file, { clock, signal }) {
       const fact = statements.newestFact.get()?.message;
       return ids.length > 0 || fact === undefined ? ids : [fact];
     },
-    unsent: (most) => statements.unsent.all(most).map(queuedRow),
+    unsent: (most) => statements.unsent.all(most).map((queued) => queuedRow(statements, queued)),
     sent: (ids) => writing(() => inTransaction(database, () => {
       for (const id of ids) statements.sent.run(id);
     })),
@@ -171,15 +187,24 @@ function notAView(file, why) {
   return new BoardRefusal('bad-view', `${file} is not a recorder's view of the board (${why}); name another file, or remove it and the recorder makes it`);
 }
 
-/** A queued span's row, told apart by its kind: its message's row, or a fact's with its message's thread (`spansOf`). */
-function queuedRow(row) {
-  if (row.span_kind === MESSAGE_KIND) return messageRow(row);
-  const carried = Object.fromEntries(CARRIED_FIELDS.map((field) => [field, row[field]]));
-  return { id: row.span, message: row.id, kind: row.span_kind, by: row.member, at: row.fact_at, ...carried, thread: row.thread };
+/** A queued span's row, told apart by its kind: its message's row, or a fact's with the thread its message was posted in (`spansOf`). */
+function queuedRow({ postOf, factOf }, { span, message, kind }) {
+  const post = { kind: MESSAGE_KIND, ...postOf.get(message) };
+  return kind === MESSAGE_KIND ? post : { ...factOf.get(span), trace: post.thread };
 }
 
-function messageRow(row) {
-  return { kind: MESSAGE_KIND, id: row.id, place: row.place, thread: row.thread, sender: row.sender, recipient: row.recipient, replyTo: row.reply_to, verifiedBy: row.verified_by, at: row.at, text: row.text };
+function insertOf(table, columns) {
+  const names = Object.values(columns);
+  return `INSERT OR IGNORE INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`;
+}
+
+/** One row by its id, each column under the name of the field it holds. */
+function selectOf(table, columns) {
+  return `SELECT ${Object.entries(columns).map(([field, column]) => `"${column}" AS "${field}"`).join(', ')} FROM ${table} WHERE id = ?`;
+}
+
+function valuesOf(row, columns) {
+  return Object.keys(columns).map((field) => row[field]);
 }
 
 function inTransaction(database, work) {

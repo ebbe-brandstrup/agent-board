@@ -34,7 +34,7 @@ export function viewTables(file) {
   const database = new DatabaseSync(file, { readOnly: true });
   try {
     const rows = (sql) => database.prepare(sql).all().map((row) => ({ ...row }));
-    return { messages: rows('SELECT * FROM messages ORDER BY id'), facts: rows('SELECT * FROM facts ORDER BY message, kind') };
+    return { messages: rows('SELECT * FROM messages ORDER BY id'), facts: rows('SELECT * FROM facts ORDER BY message, kind, number') };
   } finally {
     database.close();
   }

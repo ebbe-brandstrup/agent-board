@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { FACT_KINDS, factAnswer, meaningOfState, meaningOfUndeliverable, newFact, newPost, outcomeOf, outcomesOutranking, parseRecord, serialiseRecord } from '../src/records.mjs';
+import { FACT_KINDS, factAnswer, factKey, isFactKey, isSettledAsRecorded, meaningOfState, meaningOfUndeliverable, newFact, newPost, newRecurringFact, outcomeOf, outcomesOutranking, parseFactOf, parseRecord, serialiseRecord } from '../src/records.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -137,6 +137,121 @@ for (const [line, code, reason] of malformed) {
   });
 }
 
+const at = '2026-11-27T11:00:00.000Z';
+const postOf = (given) => newPost({ id: m3, from: builder, to: critic, text: 'x', verifiedBy: 'credential', at, threadOf: (id) => threads.get(id.toString()), ...given });
+
+test('A34: a post names its thread, else its parent’s, else its own', () => {
+  assert.ok(postOf({ thread: m6, replyTo: m1 }).thread.equals(m6));
+  assert.ok(postOf({ thread: m6 }).thread.equals(m6));
+  assert.ok(postOf({ replyTo: m1 }).thread.equals(t1));
+  assert.ok(postOf({}).thread.equals(m3));
+});
+
+test('a given thread that is not a board id is refused as bad-record, and a given thread does not excuse an unknown parent', () => {
+  assert.throws(() => postOf({ thread: m6.toString() }), refusedAs('bad-record'));
+  assert.throws(() => postOf({ thread: m6, replyTo: m5 }), refusedAs('unknown-parent'));
+});
+
+const carryingAll = () => postOf({
+  thread: m6, fields: { topic: 'CI', question: { source: 'decisions', id: '7' } }, stamp: { project: 'agent-board', effort: 'owner-threads' },
+  attachments: ['/inbox/m3/plan.md'], filedBy: 'agent', verifiedBy: 'recorded', recordedBy: critic,
+});
+
+test('a post carries its fields, stamp, attachments, filing and recorder, and reads back equal from its line', () => {
+  const carrying = carryingAll();
+  assert.deepEqual(JSON.parse(serialiseRecord(carrying)), {
+    kind: 'post', id: m3.toString(), from: 'run/builder', to: 'run/critic', text: 'x', verifiedBy: 'recorded', recordedBy: 'run/critic', thread: m6.toString(), at,
+    project: 'agent-board', effort: 'owner-threads', fields: { topic: 'CI', question: { source: 'decisions', id: '7' } }, attachments: ['/inbox/m3/plan.md'], filedBy: 'agent',
+  });
+  assert.deepStrictEqual(parseRecord(serialiseRecord(carrying)), carrying);
+  assert.throws(() => carrying.attachments.push('/x'), TypeError);
+});
+
+test('a post stamped with a project alone, or with nothing, carries no effort', () => {
+  assert.deepEqual([postOf({ stamp: { project: 'agent-board' } })].map(({ project, effort }) => [project, effort]), [['agent-board', undefined]]);
+  assert.deepEqual(Object.keys(postOf({ stamp: {} })), Object.keys(postOf({})));
+});
+
+test('A35: a post whose fields give a project or effort is refused as bad-field, made or read back', () => {
+  assert.throws(() => postOf({ fields: { project: 'x' } }), refusedAs('bad-field'));
+  assert.throws(() => parseRecord(JSON.stringify({ ...JSON.parse(serialiseRecord(postOf({}))), fields: { effort: 'x' } })), refusedAs('bad-field'));
+});
+
+test('a recorded post names its recorder, and no other post does', () => {
+  assert.ok(postOf({ verifiedBy: 'recorded', recordedBy: critic }).recordedBy.equals(critic));
+  assert.throws(() => postOf({ verifiedBy: 'recorded' }), refusedAs('bad-record'));
+  assert.throws(() => postOf({ verifiedBy: 'credential', recordedBy: critic }), refusedAs('bad-record'));
+  assert.throws(() => postOf({ verifiedBy: 'recorded', recordedBy: 'run/critic' }), refusedAs('bad-member'));
+});
+
+test('a post may be filed as an aside', () => {
+  assert.equal(postOf({ filedBy: 'aside' }).filedBy, 'aside');
+});
+
+test('a post with a filing that is not one, a stamp of two lines, or attachments that are not absolute paths is refused as bad-record', () => {
+  for (const broken of [{ filedBy: 'owner' }, { stamp: { project: 'a\nb' } }, { stamp: { effort: '' } }, { attachments: [] }, { attachments: ['plan.md'] }, { attachments: ['/a\nb'] }, { attachments: [7] }]) {
+    assert.throws(() => postOf(broken), refusedAs('bad-record'), JSON.stringify(broken));
+  }
+});
+
+const filedInto = (thread, id) => newRecurringFact({ id, number: 1, fact: 'filed', about: m1, by: critic, at, thread });
+
+test('two filed facts about one post are two records, and one id is one record', () => {
+  const [one, two, again] = [filedInto(m2, m4), filedInto(m3, m5), filedInto(m2, m4)];
+  assert.ok(!one.id.equals(two.id));
+  assert.deepStrictEqual(again, one);
+});
+
+test('a recurring fact carries what its kind takes, under its own id, and reads back equal from its line', () => {
+  const made = [
+    filedInto(m2, m4),
+    newRecurringFact({ id: m4, number: 1, fact: 'placed', about: m1, by: critic, at, project: 'agent-board' }),
+    newRecurringFact({ id: m4, number: 1, fact: 'placed', about: m1, by: critic, at, effort: 'owner-threads' }),
+    newRecurringFact({ id: m4, number: 1, fact: 'finished', about: m1, by: critic, at }),
+    newRecurringFact({ id: m4, number: 1, fact: 'reopened', about: m1, by: critic, at }),
+  ];
+  const shared = { kind: 'fact', id: m4.toString(), about: m1.toString(), by: 'run/critic', at, number: 1 };
+  assert.deepEqual(made.map((fact) => JSON.parse(serialiseRecord(fact))), [
+    { ...shared, fact: 'filed', thread: m2.toString() }, { ...shared, fact: 'placed', project: 'agent-board' }, { ...shared, fact: 'placed', effort: 'owner-threads' },
+    { ...shared, fact: 'finished' }, { ...shared, fact: 'reopened' },
+  ]);
+  for (const fact of made) assert.deepStrictEqual(parseRecord(serialiseRecord(fact)), fact);
+});
+
+test('a placed fact with neither project nor effort, a filed fact with no thread, and a fact given what its kind does not take are refused as bad-record', () => {
+  const fact = { id: m4, about: m1, by: critic, at };
+  for (const broken of [{ fact: 'placed' }, { fact: 'filed' }, { fact: 'finished', thread: m2 }, { fact: 'filed', thread: m2, project: 'x' }, { fact: 'finished', id: m4.toString() }, { fact: 'finished', about: undefined }]) {
+    assert.throws(() => newRecurringFact({ ...fact, ...broken }), refusedAs('bad-record'), JSON.stringify(broken));
+  }
+});
+
+test("a recurring fact holds its number in its message's log, a whole number above 0, and is held under it as a fact a post has once is held under its kind", () => {
+  const second = newRecurringFact({ id: m4, number: 2, fact: 'finished', about: m1, by: critic, at });
+  assert.deepEqual([second.number, factKey(second), factKey(newFact({ fact: 'read', about: m1, by: critic, at }))], [2, '2', 'read']);
+  for (const number of [undefined, 0, 1.5, '1']) assert.throws(() => newRecurringFact({ id: m4, number, fact: 'finished', about: m1, by: critic, at }), refusedAs('bad-record'), String(number));
+});
+
+test('a fact is read back only from the key it is held under', () => {
+  const line = serialiseRecord(newRecurringFact({ id: m4, number: 2, fact: 'finished', about: m1, by: critic, at }));
+  assert.equal(parseFactOf(line, { id: m1, key: '2' }).number, 2);
+  for (const held of [{ id: m1, key: '1' }, { id: m1, key: 'finished' }, { id: m4, key: '2' }]) assert.throws(() => parseFactOf(line, held), refusedAs('bad-record'), JSON.stringify(held));
+});
+
+test('a key a fact is held under is a kind a post has once or a number from 1 on, and nothing else', () => {
+  assert.deepEqual(['read', 'undeliverable', '1', '12', 'filed', '0', '01', '-1', '1.5', '', undefined].map(isFactKey), [true, true, true, true, false, false, false, false, false, false, false]);
+});
+
+test('a fact a post has once is not made as a recurring one, nor a recurring one as a fact a post has once', () => {
+  assert.throws(() => newRecurringFact({ id: m4, number: 1, fact: 'read', about: m1, by: critic, at }), refusedAs('bad-fact'));
+  assert.throws(() => newFact({ fact: 'finished', about: m1, by: critic, at }), refusedAs('bad-fact'));
+});
+
+test('a record made before these fields parses, as a post and as a fact', () => {
+  const post = `{"kind":"post","id":"${m1}","from":"run/builder","to":"run/critic","text":"hi","verifiedBy":"os-user","thread":"${m1}","at":"${at}"}`;
+  const fact = `{"kind":"fact","id":"${m1}.read","fact":"read","about":"${m1}","by":"run/critic","at":"${at}"}`;
+  assert.deepEqual([post, fact].map((line) => serialiseRecord(parseRecord(line))), [post, fact]);
+});
+
 const STATES = ['working', 'listening', 'deaf', 'offline'];
 const undeliverable = () => newFact({ fact: 'undeliverable', about: m1, by: critic, at: '2026-11-27T10:05:00.000Z', state: 'deaf', since: '2026-11-27T10:00:00.000Z' });
 
@@ -248,4 +363,10 @@ test('an undeliverable fact is outranked by a read alone, and a kind that is no 
   assert.deepEqual(outcomesOutranking('undeliverable'), ['read']);
   assert.deepEqual(outcomesOutranking('read'), []);
   assert.throws(() => outcomesOutranking('delivered'), RangeError);
+});
+
+test('a post its own recipient recorded is settled as it is recorded, and one posted to it by another is not, whoever that is', () => {
+  const given = { id: m1, from: builder, to: critic, text: 'typed to the critic', at: '2026-11-27T10:00:00.000Z', threadOf: noThreads };
+  assert.equal(isSettledAsRecorded(newPost({ ...given, verifiedBy: 'recorded', recordedBy: critic })), true);
+  assert.deepEqual([first, reply].map(isSettledAsRecorded), [false, false]);
 });

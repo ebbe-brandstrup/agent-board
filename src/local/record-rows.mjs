@@ -1,7 +1,7 @@
 import { readOr } from '../forwarder/faults-said.mjs';
 import { BoardId } from '../ids.mjs';
 import { MemberId } from '../member-id.mjs';
-import { FACT_KINDS, parseFactOf, parsePostOf } from '../records.mjs';
+import { isFactKey, parseFactOf, parsePostOf } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { unreadableRefusal } from '../unreadable.mjs';
 
@@ -18,11 +18,11 @@ import { unreadableRefusal } from '../unreadable.mjs';
 /** The longest name a file system takes, in bytes, which every request's name was once. */
 const LONGEST_FILE_NAME = 255;
 
-/** @returns {boolean} whether the columns name a message and a kind of record it has, so the row can be given to anyone */
+/** @returns {boolean} whether the columns name a message and a record it can have, its post or a fact by its key (`isFactKey`), so the row can be given to anyone */
 export function isNamed(id, kind, sayFault) {
   return readOr('a message named in the record', () => {
     BoardId.parse(id);
-    if (kind !== 'post' && !FACT_KINDS.includes(kind)) throw new BoardRefusal('bad-record', `a record of ${id} is of no kind the board records`);
+    if (kind !== 'post' && !isFactKey(kind)) throw new BoardRefusal('bad-record', `a record of ${id} is of no kind the board records`);
     return true;
   }, sayFault).value === true;
 }
@@ -48,7 +48,7 @@ export function factRow(row, sayFault) {
   const at = `the ${row.kind} fact of ${row.about}`;
   const fact = () => {
     refuseUnnumbered(row);
-    return parseFactOf(row.record, { id: BoardId.parse(row.about), kind: row.kind });
+    return parseFactOf(row.record, { id: BoardId.parse(row.about), key: row.kind });
   };
   return { ...addressIn(row, at, sayFault), read: readOr(at, fact, sayFault) };
 }

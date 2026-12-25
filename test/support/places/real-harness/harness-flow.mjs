@@ -7,8 +7,8 @@ import { scratchFolders } from '../scratch.mjs';
 import { allInTurn } from '../run-board.mjs';
 import { HARNESS_SETUPS } from '../../values/harness-setups.mjs';
 import { leftOutUnlessOffered, leftOutWhereOffered } from '../../values/harness-offers.mjs';
-import { GRANTS, MEMBERS } from '../../values/members.mjs';
-import { failTurn, heldToolRuns, holdUntil, leftUnanswered } from '../../values/scripted-model/script.mjs';
+import { CRITICS_PLACE, MEMBERS, OWNER, OWNER_GRANTS } from '../../values/members.mjs';
+import { failTurn, filedUnder, heldToolRuns, holdUntil, leftUnanswered } from '../../values/scripted-model/script.mjs';
 import { installedHarness, startRealHarness } from './real-harness.mjs';
 import { whatStood } from './what-stood.mjs';
 
@@ -43,7 +43,7 @@ export function harnessFlow(name) {
     let handedBeforeTheAbort;
     before(async () => {
       board = await newLocalBoard({ leases: { undeliverable: UNDELIVERABLE_MS } });
-      await board.grant(GRANTS);
+      await board.grant(OWNER_GRANTS);
       await board.start();
       root = await newScratch();
       harness = await startRealHarness(name, { program: installed.program, root, member: critic, boardEnvironment: board.envOf(), boardFolder: board.folder });
@@ -193,6 +193,38 @@ export function harnessFlow(name) {
       await readBy(signal, posted);
       await becomes(signal, 'listening');
       assert.equal((await factsOf(posted)).answered, undefined, 'the session did not reply, so its own read is what recorded it');
+    });
+
+    test('A44 what its owner types is a thread on the board where their agent works, with the closing reply in it; what the agent files under it with `board ask` joins it, and what they typed in a turn they aborted is one with no reply, once the next turn ends', { skip: leftOutUnlessOffered(setup, 'ownerThreads') }, async ({ signal }) => {
+      const saidInThreadOf = async (text) => {
+        const { threads } = (await board.run(['threads', '--as', OWNER])).value;
+        const all = await Promise.all(threads.map(async ({ id }) => (await board.run(['thread', id, '--as', OWNER])).value.posts));
+        return all.filter(([first]) => first.text === text).map((posts) => posts.map(({ from, text: said }) => [from, said]));
+      };
+      const kept = (text, replies) => eventually(signal, () => saidInThreadOf(text), ([posts = []]) => posts.length === 1 + replies.length, `the thread that ${JSON.stringify(text)} starts holds what was said`)
+        .then((threads) => assert.deepEqual(threads, [[[OWNER, text], ...replies.map((reply) => [critic, reply])]]));
+      await window.type('an ask of the owner');
+      await kept('an ask of the owner', ['OK']);
+      const [{ id: thread, project, effort }] = (await board.run(['threads', '--as', OWNER])).value.threads;
+      assert.deepEqual({ project, effort }, CRITICS_PLACE);
+      await window.type(filedUnder(thread));
+      const joined = await eventually(signal, async () => (await board.run(['thread', thread, '--as', OWNER])).value.posts, ({ length }) => length === 4, 'what the agent filed under the first ask, and its reply, join its thread');
+      assert.deepEqual(joined.slice(2).map(({ from, text }) => [from, text]), [[OWNER, filedUnder(thread)], [critic, 'DONE']]);
+      const released = path.join(root, 'tmp', 'release-ask');
+      const cutShort = holdUntil(released);
+      await window.type(cutShort);
+      await eventually(signal, () => access(heldToolRuns(released)).then(() => true, () => false), (runs) => runs, 'the tool that holds the turn runs');
+      const asked = harness.model.pause();
+      await writeFile(released, '');
+      await eventually(signal, () => asked.held, (held) => held.some(({ carriesToolResult, running }) => carriesToolResult && running === undefined), "the model is asked for its answer to the tool's result, so its harness no longer gives the prompt back to its user");
+      await harness.abort(window);
+      await eventually(signal, () => asked.givenUp.length, (givenUp) => givenUp > 0, 'the harness has aborted the turn, and waits for no answer');
+      asked.resume();
+      await window.type('the ask after it');
+      const answered = await eventually(signal, () => harness.model.turns.findLast(({ text }) => text.includes('the ask after it')), (turn) => turn !== undefined, 'the model answers the prompt after the abort');
+      await kept('the ask after it', [answered.decision.text]);
+      await kept(cutShort, []);
+      await becomes(signal, 'listening');
     });
 
     test('a turn that ends on a model error ends, and its member listens; the next post is read', { skip: leftOutUnlessOffered(setup, 'endOnModelError') }, async ({ signal }) => {

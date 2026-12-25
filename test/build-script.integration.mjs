@@ -51,16 +51,17 @@ const isModule = (file) => file.endsWith('.mjs');
 const filesUnder = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => path.relative(folder, path.join(entry.parentPath, entry.name))).sort();
 
 /** Each door's folder under `dist`, with the folder of its sources and the files of it the door names. */
-const doorFolders = (copy) => Object.entries(DOORS).map(([harness, { folder, commands, files }]) => ({ harness, commands, files: [...files].sort(), built: path.join(copy, 'dist', folder), sources: path.join(PACKAGE, 'plugins', harness) }));
+const doorFolders = (copy) => Object.entries(DOORS).map(([harness, { folder, commands, files, generated = {} }]) => ({ harness, commands, files: [...files].sort(), generated, built: path.join(copy, 'dist', folder), sources: path.join(PACKAGE, 'plugins', harness) }));
 
-test('the build writes each door\'s folder: every source file the door names that is no module as it is, the one-file build of each module among them, and the one-file builds of the commands its harness runs and of the `board` entry a forwarder is started from', (t) => {
+test('the build writes each door\'s folder: every source file the door names that is no module as it is, the one-file build of each module among them, every generated file, and the one-file builds of the commands its harness runs and of the `board` entry a forwarder is started from', (t) => {
   const copy = builtCopy(t);
   assert.deepEqual(Object.keys(DOORS).sort(), ['agy', 'claude', 'codex', 'pi']);
-  for (const { harness, commands, files, built, sources } of doorFolders(copy)) {
+  for (const { harness, commands, files, generated, built, sources } of doorFolders(copy)) {
     assert.ok(commands.includes('board'), harness);
-    assert.deepEqual(filesUnder(built), [...files, ...commands.map((command) => `${command}.mjs`)].sort(), harness);
+    assert.deepEqual(filesUnder(built), [...files, ...Object.keys(generated), ...commands.map((command) => `${command}.mjs`)].sort(), harness);
     for (const file of files.filter(isModule)) assert.doesNotMatch(readFileSync(path.join(built, file), 'utf8'), /from ["']\.\.?\//, `${harness}: ${file} imports nothing beside it`);
     for (const file of files.filter((name) => !isModule(name))) assert.equal(readFileSync(path.join(built, file), 'utf8'), readFileSync(path.join(sources, file), 'utf8'), `${harness}: ${file}`);
+    for (const [file, generate] of Object.entries(generated)) assert.equal(readFileSync(path.join(built, file), 'utf8'), generate(), `${harness}: ${file}`);
     for (const command of commands) assert.equal(readFileSync(path.join(built, `${command}.mjs`), 'utf8'), readFileSync(path.join(copy, 'dist', `${command}.mjs`), 'utf8'), `${harness}: ${command}`);
   }
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { NoRespondersError, PermissionViolationError, RequestError, TimeoutError } from '@nats-io/nats-core';
 import { JetStreamApiError } from '@nats-io/jetstream';
 import { isOfTheBoard, UnreadableAnswer } from '../src/nats/failures.mjs';
-import { settlingEveryRequest } from '../src/nats/settled-requests.mjs';
+import { isMoreThanOneAnswer, settlingEveryRequest } from '../src/nats/settled-requests.mjs';
 import { boundedClock, otherWorkFirst } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { answeringWhatIsPublished } from './support/values/nats/stub-connection.mjs';
@@ -63,9 +63,9 @@ describe('a request for every stored message of a filter', () => {
   const ended = (code, description) => ({ data: encoded(''), headers: { ...headersWith(code), description } });
   const stored = { data: encoded('here'), headers: headersWith(0, ['Nats-Sequence']) };
   const unreadable = { data: encoded('here'), get headers() { throw new Error('no name is read'); } };
-  const answersOf = (answers, clock = systemClock, within = 1000, subscription = {}) => {
+  const answersOf = (answers, clock = systemClock, within = 1000, subscription = {}, whole = undefined) => {
     const nc = { requestMany: async () => answers, subscribe: () => ({ unsubscribe: () => { subscription.ended = true; } }) };
-    return settlingEveryRequest(answeringWhatIsPublished(nc), '_INBOX').requestStored('a.subject', '', { clock, within });
+    return settlingEveryRequest(answeringWhatIsPublished(nc), '_INBOX').requestStored('a.subject', '', { clock, within, whole });
   };
 
   test('is answered with each message that came, one whose headers cannot be read among them, up to the word that there are no more', async () => {
@@ -79,5 +79,13 @@ describe('a request for every stored message of a filter', () => {
     const subscription = {};
     await assert.rejects(answersOf([stored], boundedClock(), 1000, subscription), TimeoutError);
     assert.equal(subscription.ended, true, 'the subscription the answers came on is ended');
+  });
+
+  test('asked for whole, fails as more than one answer holds where the server refuses so many or ends early for their size, and asked for as a page is given as far as it goes', async () => {
+    const leaving = (leftOut) => ({ data: encoded(''), headers: { ...headersWith(204), description: 'EOB', get: () => leftOut } });
+    const whole = (answers) => answersOf(answers, systemClock, 1000, {}, true);
+    for (const last of [{ data: encoded(''), headers: { ...ended(413, 'Too Many Results').headers, get: () => '' } }, leaving('3')]) await assert.rejects(whole([stored, last]), isMoreThanOneAnswer);
+    assert.deepEqual([await whole([stored, leaving('0')]), await answersOf([stored, leaving('3')])], [[stored], [stored]]);
+    assert.equal(isMoreThanOneAnswer(await whole([{ data: encoded(''), headers: { ...ended(408, 'Bad Request').headers, get: () => '' } }]).catch((error) => error)), false);
   });
 });

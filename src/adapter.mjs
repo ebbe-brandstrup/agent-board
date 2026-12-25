@@ -25,7 +25,7 @@ import { requireWithinLimit } from './text-limit.mjs';
  * as of a message the board does not hold. A fact the board holds and cannot read is held: a message
  * whose read cannot be read has been read.
  *
- * - `post({ from, to, text, replyTo?, id? })` resolves to `{ id, thread }` once the board has stored
+ * - `post({ from, to, text, replyTo?, id?, thread?, fields?, attachments?, filedBy?, recordedBy? })` resolves to `{ id, thread }` once the board has stored
  *   the post and its delivered fact; refuses a post the grants do not allow, and `unknown-parent` a
  *   reply to a message the sender may not read, as to one the board does not hold. It waits for the
  *   forwarder's decision for as long as a forwarder's record is live, and resolves
@@ -34,8 +34,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   once a quarter of the forwarder's lease, so a forwarder stopped gracefully, which removes its
  *   record, costs a post waiting for it up to that long before it answers `queued`. `id` is the
  *   caller's own id, and the request under it is the first one written: a post under an id the
- *   board holds, or has a request for, with the same sender, recipient, parent and text is that
- *   post, answered as the first was, and one with any of them different is refused `id-reused`,
+ *   board holds, or has a request for, with everything its sender gives the same is that
+ *   post, answered as the first was, and one with any of it different is refused `id-reused`,
  *   nothing written. Where the board cannot be reached before the request is written, it is
  *   refused `no-board`, with no id: nothing was posted. Where the board cannot be reached once the
  *   request is written, the post tries to reach it again for the connection lease, and resolves
@@ -44,8 +44,22 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   and for the forwarder's refusal of it, writes it again under the same request name, and where
  *   the board stays out of reach it is refused `unconfirmed` with its `id`, saying to post again
  *   with `--id <id>`, which is the same post whether or not the first reached the board.
- * - `take(member, { timeout? })` resolves to the member's next message not yet acknowledged, as
- *   `{ message: { id, from, thread, text, verifiedBy }, ack() }`, `verifiedBy` being what the
+ *   `thread` puts it in a thread the board holds, refused `unknown-thread` where neither member is in that
+ *   thread's first post, as for one the board does not hold; `fields` are its sender's own
+ *   (`postFields`), `attachments` the path of each file sent with it as `to` sees it, refused
+ *   `no-attachments` where one is not in the post's own folder among the files of `to`, and `filedBy` how a post made from a turn was filed. `recordedBy`, which is `to`,
+ *   is the member that records what `from` said to it, and is then the caller: the post is delivered
+ *   and read as it is recorded, and is refused `not-granted` where the grants do not let it record `from`.
+ * - `recordInTheLog(member, { about, request })` asks for a fact that can happen again, as
+ *   `forwarder/requests.mjs` makes the request: that the post `about` be in another thread
+ *   (`fileRequest`), or the member's word on the thread `about`, which project and effort it belongs to
+ *   (`placeRequest`), that it is finished for the member (`finishRequest`) or is not (`reopenRequest`).
+ *   It resolves as `markRead` does. Refused `unknown-message` for a post the member may not read,
+ *   `not-granted` for one it may read and not move, and `unknown-thread` for a thread the board does not
+ *   hold, the post may not join, or the member never had a post in.
+ * - `take(member, { timeout? })` resolves to the member's next message not yet acknowledged, which one it
+ *   recorded itself never is, as
+ *   `{ message: { id, from, thread, text, verifiedBy, project?, effort?, fields?, attachments? }, ack() }`, `verifiedBy` being what the
  *   board verified the sender by (`VERIFIED_BY`), waiting at most `timeout` milliseconds where
  *   given, and on NATS past it by as long as the server takes to answer the look under way, 10.25 s
  *   at most, counted once the board is reached; `undefined` when the wait ends with none. A message that waits already is taken
@@ -65,6 +79,9 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   message whose read the board does not hold. Where `keptForItsHolder` and the run is held by the
  *   harness process `holder` already, the run goes on as it was. What other sessions' runs were
  *   handed is left as it is.
+ * - `runSuperseded(member, session, holder)` resolves to whether a newer conversation has started
+ *   under the harness process `holder` since `session` (`isRunSuperseded`), or `false` where
+ *   `holder` is undefined.
  * - `commitWake(member, { session, ids, at, follows, holder })` commits one wake of the member's session
  *   whole: the messages `ids` are handed to the current run of `session`, and `at`, milliseconds
  *   since the epoch, is the member's last wake. `follows` is the member's last wake as the caller
@@ -98,6 +115,12 @@ import { requireWithinLimit } from './text-limit.mjs';
  * - `lastWake(member)` resolves to the time the member's session was last woken, as the last
  *   `commitWake` committed it, or undefined where none was. It answers every reader after a commit
  *   with that time or a later one.
+ * - `turn(member)` resolves to the member's turn record (`turn-record.mjs`), the empty one where none
+ *   was written, as the last `changeTurn` left it or a later one did. Only the member reads it.
+ * - `changeTurn(member, change)` writes the member's turn record as `change` gives it from the record as it is, and
+ *   resolves to the record as written. `change` may resolve later, and is asked again on the record as
+ *   it then is where another write came between, so of changes made at once none is lost; what
+ *   it throws is thrown on, nothing written. Only the member writes it.
  * - `recordBaseline(member, event)` and `recordLayer(member, event)` resolve to the member's record
  *   (`member-record.mjs`) once the event is applied to it (`member-events.mjs`), or undefined where a
  *   `renewed` or a `waiter-ended` found no record. A `waiter-armed` arms its receiver in place of
@@ -116,13 +139,18 @@ import { requireWithinLimit } from './text-limit.mjs';
  * - `memberState(member)` resolves to `{ state, since?, means }`, the member's state now (`stateOf`) and
  *   what it means (`meaningOfState`), with the
  *   recorded harness process checked on this host; `since` is absent where it is unknown.
+ * - `members(reader)` resolves to whom `reader` may address, in the order of their ids as text, each
+ *   `{ id, project?, effort?, role?, files?, recorded?, state, since? }`: what its entry in the grants says of it,
+ *   `recorded` where `reader` may record its messages, and its state now. It follows the grants tables as they change, on the networked board once the
+ *   forwarder has published them. It refuses `not-granted` for a reader the grants do not define, and
+ *   on the networked board for one no forwarder has published a list for.
  * - `heartbeat(member, ttl)` renews a waiter lease for a member with no harness, `ttl` milliseconds
  *   from now, as a `heartbeat` event (`applyBaseline`): it takes the member's record where the
  *   member is not present, and leaves it where it is, as a receiver armed and still listening. It
  *   resolves to the presence the record written gives then (`presenceOf`): `{ present: true, until }`,
  *   or `{ present: false }` for a lease of no length.
- * - `facts(reader, id)` resolves to `{ delivered?, read?, answered?, undeliverable? }`, each as
- *   `factAnswer` gives it, and to `{}` for a message
+ * - `facts(reader, id)` resolves to `{ delivered?, read?, answered?, undeliverable?, filed? }`, as
+ *   `factsAnswered` gives them, and to `{}` for a message
  *   the board does not hold and for one the reader may not read, the same answer for both. A message
  *   whose post alone cannot be read has its facts; one with a fact that cannot be read is refused `bad-record`.
  * - `present(member)` resolves to `{ present, receiver?, session?, harness? }`, read from one state
@@ -153,6 +181,20 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   position's text. A member the reader stops reading, for a while or for good, keeps its place in
  *   the position, and is read on from there once the reader may read it again; what was given
  *   before stays the reader's.
+ * - `threads(reader, { open?, kinds?, project?, effort?, after?, limit? })` resolves to
+ *   `{ threads, next?, total? }`, one page of the threads the reader has a post in, sent or received,
+ *   the one with the latest post first: each as the reader has it (`threadFor`), with `participants` the
+ *   others in it, each `{ id, project?, effort?, role?, state, since? }`, its fields those `members` lists
+ *   it with. What it is asked for is read as `listingAsked` says, and refuses `bad-position` so; `next` is what
+ *   the next page is asked for as `after`, absent on the last. `total`, on the first page of a listing
+ *   of `open` threads alone, is `{ threads, unread }`: how many threads match and how many of those
+ *   hold a post the reader has not read. A thread whose entry cannot be read is given as
+ *   `{ id, unreadable }`. A listing gives what the forwarder published, so on NATS it follows a record a moment
+ *   after the record was answered, and a move one thread after the other. It refuses `not-granted` as `members` does.
+ * - `thread(reader, id)` resolves to the posts from and to the reader that are in the thread `id`
+ *   now, in the board's order, each whole with its `facts` as `facts` gives them, and `{ id, unreadable }` in the place of one that cannot
+ *   be read. It refuses `unknown-thread` where there is none, the same answer for a thread between
+ *   others as for one the board does not hold.
  * - `mayPost(member)` resolves to whether the board takes a post from `member` to any member at all,
  *   as its grants say.
  * - `armedReceiver(member)` resolves to the board id of the member's armed receiver, the one its
@@ -167,13 +209,13 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   parent's, since the board stores no reply to a post it does not hold. It is the board's own
  *   order, so it holds where the clocks that wrote the posts' times disagree.
  *
- * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, commitWake: Function, releaseHandOver: Function, markRead: Function,
+ * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, runSuperseded: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function,
- *   memberState: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
- *   armedReceiver: Function, unreadCount: Function, lastWake: Function, records: Function,
+ *   memberState: Function, members: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, show: Function,
+ *   armedReceiver: Function, unreadCount: Function, lastWake: Function, turn: Function, changeTurn: Function, threads: Function, thread: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'commitWake', 'releaseHandOver', 'markRead', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'runSuperseded', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'members', 'facts', 'present', 'ownPresence', 'posts', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations
@@ -190,15 +232,16 @@ export function asPort(implementation) {
  * Posts a message through any port, refusing before the port is reached what no adapter takes.
  *
  * @param {BoardPort} port
- * @param {{ from: MemberId, to: MemberId, text: string, replyTo?: string, id?: BoardId }} message `id` is the
+ * @param {{ from: MemberId, to: MemberId, text: string, replyTo?: BoardId, id?: BoardId, thread?: BoardId, fields?: object, attachments?: readonly string[],
+ *   filedBy?: string, recordedBy?: MemberId }} message the message as the port's `post` takes it; `id` is the
  *   caller's own id for the post, which makes posting again after an uncertain answer safe
  * @returns {Promise<{ id: string, thread: string } | { id: string, queued: string, why?: string }>} the post's id and thread
  *   once the board holds it, or its id and why it waits queued
  * @throws {BoardRefusal} `too-large` for a text over the limit; any refusal of the port's `post`
  */
-export async function postMessage(port, { from, to, text, replyTo, id }) {
-  requireWithinLimit(text);
-  return port.post({ from, to, text, replyTo, id });
+export async function postMessage(port, message) {
+  requireWithinLimit(message.text);
+  return port.post(message);
 }
 
 /**

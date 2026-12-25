@@ -7,7 +7,7 @@ import { BoardId } from '../src/ids.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { mintCredential } from '../src/nats/credential.mjs';
-import { REQUESTS, SLOTS, STREAM } from '../src/nats/layout.mjs';
+import { REQUESTS, SLOTS, STREAM, THREADS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
@@ -79,21 +79,24 @@ test("A2 a member's credential reads no record of a message it is neither party 
 
 test("a member's credential makes no consumer under another member's listener or view name, on any filter it may read", async (t) => {
   const builders = await jetstreamManager(await asMember(t, builder), { checkAPI: false });
-  const ownFilter = 'board.post.*.*.=.*.run.builder';
+  const ownFilter = SUBJECTS.postsFrom(builder);
   for (const name of [SUBJECTS.listener(critic), ...SUBJECTS.views(critic)]) {
     await assert.rejects(builders.consumers.add(STREAM, { name, filter_subject: ownFilter, ack_policy: 'explicit' }), name);
     await assert.rejects((await jetstreamManager(admin)).consumers.info(STREAM, name), name);
   }
 });
 
-test("a member's credential gets nothing by subject from another member's refusals, unread entries or wake record", async (t) => {
+test("a member's credential gets nothing by subject from another member's refusals, unread entries, wake record, turn record, entries of threads or list of whom it may address", async (t) => {
   const builders = await jetstreamManager(await asMember(t, builder), { checkAPI: false });
   const js = (await jetstreamManager(admin)).jetstream();
   const address = { to: critic, id: BoardId.fresh(systemClock), from: builder };
   const theirs = [
     [STREAM, SUBJECTS.refused(critic, 'a-request')],
-    ['KV_unread', `$KV.unread.run.critic.=.${address.id}.run.builder`],
+    ['KV_unread', `$KV.unread.run/critic.${address.id}.run.builder`],
     ['KV_wakes', `$KV.wakes.${SUBJECTS.memberKey(critic)}`],
+    ['KV_turns', `$KV.turns.${SUBJECTS.memberKey(critic)}`],
+    ['KV_addressable', `$KV.addressable.${SUBJECTS.memberKey(critic)}`],
+    [THREADS, SUBJECTS.threadEntry(critic, `open.unread.conversation.=.=.1.${address.id}`)],
   ];
   for (const [, subject] of theirs) await js.publish(subject, '{}');
   for (const [stream, subject] of theirs) await assert.rejects(builders.direct.getMessage(stream, { last_by_subj: subject }), subject);
@@ -117,13 +120,14 @@ test("a member's credential writes no other member's record, and reads no bucket
   await assert.rejects(managed.streams.getMessage('KV_presence', { seq: 1 }));
 });
 
-test("a member's credential writes and removes nothing under another member's unread entries or wake record", async (t) => {
+test("a member's credential writes and removes nothing under another member's unread entries, wake record or turn record", async (t) => {
   const builders = await asMember(t, builder);
   const js = (await jetstreamManager(admin)).jetstream();
   const id = BoardId.fresh(systemClock);
   const theirs = [
-    ['KV_unread', `$KV.unread.run.critic.=.${id}.run.builder`],
+    ['KV_unread', `$KV.unread.run/critic.${id}.run.builder`],
     ['KV_wakes', `$KV.wakes.${SUBJECTS.memberKey(critic)}`],
+    ['KV_turns', `$KV.turns.${SUBJECTS.memberKey(critic)}`],
   ];
   for (const [, subject] of theirs) await js.publish(subject, 'kept');
   for (const [, subject] of theirs) builders.publish(subject, 'forged');

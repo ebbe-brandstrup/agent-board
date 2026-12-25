@@ -17,13 +17,18 @@ const idle = virtualClock();
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
 const [M1, M2] = ['01JDQ0000000000000000000M1', '01JDQ0000000000000000000M2'];
-const message = (id, place, at, replyTo = null) => ({ kind: 'post', id, place, thread: M1, sender: 'run/builder', recipient: 'run/critic', replyTo, verifiedBy: 'grants-alone', at, text: `text of ${id}` });
+const message = (id, place, at, replyTo = null) => ({ kind: 'post', id, place, thread: M1, sender: 'run/builder', recipient: 'run/critic', replyTo, verifiedBy: 'grants-alone', at, text: `text of ${id}`, recordedBy: null, project: null, effort: null, fields: null, attachments: null, filedBy: null });
 const first = message(M1, 1, '2026-11-27T10:00:00.000Z');
 const reply = message(M2, 2, '2026-11-27T10:01:00.000Z', M1);
 /** The query README gives for reading a thread back in order. */
 const THREAD_IN_ORDER = 'SELECT * FROM messages WHERE thread = ? ORDER BY place';
-const delivered = { id: `${M1}.delivered`, message: M1, kind: 'delivered', by: 'run/builder', at: '2026-11-27T10:00:00.000Z', state: null, since: null };
-const undeliverable = { id: `${M2}.undeliverable`, message: M2, kind: 'undeliverable', by: 'run/critic', at: '2026-11-27T10:06:00.000Z', state: 'deaf', since: '2026-11-27T10:01:00.000Z' };
+const fact = (id, about, kind, at, known) => ({ id, message: about, kind, by: 'run/critic', at, number: null, state: null, since: null, thread: null, project: null, effort: null, ...known });
+const delivered = fact(`${M1}.delivered`, M1, 'delivered', '2026-11-27T10:00:00.000Z', { by: 'run/builder' });
+const undeliverable = fact(`${M2}.undeliverable`, M2, 'undeliverable', '2026-11-27T10:06:00.000Z', { state: 'deaf', since: '2026-11-27T10:01:00.000Z' });
+const [F1, F2] = ['01JDQ0000000000000000000F1', '01JDQ0000000000000000000F2'];
+/** The second message of a thread moved to a thread of its own, and then back. */
+const movedOut = fact(F1, M2, 'filed', '2026-11-27T10:07:00.000Z', { number: 1, thread: M2 });
+const movedBack = fact(F2, M2, 'filed', '2026-11-27T10:08:00.000Z', { number: 2, thread: M1 });
 
 test('rows applied with a position read back, an undeliverable fact with its state and since, and the position with them', async () => {
   const file = await newViewFile();
@@ -52,6 +57,37 @@ test("a thread reads back by README's query in the board's order, its question f
   view.close();
   const reader = new DatabaseSync(file, { readOnly: true });
   assert.deepEqual(reader.prepare(THREAD_IN_ORDER).all(M1).map(({ id }) => id), [M1, M2]);
+  reader.close();
+});
+
+test('the view puts a moved post in its current thread, whichever of the move and the post it is given first, and says where it was posted', async () => {
+  const file = await newViewFile();
+  const view = await openView(file, { clock: idle });
+  const placedIn = () => {
+    const reader = new DatabaseSync(file, { readOnly: true });
+    try {
+      return reader.prepare('SELECT id, thread, posted_in FROM messages ORDER BY place').all().map((row) => Object.values(row));
+    } finally {
+      reader.close();
+    }
+  };
+  await view.apply({ messages: [first], facts: [movedOut] }, '{}');
+  await view.apply({ messages: [reply], facts: [] }, '{}');
+  assert.deepEqual(placedIn(), [[M1, M1, M1], [M2, M2, M1]]);
+  await view.apply({ messages: [], facts: [movedBack] }, '{}');
+  assert.deepEqual(placedIn(), [[M1, M1, M1], [M2, M1, M1]]);
+  view.close();
+});
+
+test("the view keeps two facts of one kind about one post, and queues each one's span on the trace of the thread the post was posted in", async () => {
+  const file = await newViewFile();
+  const view = await openView(file, { clock: idle });
+  assert.equal(await view.apply({ messages: [reply], facts: [movedOut, movedBack] }, '{}'), 3);
+  assert.equal(await view.apply({ messages: [], facts: [movedOut, movedBack] }, '{}'), 0);
+  assert.deepEqual(view.unsent(10), [reply, { ...movedOut, trace: M1 }, { ...movedBack, trace: M1 }]);
+  view.close();
+  const reader = new DatabaseSync(file, { readOnly: true });
+  assert.deepEqual(reader.prepare('SELECT id, number, kind, thread FROM facts ORDER BY number').all().map((row) => Object.values(row)), [[F1, 1, 'filed', M2], [F2, 2, 'filed', M1]]);
   reader.close();
 });
 
@@ -100,7 +136,7 @@ test("a view queues a fact's span once its message is in the view, with its mess
   await view.apply({ messages: [first], facts: [undeliverable] }, '{}');
   assert.deepEqual(queued(), [M1]);
   await view.apply({ messages: [reply], facts: [delivered, undeliverable] }, '{}');
-  assert.deepEqual(view.unsent(10), [first, reply, { ...undeliverable, thread: M1 }, { ...delivered, thread: M1 }]);
+  assert.deepEqual(view.unsent(10), [first, reply, { ...undeliverable, trace: M1 }, { ...delivered, trace: M1 }]);
   await view.sent([M1, undeliverable.id]);
   assert.deepEqual(view.unsent(10).map(({ id }) => id), [M2, delivered.id]);
   view.close();
@@ -109,7 +145,7 @@ test("a view queues a fact's span once its message is in the view, with its mess
 test("a message and its fact given in the same pass queue the message's span, then the fact's, each once", async () => {
   const view = await openView(await newViewFile(), { clock: idle });
   await view.apply({ messages: [reply], facts: [undeliverable] }, '{}');
-  assert.deepEqual(view.unsent(10), [reply, { ...undeliverable, thread: M1 }]);
+  assert.deepEqual(view.unsent(10), [reply, { ...undeliverable, trace: M1 }]);
   view.close();
 });
 
@@ -137,21 +173,22 @@ test('a file that is not a view is refused as bad-view, and left as it was', asy
 });
 
 /**
- * What a view of form 2 stores, written by hand: its form, and each table and index as SQLite keeps
- * its statement, spaces folded. A view that stores anything else is of another form.
+ * What a view of form 3 stores, written by hand: its form, and each table, view and index as SQLite
+ * keeps its statement, spaces folded. A view that stores anything else is of another form.
  */
-const FORM_2 = {
-  form: 2,
+const FORM_3 = {
+  form: 3,
   statements: [
-    'CREATE TABLE facts (message TEXT NOT NULL, kind TEXT NOT NULL, member TEXT NOT NULL, at TEXT NOT NULL, state TEXT, since TEXT, PRIMARY KEY (message, kind))',
-    'CREATE TABLE messages (id TEXT PRIMARY KEY, place INTEGER NOT NULL, thread TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, at TEXT NOT NULL, text TEXT NOT NULL)',
-    'CREATE INDEX messages_by_thread ON messages (thread, place)',
+    'CREATE TABLE facts (id TEXT PRIMARY KEY, message TEXT NOT NULL, kind TEXT NOT NULL, number INTEGER, member TEXT NOT NULL, at TEXT NOT NULL, state TEXT, since TEXT, thread TEXT, project TEXT, effort TEXT)',
+    'CREATE INDEX facts_by_message ON facts (message, kind, number)',
+    "CREATE VIEW messages AS SELECT id, place, coalesce((SELECT facts.thread FROM facts WHERE facts.message = posts.id AND facts.kind = 'filed' ORDER BY facts.number DESC LIMIT 1), posts.posted_in) AS thread, posted_in, sender, recipient, reply_to, verified_by, recorded_by, project, effort, fields, attachments, filed_by, at, text FROM posts",
     'CREATE TABLE position (only INTEGER PRIMARY KEY CHECK (only = 1), position TEXT NOT NULL)',
+    'CREATE TABLE posts (id TEXT PRIMARY KEY, place INTEGER NOT NULL, posted_in TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, reply_to TEXT, verified_by TEXT NOT NULL, recorded_by TEXT, project TEXT, effort TEXT, fields TEXT, attachments TEXT, filed_by TEXT, at TEXT NOT NULL, text TEXT NOT NULL)',
     'CREATE TABLE unsent_spans (seq INTEGER PRIMARY KEY, span TEXT NOT NULL UNIQUE, message TEXT NOT NULL, kind TEXT NOT NULL)',
   ],
 };
 
-test('a view made now is of form 2, storing what form 2 stores', async () => {
+test('a view made now is of form 3, storing what form 3 stores', async () => {
   const file = await newViewFile();
   (await openView(file, { clock: idle })).close();
   const reader = new DatabaseSync(file, { readOnly: true });
@@ -160,7 +197,7 @@ test('a view made now is of form 2, storing what form 2 stores', async () => {
     statements: reader.prepare('SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name').all().map(({ sql }) => sql.replace(/\s+/g, ' ')),
   };
   reader.close();
-  assert.deepEqual(made, FORM_2, "the view's form and its statements disagree with the form written here: where what the view stores changed, give VIEW_FORM in src/recorder/view.mjs a new value, so a view of the earlier form is refused; then write that form and its statements here");
+  assert.deepEqual(made, FORM_3, "the view's form and its statements disagree with the form written here: where what the view stores changed, give VIEW_FORM in src/recorder/view.mjs a new value, so a view of the earlier form is refused; then write that form and its statements here");
 });
 
 /** The facts table of a view of form 1, whose facts carry no state or since, written by hand. */

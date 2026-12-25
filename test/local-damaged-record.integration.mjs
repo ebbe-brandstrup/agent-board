@@ -136,14 +136,14 @@ describe("damage to the board's record, or to a view of it, anywhere but a post'
   const ofThePost = (id) => `id = '${id}'`;
   const ofTheDelivery = (id) => `about = '${id}' AND kind = 'delivered'`;
 
-  test('a place at the last a board reads leaves no place for the posts after it: each is refused board-failed, from any member, and the forwarder says why', async ({ signal }) => {
+  test('a place at the last a board reads leaves no place for a post or a read after it: each is refused board-failed, from any member, and the forwarder says why', async ({ signal }) => {
     await posted('first');
     const last = await posted('at the last place');
     await editedInRecord(board, setIn('posts', 'seq', String(2 ** 52 - 1), ofThePost(last)));
     for (const [from, to] of [[builder, critic], [builder, critic], [orchestrator, builder]]) {
       assert.equal(await settles(signal, codeOf(port.post({ from, to, text: 'after it' })), 'the post is answered'), 'board-failed');
     }
-    assert.equal(await settles(signal, codeOf(port.markRead(last, critic)), 'the read is answered'), 'answered');
+    assert.equal(await settles(signal, codeOf(port.markRead(last, critic)), 'the read is answered'), 'board-failed');
     const said = (await board.forwarderLines()).flatMap(({ failed }) => (failed === undefined ? [] : [failed]));
     assert.ok(said.some(({ why }) => /past every place a board reads/.test(why)), JSON.stringify(said));
   });

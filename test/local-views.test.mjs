@@ -18,13 +18,15 @@ const post = newPost({ id: ID, from: builder, to: critic, text: 'héllo ✓', ve
 const delivered = newFact({ fact: 'delivered', about: ID, by: builder, at: AT });
 
 /** What a record's `publication` reads for commit 3, which recorded one post and its delivered fact. */
-const commitOfOnePost = ({ heads = [], refusals = [] } = {}) => ({
+const commitOfOnePost = ({ heads = [], refusals = [], threads = [], joined = [] } = {}) => ({
   commit: 3,
   token: 'c0ffee',
   posts: [{ seq: 7, commit: 3, id: ID.toString(), kind: 'post', sender: builder, recipient: critic, text: serialiseRecord(post), ordinals: { sender: 0, recipient: PAGE_SIZE + 3 } }],
   facts: [{ seq: 9, commit: 3, id: ID.toString(), kind: 'delivered', sender: builder, recipient: critic, text: serialiseRecord(delivered), ordinals: { sender: 2 * PAGE_SIZE - 1, recipient: 4 } }],
   refusals,
   heads,
+  threads,
+  joined,
 });
 
 /** The record a pointer names, read from the commit file's bytes as a member reads it. */
@@ -104,6 +106,11 @@ test("a member's head as of a commit is its newest head at or before it, and the
   const names = ['3', '12', '7', '.staging'];
   assert.deepEqual([headAt(names, 2), headAt(names, 3), headAt(names, 11), headAt(names, 40)], [undefined, '3', '7', '12']);
   assert.deepEqual([headsBefore(names, 2), headsBefore(names, 7), headsBefore(names, 11), headsBefore(names, 12)], [[], ['3'], ['3'], ['3', '7']]);
+});
+
+test("each entry of a thread the commit changed is written for its member, named by the commit, and each post the commit put in a thread is named in that thread's folder by its place", () => {
+  const { threads, joined } = publicationOf(commitOfOnePost({ threads: [{ member: critic, label: 'a.label', text: 'an entry' }], joined: [{ thread: ID, id: ID, place: 7 }] }));
+  assert.deepEqual([threads, joined], [[{ member: critic, name: '3.a.label', text: 'an entry' }], [{ thread: ID, name: `7.${ID}` }]]);
 });
 
 test('each refusal the commit recorded is written under its request, with the commit', () => {

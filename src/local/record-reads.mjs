@@ -3,10 +3,11 @@ import { BoardId } from '../ids.mjs';
 import { MemberId } from '../member-id.mjs';
 import { OUTCOME_KINDS } from '../records.mjs';
 import { recordedRefusal } from '../refusal.mjs';
-import { heldFacts, unreadableMessage } from '../unreadable.mjs';
+import { heldFacts, heldLog, unreadableMessage } from '../unreadable.mjs';
 import { orUnavailable } from './record-hold.mjs';
 import { commitIn, isCommit, isNumbered, isOrdinal, lastCommitIn, ofCommit, ofCommitOrNone, ordinalIn } from './record-numbers.mjs';
 import { countedCommits, factRow, isNamed, placesOf, postRow, refusalRow, sayUnknownMarks } from './record-rows.mjs';
+import { threadsIn } from './record-threads.mjs';
 import { PAGE_SIZE } from './views.mjs';
 
 /** What is read of a post's row, and of a fact's, wherever its record is: whether its numbers are ones a record is kept under, beside who its message is between. */
@@ -49,10 +50,13 @@ const PAGES = Object.fromEntries(['sender', 'recipient'].flatMap((of) => {
 /** The last commit, through one, that recorded a post to a member, or a read or an acknowledgement of one: the commit of its head then. */
 const LAST_TOUCH = `SELECT MAX(touched) AS 'commit' FROM (${['recorded_in', 'acknowledged_in', 'read_in'].map((column) => lastCommitIn(column, 'recipient = ?1')).join(' UNION ALL ')})`;
 
-/** The posts without an outcome, oldest first: their read is not held and they hold no undeliverable fact. */
 /** The posts after one and up to another, by `seq`, that hold no fact of the kinds given as a JSON array. */
 const POSTED_BETWEEN = `SELECT id, sender, recipient FROM posts WHERE seq > ?1 AND seq <= ?2
   AND NOT EXISTS (SELECT 1 FROM facts WHERE facts.about = posts.id AND facts.kind IN (SELECT value FROM json_each(?3))) ORDER BY seq`;
+
+/** Whether a post to or from a member was ever in a thread: posted there, or filed there, by the two indexes that hold just those. */
+const HAD_POST_IN = `SELECT EXISTS (SELECT 1 FROM posts WHERE thread = ?1 AND (sender = ?2 OR recipient = ?2))
+  OR EXISTS (SELECT 1 FROM facts WHERE thread = ?1 AND (sender = ?2 OR recipient = ?2)) AS had`;
 
 /** The count of the board's commits, and the last commit it made a token for, which it does in the transaction that raises the count. */
 const COUNT = 'SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM tokens) AS tokened FROM commits WHERE only = 1';
@@ -63,7 +67,11 @@ const COUNT = 'SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM t
  *   `unreadableMessage` for one that cannot be read
  * @property {(id: import('../ids.mjs').BoardId) => { from?: object, to?: object, acknowledged: boolean } | undefined} addressed
  *   a post's sender and recipient, each where the record can say who it is, and whether its acknowledgement is recorded, read without its text
- * @property {(id: import('../ids.mjs').BoardId) => object} facts a post's facts (`heldFacts`)
+ * @property {(id: import('../ids.mjs').BoardId) => object} facts the facts a post has once (`heldFacts`)
+ * @property {(id: import('../ids.mjs').BoardId) => import('../records.mjs').RecurringFact[]} log a post's log
+ *   (`heldLog`); throws `unreadableMessage` where one of it cannot be read
+ * @property {(thread: import('../ids.mjs').BoardId, member: MemberId) => boolean} hadPostIn whether a post to
+ *   or from the member was ever in the thread
  * @property {(owner: object, name: string) => import('../refusal.mjs').BoardRefusal | undefined} refusal
  * @property {() => number} commitNumber the number of the record's last commit, 0 for none: every
  *   decision that records something raises it, in the transaction that records the decision. Throws
@@ -106,6 +114,9 @@ const COUNT = 'SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM t
  * @property {{ member: MemberId, unread: string[], unacknowledged: string[] }[]} heads the head, as of
  *   the commit, of each member the commit recorded a post to, or a read or acknowledgement of a post
  *   to: the ids of its unread and of its unacknowledged posts, oldest first
+ * @property {{ member: MemberId, label: string, text: string }[]} threads the entries, as of `headsAsOf`, of each
+ *   thread the commit changed that no later commit up to it did (`threadsIn`)
+ * @property {{ thread: import('../ids.mjs').BoardId, id: import('../ids.mjs').BoardId, place: number }[]} joined each post the commit put in a thread
  */
 
 /**
@@ -132,21 +143,25 @@ export function readerOf(database, sayFault) {
     token: prepared('SELECT token FROM tokens WHERE number = ?'),
     lastPost: prepared('SELECT COALESCE(MAX(seq), 0) AS seq FROM posts'),
     postedBetween: prepared(POSTED_BETWEEN),
+    hadPostIn: prepared(HAD_POST_IN),
   };
+  const threads = threadsIn(prepared, sayFault);
   const headCommit = (member, commit) => orUnavailable(() => statements.lastTouch.get(member.toString(), commit)).commit ?? 0;
   const rowOf = (statement, id) => orUnavailable(() => statement.get(id.toString()));
   const post = (id) => {
     const row = rowOf(statements.post, id);
     return row === undefined ? undefined : givenOr(postRow(row, sayFault).read, () => unreadableMessage(id));
   };
-  const factsOf = (id) => heldFacts(orUnavailable(() => statements.facts.all(id.toString())).filter((row) => isNamed(row.about, row.kind, sayFault))
-    .map((row) => [row.kind, () => givenOr(factRow(row, sayFault).read, () => unreadableMessage(id))]));
+  const heldAbout = (id) => orUnavailable(() => statements.facts.all(id.toString())).filter((row) => isNamed(row.about, row.kind, sayFault))
+    .map((row) => [row.kind, () => givenOr(factRow(row, sayFault).read, () => unreadableMessage(id))]);
   return {
     available: () => {
       orUnavailable(() => statements.available.get());
     },
     post,
-    facts: factsOf,
+    facts: (id) => heldFacts(heldAbout(id)),
+    log: (id) => heldLog(heldAbout(id)),
+    hadPostIn: (thread, member) => orUnavailable(() => statements.hadPostIn.get(thread.toString(), member.toString())).had === 1,
     refusal: (owner, name) => {
       const row = orUnavailable(() => statements.refusal.get(owner.toString(), name));
       return row === undefined ? undefined : recordedRefusal(refusalRow({ owner: owner.toString(), request: name, ...row }, sayFault));
@@ -156,7 +171,11 @@ export function readerOf(database, sayFault) {
     sourcePage: ({ records, of, member }, page, commit) => orUnavailable(() => statements.pages[`${records} ${of}`].all(member.toString(), page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1, commit))
       .filter(({ id, kind }) => isNamed(id, kind, sayFault)),
     headCommit,
-    publication: (commit, { headsAsOf = commit } = {}) => orUnavailable(() => publicationRows(statements, commit, sayFault, (member) => headsAsOf === commit || headCommit(member, headsAsOf) === commit)),
+    publication: (commit, { headsAsOf = commit } = {}) => orUnavailable(() => ({
+      ...publicationRows(statements, commit, sayFault, (member) => headsAsOf === commit || headCommit(member, headsAsOf) === commit),
+      threads: headsAsOf < commit ? [] : threads.entries(commit, headsAsOf),
+      joined: threads.joined(commit),
+    })),
     addressed: (id) => {
       const row = rowOf(statements.addressed, id);
       if (row === undefined) return undefined;

@@ -103,15 +103,18 @@ and for [Claude Code and pi](TECH_DEBT.md#a-session-killed-between-a-hand-over-a
 
 ## A new agy or Codex session is out of reach until its first prompt
 
-**What happens.** A session you have just started picks up no board message until you have given it a first prompt: in
-Codex from that prompt on, in agy once that first turn has ended. The same holds for a session you resume, continue or
+**What happens.** A session you have just started without an initial prompt picks up no board message until you have
+given it a first prompt: in Codex from that prompt on, in agy during that first turn (with turn-end send-back as
+fallback). The same holds for a session you resume, continue or
 fork. Until then the board shows its member as it stood before: `deaf` where it never had a session, `offline` where
 its last session has ended. A message sent meanwhile gets its undeliverable fact once the board's `undeliverable`
 lease has passed (5 minutes by default), and is read once the session is in reach.
 
-**When.** Each time you start either harness and type nothing. Claude Code and pi are in reach as soon as they start.
+**When.** Each time you start either harness bare and type nothing. Claude Code and pi are in reach as soon as they
+start; agy is in reach at launch when started with `agy -i '<first prompt>'`.
 
-**What to do.** Give the session a first prompt when you start it. Any text does.
+**What to do.** Give the session a first prompt when you start it (or launch agy with `agy -i '<first prompt>'`). Any
+text does.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#agy-and-codex-give-the-board-no-way-into-a-session-before-its-first-prompt).
 
@@ -129,12 +132,12 @@ See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-turns-end-the-board-could-not-t
 
 ## agy does not show you why the board failed
 
-**What happens.** Where the board refuses one of agy's hooks, or a read of your session's could not be recorded, nothing
-in the session says so. In Claude Code, Codex and pi a message does. Senders are told as ever whether a message was read
+**What happens.** Where the board refuses one of agy's hooks, a read of your session's could not be recorded, or the board
+will not take a message you typed or the agent's reply to it as a thread, nothing in the session says so. In Claude Code, Codex and pi a message does. Senders are told as ever whether a message was read
 or could not be delivered.
 
 **When.** In agy only, where the board cannot be opened or refuses the member, as with a wrong configuration, a missing
-board or a credential that no longer holds.
+board or a credential that no longer holds, or refuses the message itself.
 
 **What to do.** Where an agy session does not pick up messages, run `board state <member>` in a terminal with the
 session's own board configuration: a board that cannot be used refuses there and says why.
@@ -258,3 +261,80 @@ To start over with an empty record instead, take step 1, remove `record.sqlite`,
 `views` folder, and start the board again.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#members-read-the-views-of-another-record-until-a-forwarders-first-pass-after-it-is-put-in-place).
+
+## What you typed in a turn you stopped can be missing from the board
+
+**What happens.** An agent's session shows a prompt you typed, and your list of threads does not.
+
+**When.** In three cases:
+
+- You interrupt a turn, quit the session and never take it up again. A stopped turn is posted when the session's next
+  turn ends, and there is none.
+- You press Escape in Claude Code before anything is answered, and don't send the prompt again. Claude Code puts the
+  prompt back into the editor, so the board takes it as not sent.
+- You run pi or Claude Code for one prompt without a window, as with `pi -p`. The board takes such a prompt as a program's,
+  since most are.
+
+**What to do.** Take the session up again and send a prompt: the stopped turn is posted when that turn ends. Or write the ask
+yourself with `board post`.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-turn-stopped-in-a-session-that-is-not-taken-up-again-is-not-posted).
+
+## A board message you paste into a prompt is not shown in your thread
+
+**What happens.** You copy a message of the board from one session, with its header, and paste it into another. The agent
+gets all of it, but the thread shows only the words you wrote beside it. Where you wrote none, your prompt is not
+posted, and a reply to it stands alone, marked `aside`. This is a limit of how your words are recognised, not a safety measure.
+
+**When.** Only when the pasted text holds the whole message as the board shows it to an agent. The message's text alone, without
+its header, is posted like anything else you type.
+
+**What to do.** Paste the text without the board's header, or name the message's id in your words: `board show` gives it
+to a reader who may read it.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-pasted-board-message-is-taken-for-one-the-board-handed-over).
+
+## An agent can write in a thread you have with another agent
+
+**What happens.** A message from one agent appears in a thread you began with another. The agent does not see the other's
+messages there.
+
+**When.** Only when the agent knows the thread's id, for example because someone told it, and its grants let it write to you.
+
+**What to do.** Nothing where it was meant, such as a second agent joining in. Otherwise move the message with `board file`.
+Each message says who sent it.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#any-agent-that-may-write-to-the-owner-may-post-into-any-of-the-owners-threads).
+
+## Your prompt or an agent's reply can stand in the wrong thread
+
+**What happens.** A reply, or a prompt you typed, is in another thread than the one the agent named, or in a new one.
+
+**When.** Where the board was too slow to answer as you sent a prompt, the agent's word on it can be taken for the turn
+before. It may also happen in pi with a prompt made from a template, whose text pi changes on its way; this has not been
+tested.
+
+**What to do.** Move the message with `board file`.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#what-an-agent-said-with-board-ask-can-be-applied-to-an-earlier-turn).
+
+## A prompt or a reply can come twice after the board failed
+
+**What happens.** The same words stand twice in a thread, as two messages.
+
+**When.** The board said it failed to take the message though it had taken it, and the message was sent again. It has not been seen.
+
+**What to do.** Nothing is lost; ignore the second.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-post-the-board-failed-on-is-asked-for-again-as-another-post).
+
+## Files sent with a refused message stay in the agent's folder
+
+**What happens.** The folder an agent's files are copied to holds files of messages it never got.
+
+**When.** You send a file with `--attach` and the board then refuses the message. This also happens where that agent's folder
+is changed in the configuration while the message waits, which is refused `no-attachments`.
+
+**What to do.** Remove the folder named by the message's id. Post again to send the file.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#copies-of-attached-files-are-never-removed).

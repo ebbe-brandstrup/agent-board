@@ -11,8 +11,8 @@ import { endsHarness, eventNameOf, meaningOf, sessionOf } from './harness-rows.m
  * The turn event a harness's event makes, by its row: its meaning, for the session the row names.
  *
  * @param {object} harness the harness's row
- * @param {{ input: string, event?: string, session?: string }} given what the event gave on
- *   standard input, `--event` and `--session`
+ * @param {{ input: string, event?: string, session?: string, env?: Record<string, string | undefined> }} given
+ *   what the event gave on standard input, `--event`, `--session` and the command's environment
  * @returns {{ kind: 'turn-started' | 'in-turn' | 'turn-ended', session: import('../session-id.mjs').SessionId } | undefined}
  *   undefined for an event the row does not map, or that names itself nowhere the row looks, which
  *   writes nothing and needs no session
@@ -28,13 +28,14 @@ export function turnOf(harness, given) {
  *
  * @param {object} harness the harness's row
  * @param {string | undefined} name the event's name
- * @param {{ input: string, session?: string }} given what the event gave on standard input, and `--session`
+ * @param {{ input: string, session?: string, env?: Record<string, string | undefined> }} given
+ *   what the event gave on standard input, `--session` and the command's environment
  * @returns {ReturnType<typeof turnOf>}
  * @throws {BoardRefusal} `bad-invocation` for a mapped event whose session is not where the row says
  */
-export function turnOfNamed(harness, name, { input, session }) {
+export function turnOfNamed(harness, name, { input, session, env }) {
   const kind = meaningOf(harness, name);
-  return kind === undefined ? undefined : { kind, session: sessionOf(harness, { input, argument: session }) };
+  return kind === undefined ? undefined : { kind, session: sessionOf(harness, { input, argument: session, env }) };
 }
 
 /**
@@ -74,15 +75,18 @@ export async function recordTurn({ board, member, turn, at, process }) {
  * @param {object} input
  * @param {() => Promise<{ port: object, timing: import('../timing.mjs').Timing }>} input.board as `recordTurn` takes it
  * @param {import('../member-id.mjs').MemberId} input.member
- * @param {object} input.harness the harness's row
- * @param {{ input: string, event?: string, session?: string }} input.given as `turnOf` takes it
+ * @param {object} [input.harness] the harness's row (used with `given` when `turn` is not supplied)
+ * @param {{ input: string, event?: string, session?: string, env?: Record<string, string | undefined> }} [input.given] as `turnOf` takes it
+ * @param {ReturnType<typeof turnOf> | (() => ReturnType<typeof turnOf>)} [input.turn] a pre-resolved turn or thunk returning one
  * @param {number} input.at when the harness made the event, as `recordTurn` takes it
  * @param {object | undefined} input.process the harness process that made the event, as `recordTurn` takes it
  * @returns {Promise<{ turnFailed?: string }>} why the turn event was not recorded, where it was not
  */
-export async function recordTurnBeside({ board, member, harness, given, at, process }) {
+export async function recordTurnBeside(input) {
+  const { board, member, harness, given, turn, at, process } = input;
   try {
-    await recordTurn({ board, member, turn: turnOf(harness, given), at, process });
+    const resolved = Object.hasOwn(input, 'turn') ? (typeof turn === 'function' ? turn() : turn) : turnOf(harness, given);
+    await recordTurn({ board, member, turn: resolved, at, process });
     return {};
   } catch (error) {
     return { turnFailed: error.message };
@@ -95,13 +99,14 @@ export async function recordTurnBeside({ board, member, harness, given, at, proc
  *
  * @param {object} harness the harness's row
  * @param {string | undefined} name the event's name
- * @param {{ input: string, session?: string }} given what the event gave on standard input, and `--session`
+ * @param {{ input: string, session?: string, env?: Record<string, string | undefined> }} given
+ *   what the event gave on standard input, `--session` and the command's environment
  * @returns {{ session: import('../session-id.mjs').SessionId } | undefined} undefined for an event
  *   that does not end the harness process
  * @throws {BoardRefusal} `bad-invocation` for an end whose session is not where the row says
  */
-export function harnessEndOf(harness, name, { input, session }) {
-  return endsHarness(harness, name, input) ? { session: sessionOf(harness, { input, argument: session }) } : undefined;
+export function harnessEndOf(harness, name, { input, session, env }) {
+  return endsHarness(harness, name, input) ? { session: sessionOf(harness, { input, argument: session, env }) } : undefined;
 }
 
 /**
@@ -150,7 +155,8 @@ export function endsTurn(harness, given) {
  * @param {() => Promise<{ port: object }>} input.board
  * @param {import('../member-id.mjs').MemberId} input.member
  * @param {object} input.harness the harness's row
- * @param {{ input: string, session?: string }} input.given what the event gave on standard input, and `--session`
+ * @param {{ input: string, session?: string, env?: Record<string, string | undefined> }} input.given
+ *   what the event gave on standard input, `--session` and the command's environment
  * @param {import('../ids.mjs').BoardId[] | undefined} input.ids
  * @returns {Promise<{ released: string[], refusal?: BoardRefusal } | {}>} nothing where no ids were
  *   given; otherwise the ids released, or none with the board's refusal, which leaves them to be asked
@@ -161,7 +167,7 @@ export async function releasedFor({ board, member, harness, given, ids }) {
   if (ids === undefined) return {};
   try {
     const { port } = await board();
-    await port.releaseHandOver(member, { session: sessionOf(harness, { input: given.input, argument: given.session }), ids });
+    await port.releaseHandOver(member, { session: sessionOf(harness, { input: given.input, argument: given.session, env: given.env }), ids });
     return { released: ids.map(String) };
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;

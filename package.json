@@ -13,6 +13,7 @@
     "board-read": "bin/board-read.mjs",
     "board-agy-hook": "bin/board-agy-hook.mjs",
     "board-state": "bin/board-state.mjs",
+    "board-turn": "bin/board-turn.mjs",
     "board-recorder": "bin/board-recorder.mjs"
   },
   "scripts": {

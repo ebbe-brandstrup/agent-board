@@ -6,6 +6,56 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### owner-threads — 2026-12-25
+
+**What the person who owns an installation says to any of their agents, and what the agent answers, is a thread on the
+board, one for each thing they ask for.** They type in the agent's own session, or write from a program that reads the
+board as them. Either way one read lists every thread across every effort, with who is in it, what is unread and
+whether it is finished. The agent is told which message its prompt is and can say which ask its reply is for, and what
+was filed wrongly is moved. A thread has a given id, and where a post is filed, what a thread is about and whether it is
+finished are facts beside it, so nothing is derived from chains of replies. On the way to that, posts gained fields and
+attachments, a grant may cover a prefix, and a member's entry says its project, effort and role.
+
+It works in Claude Code, Codex, pi and agy through one rule: the harness's own record says what a turn held and that it
+ended, and every ended turn not yet filed is filed. An end another hook refused, a prompt typed during the last answer,
+an interrupt and a failed model call then need no case of their own.
+
+It learned that a harness's events say less than they seem to. A turn-end event does not mean the turn ended, a hook
+that waits for the end holds it back, and a transcript may show two different things alike. Each was found by running the
+harness, several of them after a design had been settled on the wrong reading. It learned too that deciding a turn's
+end in one change, before anything is posted, took out every case of a retry or a crash that the plan had listed.
+
+[design](specs/done/2026-12-14-111317-owner-threads-design.md) · [plan](specs/done/2026-12-14-111317-owner-threads-plan.md) · [journal](.journals/2026-12-14-111317-owner-threads.md)
+
+### agy-parity-build — 2026-12-25
+
+**An agy session now meets the same board guarantees as Claude Code, pi and Codex, with every capability and every
+remaining harness difference stated as data that `check:docs` enforces.** Each harness row in `HARNESS_ROWS` declares
+its mechanism kind (`events`, `instructed`, `stated`, `launch-rules`) or `not offered` with its reason, tied to proof
+criterion IDs verified in test titles and mirrored in `HARNESSES.md`. agy's receiver reads its conversation from
+`ANTIGRAVITY_SOURCE_METADATA` rather than `--session`, making the receiver command identical across conversations so
+`board agy-recipe` can generate exact and prefix `permissions.allow` rules for `--settings` without parsing command
+lines. `board-agy-hook` composes `SessionStart`, `PreInvocation`, `PostInvocation` and `Stop` through one pure
+event-answer composer, injects the per-run member brief (`board brief`) and receiver instruction at launch (`agy -i`)
+and on resume's first model call, keeps `Stop` as the one-shot turn-end fallback, and records the newest conversation
+per process in the wake record (`BOARD_FORM` `'5'`) so `/new` retires an earlier conversation's receiver immediately
+with no message sent. `dist/agy-plugin/rules/AGENTS.md` is generated at build from the shared frame wording, with no
+placeholders, and `check:docs` rejects duplicated frame wording in `README.md` or omitted not-offered surfaces in
+`HARNESSES.md`. Four real-agy cases (`A22`–`A25`) prove launch reachability, resume reachability, `--settings`
+permission enforcement across all six unquoted shell operators, and `/new` receiver supersession against real `agy` in
+`test/flows/agy.flow.mjs`.
+
+It learned again that unit tests and mocks only validate what their author assumed about the harness. Running real
+`agy 1.6.4` in `test/flows/agy.flow.mjs` immediately caught three real-system defects no unit test saw: `agy` requires
+`{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` under strict protojson deserialization rather than
+top-level `{"systemMessage":"..."}`, delivers those injected messages inside `<SYSTEM_MESSAGE>` alongside
+`<USER_REQUEST>` in the same content part, and marks a member `working` on `turn-started` so `PreInvocation` must read
+`ownPresence` before recording `turn-started`. Separating `briefRunKey`, `startTold` and `stopTold` in the
+conversation's send-back record ensured `Stop` stays an effective one-shot fallback without repeating start
+instructions.
+
+[design](specs/2026-12-21-161500-agy-parity-design.md) · [plan](specs/2026-12-21-161500-agy-parity-plan.md) · [journal](efforts/2026-12-25-agy-parity-build/journal.md)
+
 ### never-silent — 2026-12-24
 
 **Every message ends in a fact its sender can read: it was read, or it could not be delivered.** That holds whether

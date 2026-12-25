@@ -5,15 +5,19 @@ import { ownFoldersOf } from './board-folders.mjs';
 import { afterOpening, byTheDeadline, forwarderAskedForEachSlice } from './board-waits.mjs';
 import { localMemberRecords } from './member-records.mjs';
 import { memberRecordOperations } from '../member-records.mjs';
+import { memberListOf, withStates } from '../member-list.mjs';
+import { readGrants } from './grants-folder.mjs';
 import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
 import { forwarderStarter } from './forwarder-starter.mjs';
-import { lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
+import { isRunSuperseded, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
+import { TURN_RECORDS } from './turn-records.mjs';
 import { changeWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { take } from './listening.mjs';
-import { markRead, post } from './member-requests.mjs';
+import { markRead, post, recordInTheLog } from './member-requests.mjs';
 import { tidyOutbox } from './outbox-requests.mjs';
 import { facts, posts, show } from './shown-messages.mjs';
+import { threadGiven, threads } from './threads.mjs';
 import { nextUnread, unreadCount } from './unread.mjs';
 
 /**
@@ -30,8 +34,8 @@ import { nextUnread, unreadCount } from './unread.mjs';
  * that member's outbox whose outcome the views show.
  *
  * Every operation that makes, writes or removes anything in a member's folders, or reads its wake
- * record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`,
- * `startRun`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount` and `lastWake`, first asks the board's rule for them (`ownFoldersOf`)
+ * record or turn record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`,
+ * `startRun`, `runSuperseded`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount`, `lastWake`, `turn` and `changeTurn`, first asks the board's rule for them (`ownFoldersOf`)
  * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
  * does not allow. What hands over the messages posted to a member, `take`, `nextUnread` and
  * `unreadCount`, also refuses `not-granted` for a member the grants do not define, as the forwarder
@@ -39,7 +43,7 @@ import { nextUnread, unreadCount } from './unread.mjs';
  *
  * The unread posts to a member are those its head lists unread, less, for each session, the ones
  * the member's wake record says were handed to its current run. The wake record is committed whole,
- * a version at a time (`wake-records.mjs`); each change drops the messages whose read the views show.
+ * a version at a time (`own-records.mjs`); each change drops the messages whose read the views show.
  *
  * A member's record is kept as `local/member-records.mjs` says, and read and written through the
  * operations `member-records.mjs` gives every board, with its harness process checked through
@@ -92,6 +96,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     post: (message) => post(folder, message, timingAndStarter),
     take: (member, { timeout } = {}) => take(folder, member, timeout, waiting),
     markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
+    recordInTheLog: (member, asked) => recordInTheLog(folder, member, asked, timingAndStarter),
     heartbeat: async (member, ttl) => {
       await tidyOutbox(folder, await ownFoldersOf(folder, member), timing);
       return members.heartbeat(member, ttl);
@@ -99,6 +104,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
     memberState: members.memberState,
+    members: async (reader) => withStates(memberListOf(await readGrants(folder.grants), reader), members.memberState),
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
     ownPresence: members.ownPresence,
@@ -107,6 +113,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     startRun: async (member, session, { holder, keptForItsHolder } = {}) => {
       await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session, holder, keptForItsHolder }, read), timing);
     },
+    runSuperseded: async (member, session, holder) => isRunSuperseded((await readWakeRecord(await ownFoldersOf(folder, member))).record, requireSessionId(session), holder),
     commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session, ids, at, follows, holder }, read), timing),
     releaseHandOver: async (member, { session, ids, holder }) => {
       await changeWakeRecord(folder, member, (record, read) => withHandOverReleased(record, { session, ids, holder }, read), timing);
@@ -115,6 +122,10 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     armedReceiver: members.armedReceiver,
     unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder }),
     lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
+    turn: async (member) => (await TURN_RECORDS.read(await ownFoldersOf(folder, member))).record,
+    changeTurn: (member, change) => TURN_RECORDS.change(folder, member, change, timing),
+    threads: (reader, asked) => threads(folder, reader, asked, members.memberState),
+    thread: (reader, id) => threadGiven(folder, reader, id),
     records: (reader, { after } = {}) => readRecords(folder, reader, after),
     mayPost: (member) => grantedToPost(folder, member),
   }));

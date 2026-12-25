@@ -1,11 +1,13 @@
 import { constants } from 'node:fs';
 import { open, readdir, readlink } from 'node:fs/promises';
 import path from 'node:path';
+import { parseThread } from '../thread-listing.mjs';
 import { isStandIn, unreadableMessage } from '../unreadable.mjs';
 import { holdsBytes, regularTextIfPresent } from './files.mjs';
 import { readWholeOwnedRecord } from './owned-record.mjs';
+import { entriesAt, hasEntryOnlyPast, placedPosts } from './thread-views.mjs';
 import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from './view-answers.mjs';
-import { badView, headAt, isHeldUnread, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS, standInNamed, unreadableView, ViewNotRead } from './views.mjs';
+import { asView, badView, headAt, isHeldUnread, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS, standInNamed, unreadableView, ViewNotRead } from './views.mjs';
 
 /**
  * Every read of the local board's views (`views.mjs`), by a member and by the forwarder's
@@ -23,34 +25,34 @@ import { badView, headAt, isHeldUnread, linkName, NO_HEAD, parseHead, parseMark,
  * Each takes the board folder as `boardFolder` gives it.
  */
 
-/** A head removed under a read by a publication that moved the mark since, which the read starts again from. */
-class HeadRemoved extends Error {}
+/** A member's head, or its entry of a thread, removed under a read by a publication that moved the mark since, which the read starts again from. */
+class ViewRemoved extends Error {}
 
 /**
  * Runs `read` on the views as of one mark, read when it starts, so everything it reads is the board
  * at that one commit: a message, a page's pointer and a refusal count only where the mark covers
  * the commit they were published from, and a member's head is its head as of the mark. Where a
- * publication removed a head it needed, `read` runs again through the mark as it then stands. Each
- * time it runs again follows a publication that moved the mark past the head it read, so it runs
+ * publication removed a head or a thread's entry it needed, `read` runs again through the mark as it then stands. Each
+ * time it runs again follows a publication that moved the mark past the view it read, so it runs
  * again only as often as the forwarder publishes for that member while it reads, and is not bounded
  * by a count it could run out of.
  *
  * @template T
  * @param {object} folder
  * @param {(views: ViewsAtMark) => Promise<T>} read which only reads
- * @param {{ afterListingTheHeads?: () => Promise<void> }} [options] `afterListingTheHeads` runs
- *   between a head read's listing of the member's heads and its read of the one it chose, for a case
- *   to change the heads there
+ * @param {{ afterListing?: () => Promise<void> }} [options] `afterListing` runs between a read's
+ *   listing of the member's heads, or of its entries of threads, and its read of those it chose, for a case
+ *   to change them there
  * @returns {Promise<T>}
  * @throws {import('../refusal.mjs').BoardRefusal} `bad-record` for a view the forwarder did not
  *   publish, as a head removed while the mark stayed where it was
  */
-export async function readViews(folder, read, { afterListingTheHeads = async () => {} } = {}) {
+export async function readViews(folder, read, { afterListing = async () => {} } = {}) {
   for (;;) {
     try {
-      return await read(viewsAt(folder, await readMark(folder), afterListingTheHeads));
+      return await read(viewsAt(folder, await readMark(folder), afterListing));
     } catch (error) {
-      if (!(error instanceof HeadRemoved)) throw error;
+      if (!(error instanceof ViewRemoved)) throw error;
     }
   }
 }
@@ -77,20 +79,25 @@ export async function unlessTheViewsCannotBeRead(read, otherwise) {
  * @property {{ commit: number }} mark
  * @property {(member: object) => Promise<typeof NO_HEAD>} head the member's head as of the mark
  * @property {(id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} message
- *   the message as `publishedMessage` gives it, of its records of `kinds` alone, every kind where not given
+ *   the message as `publishedMessage` gives it, of its records of `kinds` alone, every record of it where not given
  * @property {(member: object, id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} messageAsSeenBy
  *   the message as `message` gives it, read for `member`: where it has no post while the member's
  *   head lists it as one of its own, its link is lost, and the read is refused `bad-record` rather
  *   than answered as a message the board does not hold
+ * @property {(member: object) => Promise<{ name: string, label: import('../thread-listing.mjs').ThreadLabel }[]>} threadEntries the
+ *   member's entry of each thread as of the mark, by its name alone
+ * @property {(member: object, name: string) => Promise<import('../threads.mjs').Thread>} thread what the entry of that name holds
+ * @property {(thread: object) => Promise<object[]>} postsEverIn the ids of the posts that were ever in the thread, in the
+ *   record's order; one the mark does not cover yet is a message the views do not show
  * @property {(member: object, name: string) => Promise<import('../refusal.mjs').BoardRefusal | undefined>} refusal the refusal of
  *   the member's request of that name
  * @property {(source: { records: 'posts' | 'facts', of: 'sender' | 'recipient', member: object }, after: number, limit: number) => Promise<{ seq: number, record: object }[]>} recordsAfter
  *   at most `limit` records of one source recorded after its place `after`, each with its place, in
  *   record order, one the record cannot be read for as its message's stand-in: the posts the member sent or received, or the facts about them
  */
-function viewsAt(folder, mark, afterListingTheHeads) {
-  const head = (member) => headAtMark(folder, member, mark, afterListingTheHeads);
-  const message = async (id, kinds = RECORD_KINDS) => publishedMessage(await messageFiles(folder, id.toString(), kinds), mark);
+function viewsAt(folder, mark, afterListing) {
+  const head = (member) => headAtMark(folder, member, mark, afterListing);
+  const message = async (id, kinds) => publishedMessage(await messageFiles(folder, id.toString(), kinds), mark);
   return {
     mark,
     head,
@@ -101,6 +108,9 @@ function viewsAt(folder, mark, afterListingTheHeads) {
       return read;
     },
     refusal: async (member, name) => refusalIn(await refusalView(folder, member, name), mark),
+    threadEntries: (member) => threadEntriesAtMark(folder, member, mark, afterListing),
+    thread: (member, name) => threadOfEntry(folder, member, name, mark),
+    postsEverIn: async (thread) => placedPosts(await namesIn(folder.views.thread(thread))),
     recordsAfter: (source, after, limit) => recordsAfter(folder, source, { after, limit, mark }),
   };
 }
@@ -166,6 +176,40 @@ export async function headNames(folder, member) {
   return namesIn(folder.views.heads(member));
 }
 
+/** @returns {Promise<string[]>} the names the member's threads folder holds */
+export async function threadEntryNames(folder, member) {
+  return namesIn(folder.views.threads(member));
+}
+
+/**
+ * The member's entry of each thread as of the mark. The forwarder removes an entry once a later one
+ * counts at the mark it has moved to, so a thread this read finds only later entries of may have had
+ * one removed under it, where the mark has moved since; where it has not, the thread is newer than the mark.
+ */
+async function threadEntriesAtMark(folder, member, mark, afterListing) {
+  const names = await threadEntryNames(folder, member);
+  await afterListing();
+  if (hasEntryOnlyPast(names, mark.commit)) await startAgainWhereTheMarkMoved(folder, mark);
+  return entriesAt(names, mark.commit);
+}
+
+/** What a member's entry of a thread holds, one removed since it was listed being read again through the newer mark. */
+async function threadOfEntry(folder, member, name, mark) {
+  const text = await viewText(path.join(folder.views.threads(member), name));
+  if (text === undefined) {
+    await startAgainWhereTheMarkMoved(folder, mark);
+    throw badView(`${member}'s entry of a thread, ${name}, was removed while the mark stayed at ${mark.commit}, which the forwarder never does`);
+  }
+  const thread = asView(() => parseThread(text), "a member's entry of a thread holds that thread");
+  if (thread === undefined) throw badView(`${member}'s entry of a thread, ${name}, holds none`);
+  return thread;
+}
+
+/** @throws {ViewRemoved} where a publication has moved the mark on from `mark` */
+async function startAgainWhereTheMarkMoved(folder, mark) {
+  if ((await readMark(folder)).commit !== mark.commit) throw new ViewRemoved();
+}
+
 /**
  * The member's head as of the mark. The forwarder removes a member's heads older than its head at
  * the mark it has moved to, so a head this read needs can be gone, as the file it names or, where
@@ -173,14 +217,13 @@ export async function headNames(folder, member) {
  * where the mark has moved since: the head that replaced it is from a commit after this read's mark,
  * or this read would have chosen it.
  */
-async function headAtMark(folder, member, mark, afterListingTheHeads) {
+async function headAtMark(folder, member, mark, afterListing) {
   const names = await headNames(folder, member);
-  await afterListingTheHeads();
+  await afterListing();
   const name = headAt(names, mark.commit);
   const text = name === undefined ? undefined : await viewText(path.join(folder.views.heads(member), name));
   if (text !== undefined) return parseHead(text);
-  const removedByALaterPublication = names.length > 0 && (await readMark(folder)).commit !== mark.commit;
-  if (removedByALaterPublication) throw new HeadRemoved();
+  if (names.length > 0) await startAgainWhereTheMarkMoved(folder, mark);
   if (name !== undefined) throw badView(`${member}'s head of commit ${name} was removed while the mark stayed at ${mark.commit}, which the forwarder never does`);
   if (await receivedThrough(folder, member, mark)) throw badView(`${member} has no head at or before commit ${mark.commit}, while its pages hold a post to it from then`);
   return NO_HEAD;
@@ -210,13 +253,20 @@ async function viewText(file) {
   return read?.text;
 }
 
-/** The records of `kinds` a message's links name, as `publishedMessage` takes them. */
+/**
+ * The records of `kinds` a message's links name, as `publishedMessage` takes them; where none are
+ * given, every record of the message, its log read from its first fact up to the first number no
+ * link has, since the forwarder numbers a log without a gap.
+ */
 async function messageFiles(folder, id, kinds) {
   const files = [];
-  for (const kind of kinds) {
+  const added = async (kind) => {
     const target = await linkTarget(path.join(folder.views.links, linkName(id, kind)));
     if (target !== undefined) files.push(await fileLinked(folder, target, { id, kind }));
-  }
+    return target !== undefined;
+  };
+  for (const kind of kinds ?? RECORD_KINDS) await added(kind);
+  for (let number = 1; kinds === undefined && await added(String(number)); number += 1);
   return { post: files.find(({ kind }) => kind === 'post'), facts: files.filter(({ kind }) => kind !== 'post') };
 }
 

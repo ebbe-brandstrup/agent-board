@@ -4,8 +4,10 @@ import { frameShown } from './support/values/frames.mjs';
 import { anthropicAnswer, anthropicTurn } from './support/values/scripted-model/anthropic.mjs';
 import { responsesAnswer, responsesTurn } from './support/values/scripted-model/openai-responses.mjs';
 import { geminiAnswer, geminiTurn } from './support/values/scripted-model/gemini.mjs';
-import { answerTo, failTurn, heldToolRuns, holdUntil, leftUnanswered } from './support/values/scripted-model/script.mjs';
+import { answerTo, failTurn, filedUnder, heldToolRuns, holdUntil, leftUnanswered, runCommand } from './support/values/scripted-model/script.mjs';
 import { handedPerRun, shownIn, timesHanded, whereShown } from './support/values/scripted-model/hand-overs.mjs';
+import { EMPTY_TURN_RECORD } from '../src/turn-record.mjs';
+import { noteBesidePrompt } from '../src/turn-note.mjs';
 
 const POSTED = { id: '01JDQ0000000000000000R0001', thread: '01JDQ0000000000000000R0002' };
 const FRAME = frameShown(POSTED, { from: 'run/builder', text: 'your turn', verifiedBy: 'os-user' });
@@ -62,9 +64,18 @@ describe('the scripted model answers a turn by its script', () => {
     assert.deepEqual(answerTo({ carriesToolResult: false, text }), { shell: 'node /tmp/door/board-receive.mjs --harness agy', background: true });
   });
 
+  test('a turn asking to run a command runs the decoded shell command verbatim, newlines and quotes included', () => {
+    const cmd = `node '/tmp/door/board.mjs' post --from run/critic --to run/builder 'a; $(echo x) "q"'\ntouch /tmp/x`;
+    assert.deepEqual(answerTo({ carriesToolResult: false, text: runCommand(cmd) }), { shell: cmd });
+  });
+
   test('a turn whose text ends asking to fail is refused, and one where more follows, as a harness joins a refused prompt to the next, is answered as the rest asks', () => {
     assert.deepEqual(answerTo({ carriesToolResult: false, text: `${holdUntil('/tmp/x')}\n\n${failTurn()}` }, { reply: REPLY }), { refuse: 'the scripted model refuses this request' });
     assert.deepEqual(answerTo({ carriesToolResult: false, text: `${failTurn()}\n\nhello` }, { reply: REPLY }), { text: 'OK' });
+  });
+
+  test('a turn that says which ask it is for has the model say so with board ask, as the member the session is', () => {
+    assert.deepEqual(answerTo({ carriesToolResult: false, text: filedUnder('01JDQ0000000000000000R0002') }, { reply: REPLY }), { shell: 'node /tmp/door/board.mjs ask 01JDQ0000000000000000R0002 --as run/critic' });
   });
 
   test('any other turn is answered with OK', () => {
@@ -85,6 +96,11 @@ describe('the Messages interface', () => {
     assert.deepEqual(anthropicTurn(request), { carriesToolResult: true, text: 'done\nnote' });
     const inParts = { messages: [user([{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: FRAME }, { type: 'image', source: {} }] }])] };
     assert.deepEqual(anthropicTurn(inParts), { carriesToolResult: true, text: FRAME });
+  });
+
+  test("what the board tells an agent beside its prompt, which pi gives as a message of the user's side after it, is no turn's text", () => {
+    const told = noteBesidePrompt(EMPTY_TURN_RECORD, { prompts: [{ id: 'm1', text: 'hello' }], member: 'run/critic', owner: 'owner' });
+    assert.deepEqual(anthropicTurn({ messages: [user([{ type: 'text', text: 'hello' }]), user([{ type: 'text', text: told }])] }), { carriesToolResult: false, text: 'hello' });
   });
 
   test('a turn given as a string is its text', () => {
@@ -139,6 +155,11 @@ describe('the Responses interface', () => {
     assert.deepEqual(responsesTurn(request), { carriesToolResult: false, text: 'hello' });
   });
 
+  test("the context a hook adds after a prompt, a developer message, is no turn's text", () => {
+    const added = { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'the id of your prompt' }] };
+    assert.deepEqual(responsesTurn({ input: [said('hello'), added] }), { carriesToolResult: false, text: 'hello' });
+  });
+
   test("a turn whose last input is a tool's output carries a tool result, its text the output's, and names the command it says still runs", () => {
     assert.deepEqual(responsesTurn({ input: [said('hold'), result('Chunk ID: a\nProcess exited with code 0\n')] }), { carriesToolResult: true, text: 'Chunk ID: a\nProcess exited with code 0\n' });
     assert.deepEqual(responsesTurn({ input: [said('hold'), result('Wall time: 30.0 seconds\nProcess running with session ID 66488\n')] }), { carriesToolResult: true, running: 66488, text: 'Wall time: 30.0 seconds\nProcess running with session ID 66488\n' });
@@ -186,6 +207,13 @@ describe('the Gemini interface', () => {
   const chunksOf = (body) => body.trim().split('\n\n').map((block) => JSON.parse(block.replace('data: ', '')));
   const AGY_TOOLS = [{ functionDeclarations: [{ name: 'read_file' }, { name: 'run_command' }] }];
 
+  test('what a hook had agy tell the model beside a prompt is kept apart from its text, so an ask it quotes is not taken for one, and the receiver it asks for is started', () => {
+    const added = 'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\nthe id of your prompt\n</SYSTEM_MESSAGE>';
+    assert.deepEqual(geminiTurn({ contents: [{ role: 'user', parts: [{ text: 'hello' }] }, { role: 'user', parts: [{ text: added }] }] }), { carriesToolResult: false, text: 'hello', added });
+    assert.deepEqual(answerTo({ carriesToolResult: false, text: 'hello', added: `- m1 "${holdUntil('/tmp/x')}"` }), { text: 'OK' });
+    assert.deepEqual(answerTo({ carriesToolResult: false, text: 'hello', added: "Start the agent board's receiver now.\n\nnode receive.mjs\n" }), { shell: 'node receive.mjs', background: true });
+  });
+
   test("a request's turn is its last content, as the text of its parts", () => {
     const request = { contents: [said('first'), { role: 'model', parts: [{ text: 'OK' }] }, { role: 'user', parts: [{ text: 'a' }, { text: 'b' }] }] };
     assert.deepEqual(geminiTurn(request), { carriesToolResult: false, text: 'a\nb' });
@@ -201,6 +229,15 @@ describe('the Gemini interface', () => {
     const typed = `<USER_REQUEST>\n${failTurn()}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-12-23T16:15:46+01:00.\n</ADDITIONAL_METADATA>\n<USER_SETTINGS_CHANGE>\nThe user changed setting.\n</USER_SETTINGS_CHANGE>`;
     assert.deepEqual(geminiTurn({ contents: [said(typed)] }), { carriesToolResult: false, text: failTurn() });
     assert.deepEqual(answerTo(geminiTurn({ contents: [said(typed)] })), { refuse: 'the scripted model refuses this request' });
+  });
+
+  test("hook system messages agy places in a typed prompt's own part are kept apart from the user's request, so the receiver instruction is read and FAIL-TURN at the end still refuses", () => {
+    const instruction = "Start the agent board's receiver now, in the background.\n\nnode /tmp/door/board-receive.mjs --harness agy\n";
+    const withHello = `<SYSTEM_MESSAGE>\n${instruction}</SYSTEM_MESSAGE>\n<USER_REQUEST>\nhello\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\ntime\n</ADDITIONAL_METADATA>`;
+    assert.deepEqual(geminiTurn({ contents: [said(withHello)] }), { carriesToolResult: false, text: 'hello', added: instruction.trimEnd() });
+    assert.deepEqual(answerTo(geminiTurn({ contents: [said(withHello)] })), { shell: 'node /tmp/door/board-receive.mjs --harness agy', background: true });
+    const withFail = `<SYSTEM_MESSAGE>\n${instruction}</SYSTEM_MESSAGE>\n<USER_REQUEST>\n${failTurn()}\n</USER_REQUEST>`;
+    assert.deepEqual(answerTo(geminiTurn({ contents: [said(withFail)] })), { refuse: 'the scripted model refuses this request' });
   });
 
   test("a turn is all the request shows after the model's last answer, as a wake agy put in a canceled tool's response before the next prompt", () => {

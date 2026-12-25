@@ -1,10 +1,10 @@
-import { idsDecisionReads, refusedDecision, requestOrUndefined } from '../forwarder/decisions.mjs';
+import { idsDecisionReads, refusedDecision, requestOrUndefined, threadAskedOf } from '../forwarder/decisions.mjs';
 import { requestFileName } from '../forwarder/requests.mjs';
 import { givenOr, readOr } from '../forwarder/faults-said.mjs';
-import { FACT_KINDS, parseFactOf, parsePostOf, serialiseRecord } from '../records.mjs';
+import { FACT_KINDS, factKey, parseFactOf, parsePostOf, serialiseRecord } from '../records.mjs';
 import { BoardRefusal, isOfOneMessage, recordedRefusal } from '../refusal.mjs';
 import { parsedJson, shaped } from '../shape.mjs';
-import { heldFacts, unreadableMessage, unreadableRefusal } from '../unreadable.mjs';
+import { heldFacts, heldLog, unreadableMessage, unreadableRefusal } from '../unreadable.mjs';
 import { isWrittenOnce } from './stream-writes.mjs';
 import { STREAM } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
@@ -36,6 +36,8 @@ export async function recordFor(client, entry, { filters, sayFault }) {
   const messages = new Map();
   for (const id of idsDecisionReads(entry)) messages.set(id.toString(), await messageAt(client, id, { filters, sayFault }));
   const refusal = requestOrUndefined(entry.name) === undefined ? undefined : await storedAt(client, SUBJECTS.refused(entry.owner, entry.name), () => true, sayFault);
+  const thread = threadAskedOf(entry.name);
+  const hadPost = thread !== undefined && await hadPostIn(client, thread, entry.owner);
   const read = (id) => {
     if (!messages.has(id.toString())) throw new Error(`a decision read the message ${id}, which was not read ahead of it`);
     return messages.get(id.toString());
@@ -47,31 +49,46 @@ export async function recordFor(client, entry, { filters, sayFault }) {
       return message === undefined ? undefined : { from: message.address?.from, to: message.address?.to, acknowledged: false };
     },
     facts: (id) => read(id)?.facts() ?? {},
+    log: (id) => read(id)?.log() ?? [],
+    hadPostIn: (asked, member) => {
+      if (thread?.equals(asked) !== true || !member.equals(entry.owner)) throw new Error(`a decision asked whether ${member} had a post in ${asked}, which was not read ahead of it`);
+      return hadPost;
+    },
     refusal: (owner, name) => (owner.equals(entry.owner) && name === entry.name ? refusal : undefined),
   };
 }
 
+/** Whether a post to or from the member was ever in the thread, asked of the stream's leader. */
+async function hadPostIn(client, thread, member) {
+  for (const filter of SUBJECTS.ofMemberInThread(thread, member)) if (await client.first(STREAM, filter) !== null) return true;
+  return false;
+}
+
 /**
- * A message by its id: its address, and its post and its facts (`heldFacts`), each given where asked
+ * A message by its id: its address, and its post, the facts it has once (`heldFacts`) and its log
+ * (`heldLog`), each given where asked
  * for, or thrown why it cannot be. Where the record of its id does not lead to its post, the post is
  * looked for as the request's member finds it itself, by its id among those it may read, so what the
  * member is told of a message is the same whether it asks the board or the forwarder.
  *
- * @returns {Promise<{ address?: object, post: () => import('../records.mjs').Post, facts: () => object } | undefined>}
+ * @returns {Promise<{ address?: object, post: () => import('../records.mjs').Post, facts: () => object, log: () => object[] } | undefined>}
  *   no address for an id the board holds whose post is found neither way; undefined for an id the board does not hold
  */
 async function messageAt(client, id, { filters, sayFault }) {
   const indexed = await storedAt(client, SUBJECTS.id(id), (text) => addressOfMessage(id, text), sayFault);
   if (indexed === undefined) return undefined;
   const found = await postIndexed(client, id, indexed.value, sayFault) ?? await postAmong(client, id, filters(), sayFault);
-  if (found === undefined) return { post: () => { throw unreadableMessage(id); }, facts: () => ({}) };
+  if (found === undefined) return { post: () => { throw unreadableMessage(id); }, facts: () => ({}), log: () => [] };
   const given = (read) => givenOr(read, () => unreadableMessage(id));
   const facts = [];
-  for (const kind of FACT_KINDS) {
-    const fact = await storedAt(client, SUBJECTS.fact(kind, found.address), (text) => parseFactOf(text, { id, kind }), sayFault);
-    if (fact !== undefined) facts.push([kind, () => given(fact)]);
-  }
-  return { address: found.address, post: () => given(found.post), facts: () => heldFacts(facts) };
+  const added = async (key) => {
+    const fact = await storedAt(client, SUBJECTS.fact(key, found.address), (text) => parseFactOf(text, { id, key }), sayFault);
+    if (fact !== undefined) facts.push([key, () => given(fact)]);
+    return fact !== undefined;
+  };
+  for (const kind of FACT_KINDS) await added(kind);
+  for (let number = 1; await added(String(number)); number += 1);
+  return { address: found.address, post: () => given(found.post), facts: () => heldFacts(facts), log: () => heldLog(facts) };
 }
 
 /** The post at the address the record of its id gives; undefined where that could not be read, or the board holds no post there, which is said. */
@@ -147,8 +164,9 @@ function readRefusal(stored, { owner, name }) {
 
 /**
  * Appends a decision's outcome. A post's records, its facts (its delivered fact and, for a reply, the
- * facts it records about its parent, its answered and read facts) and the record of its id go in one atomic batch, the post
- * last; a read is one record; a refusal is kept under its request's name, where that is a request's name.
+ * facts it records about its parent, its answered and read facts), the record of its id and its place in its thread go in one atomic batch, the post
+ * last; a read is one record; a fact that can happen again goes in one batch with its request's outcome and, where it
+ * files a post into a thread it was never in, the post's place there; a refusal is kept under its request's name, where that is a request's name.
  * Every record is written once: a batch or record another forwarder wrote first is refused by the stream,
  * and the decision is left to be found settled at the next pass. A post refused so for a record the board
  * holds under its id while it holds no message of that id, which no forwarder leaves, would be refused so
@@ -171,7 +189,7 @@ export async function append(client, record, decision, sayFault) {
   }
   const refusal = unreadableMessage(post.id);
   sayFault(SUBJECTS.id(post.id), new BoardRefusal('bad-record', `the board holds a record of a message ${post.id}, and no message under that id`));
-  return append(client, record, refusedDecision({ owner: post.from, name: requestFileName({ message: post.id }) }, refusal), sayFault);
+  return append(client, record, refusedDecision({ owner: post.recordedBy ?? post.from, name: requestFileName({ message: post.id }) }, refusal), sayFault);
 }
 
 /**
@@ -188,13 +206,15 @@ async function wasWrittenByAnother(client, record, { records }) {
 }
 
 /** The subject of a fact about a message the decision read. */
-const factSubject = (record, fact) => SUBJECTS.fact(fact.fact, { ...record.addressed(fact.about), id: fact.about });
+const factSubject = (record, fact) => SUBJECTS.fact(factKey(fact), addressOf(record, fact.about));
+
+const addressOf = (record, id) => ({ ...record.addressed(id), id });
 
 const APPEND = {
   recorded: async (client, record, { records }) => {
     const post = records.find((one) => one.kind === 'post');
     if (post === undefined) {
-      for (const fact of records) await client.writeOnce(factSubject(record, fact), serialiseRecord(fact));
+      for (const fact of records) await factWritten(client, record, fact);
       return true;
     }
     await client.batch(postRecords(record, post, records));
@@ -210,12 +230,38 @@ const APPEND = {
   deferred: async () => false,
 };
 
+/**
+ * Writes a fact no post is recorded with. One a post has once is the same fact whoever wrote it; one
+ * in a log is refused where another forwarder wrote the log's next first, and is decided again.
+ */
+async function factWritten(client, record, fact) {
+  if (fact.number === undefined) await client.writeOnce(factSubject(record, fact), serialiseRecord(fact));
+  else await client.batch(logRecords(record, fact));
+}
+
+function logRecords(record, fact) {
+  const request = requestFileName({ message: fact.about, fact: fact.fact, attempt: fact.id });
+  return [
+    ...(joinsForTheFirstTime(record, fact) ? [inThread(fact.thread, addressOf(record, fact.about))] : []),
+    { subject: SUBJECTS.done(fact.by, request), payload: JSON.stringify({ number: fact.number }) },
+    { subject: factSubject(record, fact), payload: serialiseRecord(fact) },
+  ];
+}
+
+/** Whether a fact files its post into a thread it was never in, so the post has no place there yet. */
+function joinsForTheFirstTime(record, { fact, about, thread }) {
+  return fact === 'filed' && !record.post(about).thread.equals(thread) && !record.log(about).some((earlier) => earlier.fact === 'filed' && earlier.thread.equals(thread));
+}
+
+const inThread = (thread, address) => ({ subject: SUBJECTS.inThread(thread, address), payload: SUBJECTS.post(address).slice('board.post.'.length) });
+
 function postRecords(record, post, records) {
   const address = { to: post.to, id: post.id, from: post.from };
-  const subjectOf = (fact) => (fact.about.equals(post.id) ? SUBJECTS.fact(fact.fact, address) : factSubject(record, fact));
+  const subjectOf = (fact) => (fact.about.equals(post.id) ? SUBJECTS.fact(factKey(fact), address) : factSubject(record, fact));
   const facts = records.filter((one) => one.kind === 'fact').map((fact) => ({ subject: subjectOf(fact), payload: serialiseRecord(fact) }));
   return [
     { subject: SUBJECTS.id(post.id), payload: SUBJECTS.post(address).slice('board.post.'.length) },
+    inThread(post.thread, address),
     ...facts,
     { subject: SUBJECTS.post(address), payload: serialiseRecord(post) },
   ];

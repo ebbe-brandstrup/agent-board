@@ -64,6 +64,7 @@ export function receiverAnswers({ port, member, kept, effects, asking = new Set(
     [ASKS.presence]: () => port.ownPresence(member),
     [ASKS.record]: ({ event }) => port.recordBaseline(member, event),
     [ASKS.startRun]: (ask) => port.startRun(member, ask.session, { holder: ask.holder, keptForItsHolder: ask.keptForItsHolder }),
+    [ASKS.superseded]: ({ session: run, holder }) => port.runSuperseded(member, run, holder),
     [ASKS.lastWake]: () => port.lastWake(member),
     [ASKS.wait]: ({ ms }) => effects.sleep(ms),
     [ASKS.next]: ({ session: run, holder, timeout: wait, except }) => port.nextUnread(member, { session: run, holder, timeout: wait, except }),

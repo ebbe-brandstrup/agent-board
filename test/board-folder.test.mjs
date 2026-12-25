@@ -34,16 +34,17 @@ test('the record, the grants and the forwarders lie at the top of the board fold
   );
 });
 
-test("a member's outbox and state lie in a folder of its own under the members folder, one nested folder per segment of its id, and its record and wake record in its state", () => {
+test("a member's outbox and state lie in a folder of its own under the members folder, one nested folder per segment of its id, and its record, wake record and turn record in its state", () => {
   const folder = boardFolder('/boards/one');
   const member = MemberId.parse('studio/agent-board/critic');
   assert.deepEqual(
-    [folder.outbox(member), folder.state(member), folder.memberRecord(member), folder.wakes(member)],
+    [folder.outbox(member), folder.state(member), folder.memberRecord(member), folder.wakes(member), folder.turn(member)],
     [
       '/boards/one/members/studio/agent-board/critic/.outbox',
       '/boards/one/members/studio/agent-board/critic/.state',
       '/boards/one/members/studio/agent-board/critic/.state/member',
       '/boards/one/members/studio/agent-board/critic/.state/wakes',
+      '/boards/one/members/studio/agent-board/critic/.state/turn',
     ],
   );
 });

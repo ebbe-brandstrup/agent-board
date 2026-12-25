@@ -5,6 +5,9 @@ import { boardPortSuite } from './support/places/board-port-suite.mjs';
 import { damagedRecordsSuite, damagedUndeliverableSuite } from './support/places/damaged-records-suite.mjs';
 import { undeliverableSuite } from './support/places/undeliverable-suite.mjs';
 import { recordsSuite } from './support/places/records-suite.mjs';
+import { threadsSuite } from './support/places/threads-suite.mjs';
+import { membersSuite } from './support/places/members-suite.mjs';
+import { threadReadsSuite } from './support/places/thread-reads-suite.mjs';
 import { damagesOnServer, damageFact, placeDamaged } from './support/places/nats/damaged-record.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { memberRecordOf, recordedAsDecided, undeliverableAppended, wakeRecordAsTheForwarderReadsIt } from './support/places/nats/decided-records.mjs';
@@ -27,6 +30,7 @@ async function openNatsBoard(options) {
     portAs: (member, command) => board.port(member, timingFor(command)),
     holdDelivery: () => board.holdDelivery(),
     grant: (table, name) => board.grant(table, name),
+    writeTable: (name, table) => board.writeGrantsText(name, JSON.stringify(table)),
     start: () => board.start(),
     stop: () => board.stop(),
     fillOutbox: (member) => fillSlots(board.server, member),
@@ -65,6 +69,9 @@ function named(name) {
 boardPortSuite(openNatsBoard, { capabilities: newNatsBoard.capabilities, verifiesSenders: newNatsBoard.verifiesSenders });
 a22State(openNatsBoard);
 recordsSuite(openNatsBoard);
+threadsSuite(openNatsBoard);
+membersSuite(openNatsBoard);
+threadReadsSuite(openNatsBoard);
 undeliverableSuite(openNatsBoard);
 damagedRecordsSuite(openNatsBoard, damagesOnServer);
 damagedUndeliverableSuite(openNatsBoard, damagesOnServer);

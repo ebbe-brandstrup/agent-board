@@ -135,7 +135,7 @@ while a receiver does not stop, which holds pi open unless the extension lets go
 
 **A harness's flow is the sunshine case of what is installed into it,** its plugin, hooks file or extension, which it runs
 built, as the harness runs it. No other case replays a harness's session. The commands a harness's hooks run are doors
-of their own: `board-receive`, `board-read` and `board-state` each keep one sunshine case, fed one recorded event as
+of their own: `board-receive`, `board-read`, `board-state` and `board-turn` each keep one sunshine case, fed one recorded event as
 any caller feeds it, so a break in a command shows without a harness installed. That every command prints its contract
 where it may is one case over the commands `package.json` names, in `command-help.integration.mjs`. Three facts of a harness are held otherwise, or not at all:
 
@@ -146,6 +146,15 @@ where it may is one case over the commands `package.json` names, in `command-hel
   [`TECH_DEBT.md`](TECH_DEBT.md) says what a real one takes.
 - **An event no flow makes a harness send,** such as Claude Code's `SessionEnd` with reason `other`, is held by a unit
   case over a recording, and a change in it is not seen.
+
+**What a NATS board publishes of threads** has two real-system cases, in `nats-thread-entries.integration.mjs`: a move
+recorded by a forwarder that ended before it published it, which the next publishes; and a thread with more facts than
+the server gives in one answer, whose entry is then written only on the last one held. One stand-in case there puts an
+entry nobody can read in a thread's place, which no program of the board's writes.
+
+**A file sent with a post** has two real-system cases, in `attach.integration.mjs`, which only a file system can show:
+one sent again under the same id is the same file, and one changed since is refused with the first left as it was; and
+a folder that is not there, or a source that is no file, leaves nothing copied and nothing posted.
 
 **A receiver's end has two real-system cases of its own.** A receiver in a terminal whose owner is killed outright ends
 by itself, with its member's end recorded: macOS alone shows it failing, since opening a revoked terminal again hangs
@@ -233,7 +242,7 @@ A change runs the tests at the layer it touches, one file at a time while iterat
 - A change to an adapter (`src/local/`, `src/nats/`) runs the board port suite on that board and the adapter's door
   file.
 - A change to a harness row, a hook, a plugin or an extension runs that harness's flow, and the door file of each hook
-  command it touches, named for the command (`board-receive`, `board-read`, `board-state`). A change to an event a door
+  command it touches, named for the command (`board-receive`, `board-read`, `board-state`, `board-turn`). A change to an event a door
   reads also runs every door file that feeds it one.
 - A change that alters what a flow observes runs that flow, from the table below.
 - A change to a fixture runs every file that imports it.
@@ -248,6 +257,7 @@ A change runs the tests at the layer it touches, one file at a time while iterat
 | grants change | local, NATS |
 | the recorder | local, NATS |
 | could not deliver | local, NATS |
+| an owner's threads | local, NATS |
 | onboarding | NATS |
 | each harness run for real (`claude`, `pi`, `agy`, `codex`) | local, on macOS |
 
@@ -266,7 +276,7 @@ fixture that holds state across a file or a run says so.
 | `watchdog.mjs` | `test`, `describe` and the hooks with the case limit; `eventually` and `settles`, the waits bounded by the watchdog; ending a file's process, failing, when something still holds it one watchdog after its cases have ended | free; a wait that probes through a command run pays that run on every probe; a file that holds its process fails after one watchdog |
 | `clock.mjs` | `virtualClock`, `boundedClock` and `steppedClock`, clocks a case moves; `systemTiming`, the machine's clock with default leases | free |
 | `member-records.mjs` | the values a member record's cases share: its session and a newer one, its waiters, the harness process it names, the turn lease, times by the minute, and records written by hand | free |
-| `members.mjs` | `MEMBERS` and `GRANTS`, the members the cases run with and who works with whom among them; `RECORDER` and `RECORDER_GRANTS`, the recorder's member and its grants | free |
+| `members.mjs` | `MEMBERS` and `GRANTS`, the members the cases run with and who works with whom among them; `OWNER` and `OWNER_GRANTS`, the person who types to one of them, whom it may record; `RECORDER` and `RECORDER_GRANTS`, the recorder's member and its grants | free |
 | `local/outbox-requests.mjs` | post and acknowledgement requests as a member's command writes them | free |
 | `local/without-board-entry.mjs` | what a board opened in a case's own process is given so that it starts no forwarder: a running command with no `board` entry beside it | free |
 | `process-states.mjs` | `stoppedInEveryThread`: whether a process is stopped, given the state of each of its threads | free |
@@ -280,7 +290,7 @@ fixture that holds state across a file or a run says so.
 | `named-refusals.mjs` | `isAccountedFor`: whether a failed run of a command is one its contract, as its `--help` prints it, tells of; `helpArgsFor`, the arguments that print it | free |
 | `forwarder-run.mjs` | `doorOf`: a stand-in for the store a forwarder's run drives, recording what the run asks of it, with the run's options and lease length on a virtual clock | free |
 | `ended-reader.mjs` | `isAnEndedReader`: whether a write to a command's standard input failed only because the command closed its end first, which a run takes as input left unread | free |
-| `scripted-model/script.mjs` | `answerTo`: what the scripted model answers a turn, from whether it carries a tool's result, whether its command still runs, and its text; `holdUntil`, the text that holds a turn open until a file exists | free |
+| `scripted-model/script.mjs` | `answerTo`: what the scripted model answers a turn, from whether it carries a tool's result, whether its command still runs, and its text; `holdUntil`, the text that holds a turn open until a file exists; `runCommand`, the text that has the model run an exact shell command | free |
 | `scripted-model/anthropic.mjs` | `anthropicTurn` and `anthropicAnswer`: a Messages request read as a turn, and an answer written as a message or a stream of its events | free |
 | `scripted-model/openai-responses.mjs` | `responsesTurn` and `responsesAnswer`: a Responses request read as a turn, and an answer written as a stream of its events, a shell call or a wait on a command still running among them | free |
 | `scripted-model/gemini.mjs` | `geminiTurn` and `geminiAnswer`: a Gemini request read as a turn, and an answer written as a stream of its events | free |
@@ -313,7 +323,7 @@ fixture that holds state across a file or a run says so.
 | `local/held-at-release.mjs` | the real `board` entry, wrapped so a forwarder ending idle waits before it lands the release of its lease until the case lets it go | per case: a folder; command runs as through `run-board.mjs` |
 | `nats/server.mjs` | `natsServerPerFile`: one `nats-server` for the file that calls it, with an operator, a system account, a JWT resolver and JetStream in a temporary folder, on a port the system chooses; its `account()` is a board account of its own on that server, given to the server through the system account, with the board's stream and buckets. The server waits far longer for a connection to prove its credential than a loaded machine takes, unless the file gives it a short wait (`proofWait`). `startNatsServer`: a server of its own with one board account, for a case that stops, pauses or restarts its server, or reaches it encrypted (`tls`) | `natsServerPerFile`: one `nats-server` process per file, held for the file's run, and an account and its provisioning per case; `startNatsServer`: a process and its provisioning per call |
 | `local/decided-records.mjs` | `recordedAsDecided`: records a local board's records as one decision of its forwarder's, through the record store a forwarder decides on, with the board's forwarders stopped meanwhile, resolving once the restarted forwarder has published them; for a fact no member's request asks for; `undeliverableAppended`, undeliverable facts appended as the forwarder's pass appends them, the same way; `wakeRecordAsTheForwarderReadsIt`, a member's wake record, and `memberRecordOf`, its member record, as the forwarder's pass reads each | per use: a forwarder stopped and started again |
-| `nats/decided-records.mjs` | `recordedAsDecided`: appends facts about one message to a NATS board as its forwarder appends them, under a user minted with a forwarder's permissions; for a fact no member's request asks for; `undeliverableAppended`, undeliverable facts appended as the forwarder's pass appends them, and `wakeRecordAsTheForwarderReadsIt`, a member's wake record as that pass reads it, and `memberRecordOf`, its member record, each under such a user | per use: a user minted and one connection |
+| `nats/decided-records.mjs` | `recordedAsDecided`: appends facts about one message to a NATS board as its forwarder appends them, under a user minted with a forwarder's permissions; for a fact no member's request asks for; `asAForwarder`, any work as such a user; `undeliverableAppended`, undeliverable facts appended as the forwarder's pass appends them, and `wakeRecordAsTheForwarderReadsIt`, a member's wake record as that pass reads it, and `memberRecordOf`, its member record, each under such a user | per use: a user minted and one connection |
 | `nats/board-factory.mjs` | `newNatsBoard`: a board in the account it is given, or on a server of its own; a grants folder, a credential and an in-process keeper per member granted; `port(member)` opens the board's port as that member, under its own keeper or one the case gives, and `openPort(member)` opens one a case closes itself; `present(member)`, a member's presence as a port in the case's process answers it; `placeRecordText(member, text)`, a text where the board keeps a member's record; `start()` runs a forwarder started through `run-board.mjs` | per board: its account and provisioning, and a server where it is given no account, a credential issue and keeper per member, a forwarder process when started; the most expensive fixture |
 | `nats/damaged-record.mjs` | messages the board's stream holds damaged, as the suite of damaged messages places them; headers no program of the board's writes; `asAdministrator`, a write to the server's streams as the account's own user | one connection per use |
 | `nats/cutting-proxy.mjs` | a TCP proxy that forwards one publish, then withholds replies and cuts the client, by closing its connection or by resetting it and the connects that follow; `portThrough`, a member's port that reaches the board through it | in-process; cheap |
@@ -327,6 +337,9 @@ fixture that holds state across a file or a run says so.
 | `damaged-records-suite.mjs` | `damagedRecordsSuite`: what the port promises of a message the board holds and cannot read, for each way that board's own store can hold a post damaged; `damagedUndeliverableSuite`: the undeliverable fact of such a message, and of one to a member whose record cannot be read, under a short bound; each run beside the board port suite by the same two files | as the board port suite |
 | `undeliverable-suite.mjs` | `undeliverableSuite`: a message's undeliverable fact at the board's store, kept as written, one per message and none after its read at the commit boundary, and a run's hand-overs read at their first moment, run beside the board port suite by the same two files | as the board port suite |
 | `records-suite.mjs` | `recordsSuite`: the board's records through the port, what a reader that posts nothing is given from a position, in the board's order, and where a narrowed grant leaves its place, run beside the board port suite by the same two files | as the board port suite |
+| `threads-suite.mjs` | `threadsSuite`: threads through the port, a post read back with all it was given, a post's log of facts that can happen again in its order, and one refusal of each kind, run beside the board port suite by the same two files | as the board port suite |
+| `thread-reads-suite.mjs` | `threadReadsSuite`: the reads of threads through the port, a listing that follows what is recorded and the posts of one thread, run beside the board port suite by the same two files | as the board port suite |
+| `members-suite.mjs` | `membersSuite`: whom a member may address through the port, with fields and states, following the grants tables with no credential issued again, run beside the board port suite by the same two files | as the board port suite |
 | `a22-state.mjs` | `a22State`: the cases of a member's record through the port, its state read by every member, its writers' changes made at once, and a record only its member writes, run beside the board port suite by the same two files | as the board port suite |
 | `case-boards.mjs` | what both board factories share: the wake interval a case's board has where the case gives none, and `beganWith`, the wait for a started forwarder's first line | free; a wait on a file per started forwarder |
 | `flow-boards.mjs` | `flowBoards`: the boards a flow runs on, a local board in a folder of its own and a NATS board in an account of its own on the file's one server | as the board factories; the file's `nats-server` is started at its first NATS board and held for the file's run |

@@ -64,7 +64,7 @@ async function unreadSince(client, next, { sayFault, progressed }) {
 
 /** When the message at `address` was delivered, as its delivered fact says, or why the board holds none it can read. */
 async function deliveryOf(client, address) {
-  const stored = await storedAt(client, SUBJECTS.fact('delivered', address), (text) => parseFactOf(text, { id: address.id, kind: 'delivered' }), () => {});
+  const stored = await storedAt(client, SUBJECTS.fact('delivered', address), (text) => parseFactOf(text, { id: address.id, key: 'delivered' }), () => {});
   if (stored === undefined) return { unreadable: `the board holds the post ${address.id} and no delivered fact of it` };
   if ('value' in stored) return { at: stored.value.at };
   if (!(stored.error instanceof BoardRefusal)) throw stored.error;

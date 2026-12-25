@@ -16,12 +16,16 @@ const CONSTRUCTION = Symbol('SessionId construction');
  * value with `equals`, and never made from text outside its grammar.
  */
 export class SessionId {
-  #text;
+  /** @type {string} the id; an own field, so ids compare structurally */
+  text;
+
+  /** Set only by the constructor, so no object built another way passes as a session id. */
+  #brand = true;
 
   /** Not for callers: a session id is made by `parse`. */
   constructor(construction, text) {
     if (construction !== CONSTRUCTION) throw new BoardRefusal('bad-invocation', 'a session id is made by SessionId.parse');
-    this.#text = text;
+    this.text = text;
     Object.freeze(this);
   }
 
@@ -39,20 +43,20 @@ export class SessionId {
 
   /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` */
   static isSessionId(value) {
-    return typeof value === 'object' && value !== null && #text in value;
+    return typeof value === 'object' && value !== null && #brand in value;
   }
 
   toString() {
-    return this.#text;
+    return this.text;
   }
 
   toJSON() {
-    return this.#text;
+    return this.text;
   }
 
   /** @param {unknown} other @returns {boolean} whether `other` is a session id with the same text */
   equals(other) {
-    return SessionId.isSessionId(other) && other.toString() === this.#text;
+    return SessionId.isSessionId(other) && other.toString() === this.text;
   }
 }
 

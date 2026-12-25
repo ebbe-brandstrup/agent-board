@@ -1,0 +1,449 @@
+{
+ "recorded": "codex-cli 0.170.0, a session of the real harness with its model scripted: the entries of its transcript that say what a turn held and how it ended, each with the fields that say so. Its replies are numbered, since the scripted model gives every prompt the same one",
+ "entries": [
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_started",
+    "turn_id": "01a2ada7-c669-76a0-9c37-b66bf50b1e06",
+    "turn_attribution": {
+     "turn_id": "01a2ada7-c669-76a0-9c37-b66bf50b1e06",
+     "turn_trigger": "user",
+     "parent_turn_id": null,
+     "initiating_agent_path": null,
+     "root_turn_id": "01a2ada7-c669-76a0-9c37-b66bf50b1e06"
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-c669-76a0-9c37-b66bf50b1e06",
+    "item": {
+     "type": "UserMessage",
+     "id": "01a2ada7-c71f-74e2-941e-6c0806658263",
+     "client_id": "78707098-61a7-4b26-8cbb-219407afc5b7",
+     "content": [
+      {
+       "type": "text",
+       "text": "hello",
+       "text_elements": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-c669-76a0-9c37-b66bf50b1e06",
+    "item": {
+     "type": "AgentMessage",
+     "id": "msg_1",
+     "content": [
+      {
+       "type": "Text",
+       "text": "reply 1"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_complete",
+    "turn_id": "01a2ada7-c669-76a0-9c37-b66bf50b1e06",
+    "last_agent_message": "reply 1"
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_started",
+    "turn_id": "01a2ada7-d312-7640-9100-50b2723b181e",
+    "turn_attribution": {
+     "turn_id": "01a2ada7-d312-7640-9100-50b2723b181e",
+     "turn_trigger": "user",
+     "parent_turn_id": null,
+     "initiating_agent_path": null,
+     "root_turn_id": "01a2ada7-d312-7640-9100-50b2723b181e"
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-d312-7640-9100-50b2723b181e",
+    "item": {
+     "type": "UserMessage",
+     "id": "01a2ada7-d355-7cb3-baee-0e59a37f7044",
+     "client_id": "e3020c23-a877-4fd9-bc83-b549e1800cf9",
+     "content": [
+      {
+       "type": "text",
+       "text": "plain question",
+       "text_elements": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-d312-7640-9100-50b2723b181e",
+    "item": {
+     "type": "AgentMessage",
+     "id": "msg_3",
+     "content": [
+      {
+       "type": "Text",
+       "text": "reply 2"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_complete",
+    "turn_id": "01a2ada7-d312-7640-9100-50b2723b181e",
+    "last_agent_message": "reply 2"
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_started",
+    "turn_id": "01a2ada7-dd64-7e41-993b-33334e7093a8",
+    "turn_attribution": {
+     "turn_id": "01a2ada7-dd64-7e41-993b-33334e7093a8",
+     "turn_trigger": "user",
+     "parent_turn_id": null,
+     "initiating_agent_path": null,
+     "root_turn_id": "01a2ada7-dd64-7e41-993b-33334e7093a8"
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-dd64-7e41-993b-33334e7093a8",
+    "item": {
+     "type": "UserMessage",
+     "id": "01a2ada7-ddb0-7930-994b-0ff160affce3",
+     "client_id": "145c3c8f-d32c-41f7-ad1b-9cc00ae63252",
+     "content": [
+      {
+       "type": "text",
+       "text": "refused question",
+       "text_elements": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-dd64-7e41-993b-33334e7093a8",
+    "item": {
+     "type": "AgentMessage",
+     "id": "msg_4",
+     "content": [
+      {
+       "type": "Text",
+       "text": "reply 3"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-dd64-7e41-993b-33334e7093a8",
+    "item": {
+     "type": "HookPrompt",
+     "id": "msg_01a2ada7-e229-7b42-9f49-2871dd65780b",
+     "fragments": [
+      {
+       "text": "say it again"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-dd64-7e41-993b-33334e7093a8",
+    "item": {
+     "type": "AgentMessage",
+     "id": "msg_5",
+     "content": [
+      {
+       "type": "Text",
+       "text": "reply 4"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_complete",
+    "turn_id": "01a2ada7-dd64-7e41-993b-33334e7093a8",
+    "last_agent_message": "reply 4"
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_started",
+    "turn_id": "01a2ada7-eca3-7192-8ba4-99466daa68d8",
+    "turn_attribution": {
+     "turn_id": "01a2ada7-eca3-7192-8ba4-99466daa68d8",
+     "turn_trigger": "user",
+     "parent_turn_id": null,
+     "initiating_agent_path": null,
+     "root_turn_id": "01a2ada7-eca3-7192-8ba4-99466daa68d8"
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-eca3-7192-8ba4-99466daa68d8",
+    "item": {
+     "type": "UserMessage",
+     "id": "01a2ada7-ecef-7042-9ee3-ea5059b92ff0",
+     "client_id": "1bf91b5c-747c-4801-b8da-8a32da62f7b9",
+     "content": [
+      {
+       "type": "text",
+       "text": "HOLD-UNTIL /home/someone/work/ctl/go",
+       "text_elements": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "turn_aborted",
+    "turn_id": "01a2ada7-eca3-7192-8ba4-99466daa68d8",
+    "reason": "interrupted"
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_started",
+    "turn_id": "01a2ada7-fb40-7481-9ebd-0db7eb38c938",
+    "turn_attribution": {
+     "turn_id": "01a2ada7-fb40-7481-9ebd-0db7eb38c938",
+     "turn_trigger": "user",
+     "parent_turn_id": null,
+     "initiating_agent_path": null,
+     "root_turn_id": "01a2ada7-fb40-7481-9ebd-0db7eb38c938"
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-fb40-7481-9ebd-0db7eb38c938",
+    "item": {
+     "type": "UserMessage",
+     "id": "01a2ada7-fb82-76d1-83b5-ba6b16d37eb1",
+     "client_id": "b991ac1b-efe9-47f8-9df6-6470a9c82f84",
+     "content": [
+      {
+       "type": "text",
+       "text": "after the escape",
+       "text_elements": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-fb40-7481-9ebd-0db7eb38c938",
+    "item": {
+     "type": "AgentMessage",
+     "id": "msg_7",
+     "content": [
+      {
+       "type": "Text",
+       "text": "reply 5"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_complete",
+    "turn_id": "01a2ada7-fb40-7481-9ebd-0db7eb38c938",
+    "last_agent_message": "reply 5"
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_started",
+    "turn_id": "01a2ada8-0597-76f1-8c18-0eb22296f5e9",
+    "turn_attribution": {
+     "turn_id": "01a2ada8-0597-76f1-8c18-0eb22296f5e9",
+     "turn_trigger": "user",
+     "parent_turn_id": null,
+     "initiating_agent_path": null,
+     "root_turn_id": "01a2ada8-0597-76f1-8c18-0eb22296f5e9"
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada8-0597-76f1-8c18-0eb22296f5e9",
+    "item": {
+     "type": "UserMessage",
+     "id": "01a2ada8-05da-7bd2-83c6-5f60852a5421",
+     "client_id": "fa451b96-5e04-4adb-80bf-b7858406ffde",
+     "content": [
+      {
+       "type": "text",
+       "text": "please FAIL-TURN",
+       "text_elements": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_complete",
+    "turn_id": "01a2ada8-0597-76f1-8c18-0eb22296f5e9",
+    "error": {
+     "message": "{\"error\":{\"message\":\"the scripted model refuses this request\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":null}}",
+     "codex_error_info": "other"
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_started",
+    "turn_id": "01a2ada8-11cb-7931-86fc-262f3a10fbed",
+    "turn_attribution": {
+     "turn_id": "01a2ada8-11cb-7931-86fc-262f3a10fbed",
+     "turn_trigger": "user",
+     "parent_turn_id": null,
+     "initiating_agent_path": null,
+     "root_turn_id": "01a2ada8-11cb-7931-86fc-262f3a10fbed"
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada8-11cb-7931-86fc-262f3a10fbed",
+    "item": {
+     "type": "UserMessage",
+     "id": "01a2ada8-1223-7ad1-bd3e-e4a2d0f60eaf",
+     "client_id": "dd24e895-168d-4ef5-a46b-550d81db07f5",
+     "content": [
+      {
+       "type": "text",
+       "text": "after the failure",
+       "text_elements": []
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada8-11cb-7931-86fc-262f3a10fbed",
+    "item": {
+     "type": "AgentMessage",
+     "id": "msg_9",
+     "content": [
+      {
+       "type": "Text",
+       "text": "reply 6"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_complete",
+    "turn_id": "01a2ada8-11cb-7931-86fc-262f3a10fbed",
+    "last_agent_message": "reply 6"
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_started",
+    "turn_id": "01a2ada8-1c7d-7a20-bebb-24470588f70f"
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada8-1c7d-7a20-bebb-24470588f70f",
+    "item": {
+     "type": "ContextCompaction",
+     "id": "01a2ada8-1c80-7b91-aaf6-487725c8ee93"
+    }
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "task_complete",
+    "turn_id": "01a2ada8-1c7d-7a20-bebb-24470588f70f"
+   }
+  },
+  {
+   "type": "event_msg",
+   "payload": {
+    "type": "item_completed",
+    "turn_id": "01a2ada7-eca3-7192-8ba4-99466daa68d8",
+    "item": {
+     "type": "CommandExecution",
+     "id": "call_6"
+    }
+   }
+  }
+ ]
+}

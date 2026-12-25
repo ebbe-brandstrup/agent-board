@@ -8,3 +8,9 @@ An empty `ExecStart=`, systemd's way of clearing a command in an override, is re
 package, and a code-block line that mentions `<key>ProgramArguments</key>` in passing, such as a shell comment, is
 reported as a job whose command cannot be read. The check refuses rather than passes what it cannot read, so each shows
 as a finding, not a silent pass. Likely to matter only if a document shows either form.
+
+## No file lists the documents, so a documents-only change cannot be named as one
+
+`node --run check:docs` covers a change that touches only documents, and nothing states which paths those are. A
+committed pattern list naming them, one pattern a line, lets a tool decide that a change is documents only. Likely to
+matter at each documents-only change.

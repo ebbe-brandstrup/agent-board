@@ -42,9 +42,12 @@ const BOARDS = {
 /** A message as a session is shown it on the local board, its sender's entry naming no user. */
 const frameOf = (posted, text) => frameShown(posted, { from: builder, text, verifiedBy: 'grants-alone' });
 
+/** Environment with agy's conversation metadata carrying `session`. */
+const agyEnv = (env, session) => ({ ...env, ANTIGRAVITY_SOURCE_METADATA: JSON.stringify({ conversationId: session }) });
+
 /** Starts an agy-row receiver of `member`, the critic unless given, on `session`, which runs until it ends or the case does; `stdout` resolves to what it printed. */
 async function agyReceiver(env, session, member = critic) {
-  const receiver = await startWatched(process.execPath, [RECEIVE, '--as', member, '--harness', 'agy', '--session', session], { env, stdio: ['ignore', 'pipe', 'ignore'] });
+  const receiver = await startWatched(process.execPath, [RECEIVE, '--as', member, '--harness', 'agy'], { env: agyEnv(env, session), stdio: ['ignore', 'pipe', 'ignore'] });
   return { ...receiver, stdout: textOf(receiver.child.stdout) };
 }
 
@@ -81,7 +84,7 @@ describe('board-receive on a local board', () => {
   const env = () => board.envOf(critic);
   const post = async (text) => (await board.run(['post', '--from', builder, '--to', critic, text])).value;
   const isPresent = () => board.present(critic);
-  const receive = (args, stdin = '') => runCommand('board-receive', ['--as', critic, ...args], env(), { stdin });
+  const receive = (args, stdin = '', overrideEnv = env()) => runCommand('board-receive', ['--as', critic, ...args], overrideEnv, { stdin });
   const waitingReceiver = async (receiverSession) => {
     const receiver = await agyReceiver(env(), receiverSession);
     started.push(receiver);
@@ -100,8 +103,8 @@ describe('board-receive on a local board', () => {
     return sessionProcess;
   };
   const criticsRecord = () => memberRecordOf(board.folder, MemberId.parse(critic));
-  /** The command line that runs an agy-row receiver on `session`, its outcome written to `out`. */
-  const agyReceiverInto = (out, receiverSession) => `exec ${[process.execPath, RECEIVE, '--as', critic, '--harness', 'agy', '--session', receiverSession].map(quoted).join(' ')} > ${quoted(out)}`;
+  /** The command line that runs an agy-row receiver, its outcome written to `out`. */
+  const agyReceiverInto = (out) => `exec ${[process.execPath, RECEIVE, '--as', critic, '--harness', 'agy'].map(quoted).join(' ')} > ${quoted(out)}`;
 
   test("A4 fed Claude Code's UserPromptSubmit, a receiver hands over the message waiting with exit 2, printing nothing on standard output", async () => {
     const waiting = await post('one');
@@ -113,8 +116,8 @@ describe('board-receive on a local board', () => {
     const folder = await scratch();
     const terminal = newTerminal(folder);
     started.push({ stop: () => terminal.close() });
-    const environment = { PATH: process.env.PATH, HOME: process.env.HOME, ...setByTheBoard(env()) };
-    const window = await terminal.open('receiver', { program: process.execPath, args: [RECEIVE, '--as', critic, '--harness', 'agy', '--session', 'in-a-terminal'], environment }, folder);
+    const environment = { PATH: process.env.PATH, HOME: process.env.HOME, ...setByTheBoard(env()), ANTIGRAVITY_SOURCE_METADATA: JSON.stringify({ conversationId: 'in-a-terminal' }) };
+    const window = await terminal.open('receiver', { program: process.execPath, args: [RECEIVE, '--as', critic, '--harness', 'agy'], environment }, folder);
     receivers.push({ pid: window.pid, startedAt: (await processIdentity(window.pid))?.startedAt });
     await eventually(signal, isPresent, (present) => present, 'the receiver makes its member present');
     terminal.killServer();
@@ -124,7 +127,7 @@ describe('board-receive on a local board', () => {
 
   test('A5 a receiver signalled again after it has handled its first SIGHUP still ends by itself with its harness ended recorded', async ({ signal }) => {
     const out = path.join(await scratch(), 'outcome.json');
-    const dying = await session(agyReceiverInto(out, 'signalled-twice'), envOver(env(), { NODE_OPTIONS: STOPPED_AFTER_FIRST_HANGUP }));
+    const dying = await session(agyReceiverInto(out), agyEnv(envOver(env(), { NODE_OPTIONS: STOPPED_AFTER_FIRST_HANGUP }), 'signalled-twice'));
     await eventually(signal, isPresent, (present) => present, 'the receiver makes its member present');
     const { pid: receiver } = receivers.at(-1);
     process.kill(receiver, 'SIGHUP');
@@ -214,10 +217,10 @@ describe('board-receive on a local board', () => {
     const own = await ownFoldersOf(boardFolder(board.folder), MemberId.parse(critic));
     await makeOwnFolder(own, own.state);
     await writeFile(own.wakes, 'a file where the record keeps its versions');
-    const failed = await receive(['--harness', 'agy', '--session', 'a-session']);
+    const failed = await receive(['--harness', 'agy'], '', agyEnv(env(), 'a-session'));
     assert.deepEqual([failed.status, failed.stdout, failed.stderr.startsWith('board-receive: board-failed: ')], [1, '', true]);
     await rm(own.wakes);
-    const next = await receive(['--harness', 'agy', '--session', 'a-session']);
+    const next = await receive(['--harness', 'agy'], '', agyEnv(env(), 'a-session'));
     assert.deepEqual([next.status, next.stdout.startsWith(`Message ${posted.id} `)], [0, true]);
   });
 });

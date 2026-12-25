@@ -76,6 +76,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     startRun: async (member, session) => {
       for (const key of [...recorded]) if (key.startsWith(`${session}/`)) recorded.delete(key);
     },
+    runSuperseded: async () => false,
     commitWake: async (member, { session, ids, at }) => {
       if (commitFailure !== undefined) throw commitFailure;
       if (ids.some((id) => recorded.has(`${session}/${id}`))) return false;
@@ -224,8 +225,8 @@ test("a receiver keeps the board's configured wake interval since the member's l
 
 test("an agy receiver's answer is the wake's text alone on standard output with exit 0, and the outcome stays the answer's value", async () => {
   const waiting = messageSaying('for the agy session');
-  const { io } = ioWhoseReadsFail([waiting], { prompt: '' });
-  const answer = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'agy', '--session', SESSION], io);
+  const { io } = ioWhoseReadsFail([waiting], { prompt: '', env: { ANTIGRAVITY_SOURCE_METADATA: JSON.stringify({ conversationId: SESSION }) } });
+  const answer = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'agy'], io);
   assert.deepEqual([answer.exitCode, answer.value.handedOver, answer.value.ended, answer.stderr], [0, [waiting.id.toString()], 'handed-over', undefined]);
   assert.equal(answer.stdout, wakeText([framed(waiting, { reader: critic, maxBytes: wakeRoom(HARNESS_ROWS.agy.maxBytes, 2), lineEndBytes: 2 })], 0));
 });
@@ -265,7 +266,7 @@ const shownByCodex = ({ exitCode, stdout }) => (exitCode === 0 ? JSON.parse(stdo
 
 test("a codex hook whose receiver was ended by a signal before it served tells its user so, as Codex shows a hook's message", async () => {
   const { io } = ioOfACodexHook({ copyEnds: { status: null, signal: 'SIGKILL', stdout: '', stderr: '' }, harness: CODEX_PROCESS });
-  assert.equal(shownByCodex(await codexHook(io)), 'agent-board: board-receive: board-failed: the receiver was ended by SIGKILL before it was armed');
+  assert.equal(shownByCodex(await codexHook(io)), 'agent-board: board-receive: board-failed: what this hook started apart from itself was ended by SIGKILL before it served');
 });
 
 test("a codex hook that cannot read the Codex process it runs under starts no receiver, and tells its user why", async () => {
