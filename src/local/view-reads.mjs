@@ -18,8 +18,8 @@ import { asView, badView, headAt, isHeldUnread, linkName, NO_HEAD, parseHead, pa
  * page says it sits. A view the forwarder did not publish is refused `bad-record`, and a board
  * nothing has been published for reads as a board that holds nothing. A view lost below the mark is
  * refused too, where the views show it was there: a mark lost while the record is there, a member's
- * head lost while its pages hold a post to it, and a message whose post is not linked while the
- * reader's head lists it (`messageAsSeenBy`). The forwarder publishes each again from the record. A
+ * head lost while its pages hold a post to it, and a message whose post is not linked while a view
+ * the read goes by lists it (`messageListed`). The forwarder publishes each again from the record. A
  * record the forwarder itself could not read is none of these: its message's stand-in is published in
  * its place and read as it.
  *
@@ -81,12 +81,11 @@ export async function unlessTheViewsCannotBeRead(read, otherwise) {
  * @property {(member: object) => Promise<typeof NO_HEAD>} head the member's head as of the mark
  * @property {(id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} message
  *   the message as `publishedMessage` gives it, of its records of `kinds` alone, every record of it where not given
- * @property {(member: object, id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} messageAsSeenBy
- *   the message as `message` gives it, read for `member`: where it has no post while the member's
- *   head lists it as one of its own, its link is lost, and the read is refused `bad-record` rather
- *   than answered as a message the board does not hold
  * @property {(id: object) => Promise<ReturnType<typeof publishedMessage>>} messageListed the message as `message`
- *   gives it whole, for one a view of the mark lists: refused `bad-record` where its post's link is lost
+ *   gives it whole, for one a view of the mark lists: refused `bad-record` where its post's link is lost,
+ *   rather than answered as a message the board does not hold
+ * @property {(member: object, id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} messageAsSeenBy
+ *   the message as `messageListed` gives it where the member's head lists it, and as `message` does otherwise
  * @property {(member: object) => Promise<object[]>} idsReceivedBy the ids of every post to the member, in record order
  * @property {(member: object) => Promise<{ name: string, label: import('../thread-listing.mjs').ThreadLabel }[]>} threadEntries the
  *   member's entry of each thread as of the mark, by its name alone
@@ -102,20 +101,18 @@ export async function unlessTheViewsCannotBeRead(read, otherwise) {
 function viewsAt(folder, mark, afterListing) {
   const head = (member) => headAtMark(folder, member, mark, afterListing);
   const message = async (id, kinds) => publishedMessage(await messageFiles(folder, id.toString(), kinds), mark);
+  /** The message as `message` gives it, refused where it has no post while a view lists it: the forwarder writes no such view, so the post's link is lost. */
+  const messageUnlessLost = async (id, { kinds, isListed }) => {
+    const read = await message(id, kinds);
+    if (read.address === undefined && await isListed()) throw badView(`a view lists ${id}, whose post is not linked`);
+    return read;
+  };
   return {
     mark,
     head,
     message,
-    messageAsSeenBy: async (member, id, kinds) => {
-      const read = await message(id, kinds);
-      if (read.address === undefined && listsAsItsOwn(await head(member), id.toString())) throw badView(`${member}'s head lists ${id}, whose post is not linked`);
-      return read;
-    },
-    messageListed: async (id) => {
-      const read = await message(id);
-      if (read.address === undefined) throw badView(`a view lists ${id}, whose post is not linked`);
-      return read;
-    },
+    messageAsSeenBy: (member, id, kinds) => messageUnlessLost(id, { kinds, isListed: async () => listsAsItsOwn(await head(member), id.toString()) }),
+    messageListed: (id) => messageUnlessLost(id, { isListed: () => true }),
     idsReceivedBy: async (member) => (await pointersAfter(folder, { records: 'posts', of: 'recipient', member }, { after: 0, limit: Infinity, mark })).map(({ id }) => asView(() => BoardId.parse(id), 'a page names a message by its id')),
     refusal: async (member, name) => refusalIn(await refusalView(folder, member, name), mark),
     threadEntries: (member) => threadEntriesAtMark(folder, member, mark, afterListing),

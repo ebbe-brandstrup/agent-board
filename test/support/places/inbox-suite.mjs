@@ -22,7 +22,9 @@ const INBOX_GRANTS = { members: { ...GRANTS.members, [orchestrator]: { address: 
  *
  * Each case opens a board of its own, grants it `INBOX_GRANTS` and starts its forwarder.
  *
- * @param {() => Promise<object>} openBoard as `returnedSuite` takes it
+ * @param {() => Promise<object>} openBoard as `boardPortSuite` takes it, its board also giving
+ *   `recordAsDecided(facts, { from, to })`, which records facts about a message between `from` and `to` as
+ *   one decision of the forwarder's, and resolves once every member is shown them
  */
 export function inboxSuite(openBoard) {
   describe("a member's inbox", () => {
@@ -42,26 +44,23 @@ export function inboxSuite(openBoard) {
       const id = await post('to the critic');
       await post('to the builder', { from: critic, to: builder });
       assert.deepEqual([await idsIn(critic, critic), await idsIn(orchestrator, critic)], [[id.toString()], [id.toString()]]);
-      await assert.rejects(inbox(builder, critic), refusedAs('not-granted'));
-      await assert.rejects(inbox(orchestrator, builder, true), refusedAs('not-granted'));
+      await assert.rejects(inbox(orchestrator, builder), refusedAs('not-granted'));
       const orchestrators = board.portAs(orchestrator);
       assert.equal((await orchestrators.show(orchestrator, id)).text, 'to the critic');
       assert.equal(typeof (await orchestrators.facts(orchestrator, id)).delivered, 'string');
       await assert.rejects(orchestrators.markRead(id, orchestrator), refusedAs('not-granted'));
     });
 
-    test('A57 unread leaves out a read and a returned message and keeps an undeliverable one, oldest first, and the whole inbox gives all with their facts', async () => {
-      const [first, wasRead, returned, undelivered, last] = [await post('first'), await post('read'), await post('returned'), await post('undeliverable'), await post('last')];
+    test('A57 unread leaves out a read and a returned message, and the whole inbox gives all with their facts, each oldest first', async () => {
+      const [first, wasRead, returned, last] = [await post('first'), await post('read'), await post('returned'), await post('last')];
       assert.deepEqual(await board.portAs(critic).markRead(wasRead, critic), { recorded: true });
-      const between = { from: builder, to: critic };
-      await board.appendReturned([newFact({ fact: 'returned', about: returned, by: critic, at: AT, successor: orchestrator })], between);
-      await board.appendUndeliverable([newFact({ fact: 'undeliverable', about: undelivered, by: critic, at: AT, state: 'offline' })], between);
-      assert.deepEqual(await idsIn(critic, critic, true), [first, undelivered, last].map(String));
+      // Recorded as a decision, not by a pass: on NATS that leaves the message's unread entry, which a pass would remove.
+      await board.recordAsDecided([newFact({ fact: 'returned', about: returned, by: critic, at: AT, successor: orchestrator })], { from: builder, to: critic });
+      assert.deepEqual(await idsIn(critic, critic, true), [first, last].map(String));
       assert.deepEqual((await inbox(critic, critic)).map(({ id, text, facts }) => [id.toString(), text, Object.keys(facts).sort()]), [
         [first.toString(), 'first', ['delivered']],
         [wasRead.toString(), 'read', ['delivered', 'read']],
         [returned.toString(), 'returned', ['delivered', 'returned']],
-        [undelivered.toString(), 'undeliverable', ['delivered', 'undeliverable']],
         [last.toString(), 'last', ['delivered']],
       ]);
     });

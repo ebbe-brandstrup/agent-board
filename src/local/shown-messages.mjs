@@ -1,7 +1,7 @@
 import { mayRead } from '../grants.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { factsAnswered } from '../unreadable.mjs';
-import { ownFoldersOf } from './board-folders.mjs';
+import { definedMembersFolders } from './board-folders.mjs';
 import { isShownTo, messageShownTo } from './forwarder.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { tidyOutbox } from './outbox-requests.mjs';
@@ -31,9 +31,9 @@ export async function show(folder, reader, id) {
   return message.post();
 }
 
-/** @returns {Promise<object[]>} the posts `from` sent, in record order, one that cannot be read as its stand-in, refused as `refuseUnlessMayListPosts` says */
+/** @returns {Promise<object[]>} the posts `from` sent, in record order, one that cannot be read as its stand-in, refused as `definedMembersFolders` and `refuseUnlessMayListPosts` say */
 export async function posts(folder, reader, from, timing) {
-  await tidyOutbox(folder, await ownFoldersOf(folder, reader), timing);
+  await tidyOutbox(folder, await definedMembersFolders(folder, reader), timing);
   refuseUnlessMayListPosts(reader, from, mayRead(await readGrants(folder.grants), reader, from));
   const sent = await readViews(folder, (views) => views.recordsAfter({ records: 'posts', of: 'sender', member: from }, 0, Infinity));
   return sent.map(({ record }) => record);

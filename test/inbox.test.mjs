@@ -48,6 +48,10 @@ test('A57 the unread of an inbox are its messages neither read nor returned, in 
   assert.deepEqual([idsShown({ unread: true }), idsShown({ unread: false })], [[A, E].map(String), [A, B, C, D, E].map(String)]);
 });
 
+test('A57 a message whose post the board does not hold is left out, whole and unread alone', () => {
+  for (const unread of [true, false]) assert.deepEqual(inboxShown([undefined, message(A)], { unread }).map(({ id }) => id.toString()), [A.toString()]);
+});
+
 test('A65 messages are read in groups of bounded size and number, in order, and one over the bound alone', () => {
   const { bytes, messages } = INBOX_GROUP;
   assert.deepEqual([bytes, messages], [8 * 1024 * 1024, 500]);

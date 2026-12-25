@@ -165,9 +165,8 @@ entry nobody can read in a thread's place, which no program of the board's write
 The file's server keeps a stated part of the mailbox waiting, not the 64 MiB one keeps by default, so that asking for
 all of it overruns the server however fast the case reads.
 
-**An inbox on a NATS board** has two real-system cases in the same file, on the same server: one of more than the server
-keeps waiting for one connection, listed whole; and one granted after its reader's credential was issued, refused until a
-new credential is.
+**An inbox on a NATS board** has one real-system case in the same file, on the same server: one of more than the server
+keeps waiting for one connection, listed whole.
 
 **What a forwarder leaves of a return on a NATS board** has two real-system cases, in
 `board-port-nats.integration.mjs`, since the record and the unread entries are streams no one write changes together: an

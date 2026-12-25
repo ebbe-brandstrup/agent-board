@@ -5,7 +5,8 @@ import { isLive } from './stream-views.mjs';
 import { BUCKETS } from './layout.mjs';
 import { isHeldAt, postAt } from './messages.mjs';
 import { SUBJECTS } from './subjects.mjs';
-import { addressOrUndefined, ASKS, LOOK_WALK, lookWalk } from './unread-walk.mjs';
+import { UNREAD_PREFIX, waitingAddressOf } from './unread-entries.mjs';
+import { ASKS, LOOK_WALK, lookWalk } from './unread-walk.mjs';
 import { answeredWalk } from '../walk.mjs';
 
 /**
@@ -45,9 +46,8 @@ export function unreadOf(client, member, wakes) {
   async function next(run, deadline, except) {
     const entries = new Map();
     let changed = () => {};
-    const prefix = `$KV.${BUCKETS.unread}.`;
-    const view = await client.follow(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, (entry) => {
-      const key = entry.subject.slice(prefix.length);
+    const view = await client.follow(`KV_${BUCKETS.unread}`, `${UNREAD_PREFIX}${SUBJECTS.unreadOf(member)}`, (entry) => {
+      const key = entry.subject.slice(UNREAD_PREFIX.length);
       if (isLive(entry)) entries.set(key, entry.seq);
       else entries.delete(key);
       changed();
@@ -128,9 +128,8 @@ export function unreadOf(client, member, wakes) {
 
   /** The addresses of the member's unread entries, from one listing. */
   async function liveAddresses() {
-    const prefix = `$KV.${BUCKETS.unread}.`;
-    const listed = await client.list(`KV_${BUCKETS.unread}`, `${prefix}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true, headersOnly: true });
-    return listed.filter(isLive).map(({ subject }) => addressOrUndefined(subject.slice(prefix.length))).filter((address) => address !== undefined);
+    const listed = await client.list(`KV_${BUCKETS.unread}`, `${UNREAD_PREFIX}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true, headersOnly: true });
+    return listed.map(waitingAddressOf).filter((address) => address !== undefined);
   }
 
   return { next, count, noLongerUnreadAmong };

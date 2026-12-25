@@ -6,6 +6,7 @@ import { agyLaunchRecipe, agyPermissionRules, agySettings } from './agy/permissi
 import { commandTable, contractStated } from './contract.mjs';
 import { fileRequest, finishRequest, placeRequest, reopenRequest } from './forwarder/requests.mjs';
 import { answerOfFact, answerOfRead } from './forwarder/submission.mjs';
+import { A_GRANT_TAKES_A_NEW_CREDENTIAL } from './listing.mjs';
 import { statesSaid } from './member-list.mjs';
 import { answerOfPresence } from './member-state.mjs';
 import { fieldsGiven } from './post-fields.mjs';
@@ -256,7 +257,7 @@ export const SUBCOMMANDS = commandTable({
     form: '--as <id> [--of <id>] [--unread]',
     does: "Lists the messages sent to the member --of, or to --as itself without it, to see what waits for the member and what became of the rest. --as reads its own inbox without a grant, and another's where the grants let it. --unread lists only those neither read nor returned to their sender, one that could not be delivered among them. It changes nothing: a message listed stays unread, and still reaches the member's session or its listen.",
     prints: '{ inbox }, oldest first, each as `board show` gives it with its `facts` as `board facts` gives them, and { id, unreadable } in the place of one whose text or facts the board holds and cannot read.',
-    refuses: { ...MEMBER_REFUSALS, 'not-granted': "the grants do not let --as read the inbox of --of, this operating-system user is not the one they name for --as, or the NATS server refuses the credential. On a NATS board a credential carries the grants it was issued under, so a grant made since takes a new one, from `board issue`: a running session uses it by giving the command the new keeper's socket in BOARD_KEEPER, or by being started again" },
+    refuses: { ...MEMBER_REFUSALS, 'not-granted': `the grants do not let --as read the inbox of --of, this operating-system user is not the one they name for --as, or the NATS server refuses the credential; ${A_GRANT_TAKES_A_NEW_CREDENTIAL}` },
     run: async ({ as, of = as, unread }, io) => ({ inbox: await (await io.port()).inbox(as, of, { unread }) }),
   },
   show: {

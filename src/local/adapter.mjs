@@ -39,9 +39,9 @@ import { nextUnread, unreadCount } from './unread.mjs';
  * record or turn record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`, `inbox`,
  * `startRun`, `runSuperseded`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount`, `lastWake`, `turn` and `changeTurn`, first asks the board's rule for them (`ownFoldersOf`)
  * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
- * does not allow. What hands over the messages posted to a member, `take`, `nextUnread` and
- * `unreadCount`, also refuses `not-granted` for a member the grants do not define, as the forwarder
- * refuses its every request, so a member dropped from the grants is handed nothing it could not read.
+ * does not allow. What gives a member messages, `take`, `nextUnread`, `unreadCount`, `posts` and `inbox`,
+ * also refuses `not-granted` for a member the grants do not define, as the forwarder refuses its every
+ * request, so a member dropped from the grants is handed nothing it could not read.
  *
  * The unread posts to a member are those its head lists unread, less, for each session, the ones
  * the member's wake record says were handed to its current run. The wake record is committed whole,

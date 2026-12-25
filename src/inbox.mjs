@@ -30,13 +30,15 @@ export function inboxItem({ id, post, facts, log }) {
 }
 
 /**
- * @param {HeldMessage[]} messages messages to one member, oldest first
+ * @param {(HeldMessage | undefined)[]} messages messages to one member, oldest first, undefined for one listed
+ *   whose post the board does not hold, which is left out
  * @param {{ unread: boolean }} asked `unread` leaves out each one read or returned (`isUnread`), which
  *   is told from which facts are held, so one that cannot be read is judged as any other
  * @returns {InboxItem[]} in the order given
  */
 export function inboxShown(messages, { unread }) {
-  return messages.filter(({ facts }) => !unread || isUnread(facts())).map(inboxItem);
+  const held = messages.filter((message) => message !== undefined);
+  return held.filter(({ facts }) => !unread || isUnread(facts())).map(inboxItem);
 }
 
 /**

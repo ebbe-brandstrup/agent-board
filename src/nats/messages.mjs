@@ -108,8 +108,12 @@ export function itemOf(stored) {
   return readOrStandIn(named.id, given(named.id, read(() => (named.key === undefined ? postOf(stored, named) : parseFactOf(stored.string(), named)))));
 }
 
-/** What a record's subject says it is: its message's address, and for a fact its key; undefined where it names no message. */
-function namedBy(subject) {
+/**
+ * @param {string} subject a post's or a fact's in the board's record
+ * @returns {{ to: import('../member-id.mjs').MemberId, id: import('../ids.mjs').BoardId, from: import('../member-id.mjs').MemberId, key?: string } | undefined}
+ *   its message's address, and for a fact its key; undefined where it names no message
+ */
+export function namedBy(subject) {
   try {
     return subject.startsWith('board.fact.') ? SUBJECTS.parseFact(subject) : SUBJECTS.parsePost(subject);
   } catch (error) {

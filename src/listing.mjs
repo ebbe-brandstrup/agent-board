@@ -18,6 +18,9 @@ export function refuseUnlessMayListPosts(reader, from, mayRead) {
   if (!mayRead) throw new BoardRefusal('not-granted', `${reader} may not read the posts of ${from}`);
 }
 
+/** What is done where a grant was made and the board still refuses it, as a sentence's end. */
+export const A_GRANT_TAKES_A_NEW_CREDENTIAL = "a NATS board's credential carries the grants it was issued under, so a grant made since takes a new one: issue the member's credential again with `board issue`, start a keeper on it with `board keep`, and give the command that keeper's socket in BOARD_KEEPER, or start the session again under it";
+
 /**
  * A reader lists the messages sent to a member only where the board lets it read that member's inbox.
  *

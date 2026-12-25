@@ -312,15 +312,18 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.equal((await portAs().armedReceiver(critic))?.toString(), armed);
     });
 
-    test('a listen and a look for unread messages by a member the grants no longer define are refused not-granted, as its read is', { skip: capabilities.refusesListenOutsideGrants === true ? false : capabilities.refusesListenOutsideGrants }, async () => {
+    test('what a member the grants no longer define asks for its messages or another\'s posts is refused not-granted, saying the grants do not define it', { skip: capabilities.refusesListenOutsideGrants === true ? false : capabilities.refusesListenOutsideGrants }, async () => {
       const port = portAs(critic);
       const { id } = await post('to a member about to be dropped');
       const { [critic.toString()]: _dropped, ...others } = GRANTS.members;
       await board.grant({ members: others });
-      await assert.rejects(port.take(critic, { timeout: NONE_WITHIN_MS }), refusedAs('not-granted'));
-      await assert.rejects(port.nextUnread(critic, { session, timeout: NONE_WITHIN_MS }), refusedAs('not-granted'));
-      await assert.rejects(port.unreadCount(critic, session), refusedAs('not-granted'));
-      await assert.rejects(port.markRead(asId(id), critic), refusedAs('not-granted'));
+      const refusedAsUndefined = (error) => refusedAs('not-granted')(error) && /is not a member the grants define/.test(error.message);
+      await assert.rejects(port.take(critic, { timeout: NONE_WITHIN_MS }), refusedAsUndefined);
+      await assert.rejects(port.nextUnread(critic, { session, timeout: NONE_WITHIN_MS }), refusedAsUndefined);
+      await assert.rejects(port.unreadCount(critic, session), refusedAsUndefined);
+      await assert.rejects(port.markRead(asId(id), critic), refusedAsUndefined);
+      await assert.rejects(port.inbox(critic, critic, { unread: false }), refusedAsUndefined);
+      await assert.rejects(port.posts(critic, builder), refusedAsUndefined);
     });
 
     test("a member may not commit another member's wake, release its hand-overs, nor read its wake record", { skip: capabilities.refusesImpersonation === true ? false : capabilities.refusesImpersonation }, async () => {

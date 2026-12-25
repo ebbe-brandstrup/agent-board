@@ -1,22 +1,18 @@
 import { inboxGroups, inboxShown } from '../inbox.mjs';
-import { refuseUnlessMayListInbox } from '../listing.mjs';
+import { A_GRANT_TAKES_A_NEW_CREDENTIAL, refuseUnlessMayListInbox } from '../listing.mjs';
 import { BUCKETS, STREAM } from './layout.mjs';
-import { messageAt } from './messages.mjs';
+import { messageAt, namedBy } from './messages.mjs';
 import { inboxFilters } from './permissions.mjs';
-import { isLive } from './stream-views.mjs';
-import { addressOrUndefined } from './unread-walk.mjs';
-
-/** What a member refused an inbox does where the grants tables give it: its credential carries the grants it was issued under. */
-const TAKES_A_NEW_CREDENTIAL = "this credential was issued without it, so where the grants tables give it, issue the member's credential again with `board issue`, start a keeper on it with `board keep`, and give the command that keeper's socket in BOARD_KEEPER, or start the session again under it";
-
-const UNREAD_PREFIX = `$KV.${BUCKETS.unread}.`;
-const POST_PREFIX = 'board.post.';
+import { waitingAddressOf } from './unread-entries.mjs';
 
 /**
  * The messages to a member, from the NATS board's record: first where they are and how large, without
  * their text, and then each at its address, a group of bounded size at a time (`inboxGroups`), since
- * the server closes a connection it has too much waiting for. A message's unread entry may be left
- * behind once it is read or returned, so the unread are told from their facts.
+ * the server closes a connection it has too much waiting for. The unread alone are listed by the member's
+ * unread entries, so their cost follows those and not the member's history. A message's entry may be left
+ * behind once it is read or returned, so which are unread is told from their facts. An entry or a post
+ * whose subject names no message is left out, and so is an entry whose post the board does not hold,
+ * as a look at the unread passes over both.
  *
  * @param {object} client the reader's client, with its `member` and `permissions`
  * @param {import('../member-id.mjs').MemberId} whose
@@ -27,24 +23,30 @@ const POST_PREFIX = 'board.post.';
  */
 export async function inbox(client, whose, { unread }) {
   const filters = inboxFilters(client.permissions, client.member, whose);
-  refuseUnlessMayListInbox(client.member, whose, filters !== undefined, TAKES_A_NEW_CREDENTIAL);
+  refuseUnlessMayListInbox(client.member, whose, filters !== undefined, A_GRANT_TAKES_A_NEW_CREDENTIAL);
   const messages = [];
-  for (const group of inboxGroups(await (unread ? unreadListed(client, filters) : allListed(client, filters)))) {
+  for (const group of inboxGroups(await (unread ? unreadPlaces(client, filters) : allPlaces(client, filters)))) {
     messages.push(...await Promise.all(group.map(({ address }) => messageAt(client, address))));
   }
-  return inboxShown(messages.filter((message) => message !== undefined), { unread });
+  return inboxShown(messages, { unread });
 }
 
-async function unreadListed(client, { unread }) {
-  const entries = await client.list(`KV_${BUCKETS.unread}`, unread, { lastPerSubject: true, headersOnly: true });
-  return placesOf(entries.filter(isLive), UNREAD_PREFIX);
+async function unreadPlaces(client, { unread }) {
+  return placesOf(await client.list(`KV_${BUCKETS.unread}`, unread, { lastPerSubject: true, headersOnly: true }), waitingAddressOf);
 }
 
-async function allListed(client, { posts }) {
-  return placesOf(await client.list(STREAM, posts, { headersOnly: true }), POST_PREFIX);
+async function allPlaces(client, { posts }) {
+  return placesOf(await client.list(STREAM, posts, { headersOnly: true }), ({ subject }) => namedBy(subject));
 }
 
-/** The address and size of each message listed whose subject, past `prefix`, names one. */
-function placesOf(listed, prefix) {
-  return listed.map(({ subject, size }) => ({ address: addressOrUndefined(subject.slice(prefix.length)), bytes: size })).filter(({ address }) => address !== undefined);
+/**
+ * Which messages to read out, from what was listed without its text.
+ *
+ * @template {{ size: number }} T
+ * @param {T[]} listed
+ * @param {(one: T) => object | undefined} addressOf the address of the message one is of, undefined for one that is of none
+ * @returns {{ address: object, bytes: number }[]} the address and size of each that is of a message, in the order listed
+ */
+export function placesOf(listed, addressOf) {
+  return listed.map((one) => ({ address: addressOf(one), bytes: one.size })).filter(({ address }) => address !== undefined);
 }

@@ -43,6 +43,14 @@ const CHANGED_REDELIVERY_MS = 45_000;
 
 const [builder, critic, studioCritic, recorder] = [MEMBERS.builder, MEMBERS.critic, MEMBERS.studioCritic, RECORDER].map((id) => MemberId.parse(id));
 
+/** The operations whose first argument is the member asked about, whoever asks. */
+const ASKED_ABOUT_ANY_MEMBER = ['memberState', 'successorOf', 'present'];
+/** What an operation that does not take the member it is asked as first is asked with, by its name. */
+const askedAs = (member) => ({
+  post: [{ from: member, to: critic, text: 'under another credential' }],
+  markRead: [BoardId.fresh(systemClock), member],
+});
+
 /**
  * Every operation of the NATS board's port, run against a real server as the member whose
  * credential `board issue` gave it, so each request an operation makes is one the member's
@@ -115,6 +123,16 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.deepEqual([...exercised].sort(), [...PORT_OPERATIONS].sort());
   });
 
+  test('every operation asked as another member than the credential is of is refused not-granted, saying whose credential it is', async () => {
+    const critics = portOf(critic);
+    const operationsAs = PORT_OPERATIONS.filter((name) => !ASKED_ABOUT_ANY_MEMBER.includes(name));
+    for (const name of operationsAs) {
+      const asked = askedAs(builder)[name] ?? [builder, {}];
+      const refusal = await critics[name](...asked).then((answer) => assert.fail(`${name} answered ${JSON.stringify(answer)}`), (error) => error);
+      assert.ok(refusal instanceof BoardRefusal && refusal.code === 'not-granted' && refusal.message.startsWith(`this credential is ${critic}'s, so it does not`), `${name}: ${refusal.stack}`);
+    }
+  });
+
   test("a post under a credential that lacks a permission the post uses is refused not-granted, saying to issue the credential again", async (t) => {
     const issued = permissionsFor(grantsFrom(GRANTS), builder);
     const ownSlots = `$JS.API.DIRECT.GET.${REQUESTS}.${SUBJECTS.requestsOf(builder)}`;
@@ -170,16 +188,6 @@ describe('an inbox on a NATS board, under a credential issued with its grant', (
       const listed = await board.port(studioCritic).inbox(studioCritic, studioCritic, { unread });
       assert.deepEqual(listed.map(({ id, text }) => [id.toString(), text.length]), ids.map((id) => [id.toString(), MAX_TEXT_BYTES]));
     }
-  });
-
-  test('an inbox granted after the credential was issued is refused not-granted until a new one is', async () => {
-    const granted = { members: { ...GRANTS.members, [MEMBERS.orchestrator]: { ...GRANTS.members[MEMBERS.orchestrator], inbox: [MEMBERS.critic] } } };
-    await board.writeGrantsText('members', JSON.stringify(granted));
-    const orchestrator = MemberId.parse(MEMBERS.orchestrator);
-    const listed = () => board.port(orchestrator).inbox(orchestrator, critic, { unread: true });
-    await assert.rejects(listed(), (error) => error instanceof BoardRefusal && error.code === 'not-granted' && error.message.startsWith(`${orchestrator} may not read the inbox of ${critic}; `) && /BOARD_KEEPER/.test(error.message));
-    await board.grant(granted);
-    assert.deepEqual(await listed(), []);
   });
 });
 

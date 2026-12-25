@@ -230,6 +230,12 @@ test("a reply by the message's sender, or by a member that may read it and was n
   assert.deepEqual(factsAbout(byAReader, P1), [['answered', lead.toString(), now]]);
 });
 
+test("A56 a reply by a member that may read the inbox of the message's recipient, and nothing its sender sent, records it answered and not read", () => {
+  const coordinator = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {}, 'run/lead': { address: ['run/builder'], inbox: ['run/critic'] } } });
+  const replied = decide(withLoggedPost(), postEntry(lead, P2, postText(builder, 'the critic is away', P1)), { given: coordinator });
+  assert.deepEqual(factsAbout(replied, P1), [['answered', lead.toString(), now]]);
+});
+
 test('a reply by the recipient to a message already read records no second read, and a second reply records nothing more about it', () => {
   assert.deepEqual(factsAbout(decide(recordOf([logged, loggedDelivered, loggedRead]), postEntry(critic, P2, postText(builder, 're', P1))), P1), [['answered', critic.toString(), now]]);
   const first = decide(withLoggedPost(), postEntry(critic, P2, postText(builder, 're', P1)));
