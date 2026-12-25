@@ -8,9 +8,13 @@ How a fresh checkout of this package is made runnable, and what a probe may run 
    one-file build. Nothing else is set up: the source runs on Node 24 with no build step.
 2. The NATS-backed tests start `nats-server` from `PATH` themselves, on an ephemeral port, and stop it. A checkout that
    runs them needs `nats-server` 2.10 or later on `PATH`.
+3. The cases that need a terminal need `tmux` on `PATH`.
 
-Every test and probe writes only inside a temporary folder it makes, and names the board's configuration through
-`BOARD_CONFIG`, so a run never reads or writes the board of the machine it runs on.
+Every test and probe writes only inside a temporary folder it makes. It names the board's configuration through
+`BOARD_CONFIG` and its state folder through `XDG_STATE_HOME`, since a read a door or receiver could not write yet is
+kept under the state folder whatever board it names. A probe of a real harness runs it with a home, configuration and
+environment of its own under that temporary folder, never the developer's, and only looks up, or attempts what must be
+refused, against anything of the developer's.
 
 ## Probes
 

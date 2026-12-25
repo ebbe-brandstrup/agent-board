@@ -26,6 +26,8 @@ here is recorded in [`TECH_DEBT.md`](TECH_DEBT.md), with what moves it to the ru
   core on the clock it is given and proven by moving a virtual clock. A door or flow case may configure short intervals
   so its outcome arrives quickly; it waits for the event (a listen, a pass marker, an answer, a file appearing), and
   never reads the machine's clock to judge how long something took, nor sleeps a fixed time.
+- **A case asserts what the board or a harness promises, never a limit.** Where one of them is documented as unable to
+  do something, the case asserts only what still holds, so gaining the ability fails nothing.
 - **Expensive places are built once and shared by isolation, not rebuilt per case.** A NATS server is started once
   per file and each case gets an account of its own on it; a local board is a folder per case.
 - **A test counts once it has failed.** It is seen red before the code it guards exists, or, for a test of behaviour

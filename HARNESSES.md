@@ -46,6 +46,13 @@ Every harness meets the board through the same parts. Only the data differs.
   events into board commands and fails open: a board refusal is told to the user by the harness's own means of
   showing a message, and the session goes on.
 
+What a harness does is measured, not read. A door's effect, a row's field or a gap that rests on a harness's behaviour
+is first observed on the installed program, and its section here names the version and the conditions it depended on.
+A harness's documents, and what an earlier version did, are only a starting point. What the board then depends on is
+held by a case in that harness's flow, which uses the board through the real installed harness with only its model
+scripted, so a later version that behaves differently fails the full gate; [`TESTING.md`](TESTING.md) names the few
+facts held otherwise. The cases are few: one for each behaviour depended on, never one for a rule's variations.
+
 Each harness below has a section headed with the name of its row in the harness table. Its table names the harness's
 events the board uses and what each means; a turn event's meaning is `turn-started`, `in-turn` or `turn-ended`, as the
 row's map gives it, and `check:docs` fails where the two disagree.
@@ -96,8 +103,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **Door:** a plugin folder, `dist/claude-plugin/`, loaded with `claude --plugin-dir`. Its hooks run the receiver on
   `SessionStart` and `UserPromptSubmit`, `board-read` on `UserPromptSubmit`, and the state door on the other events
   above and on `SessionEnd`, as the member `BOARD_MEMBER` names; a session without it is not on the board, and the
-  plugin does nothing in it. A session started before the plugin gained `board-read` was seen to write no read until it
-  was started again, so a session is started again after an update.
+  plugin does nothing in it. A session is started again after the plugin is updated, as a running one was
+  seen to go on without a hook the update added.
 - **Telling the user:** a hook Claude Code waits on shows its user the `systemMessage` it prints, whatever it exits
   with; on Claude Code 2.1.358 that was seen on `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse` and
   `Stop`. Claude Code adds a prompt hook's other output to its model's context, so a door prints nothing else there.
@@ -315,3 +322,7 @@ Each requirement fills a field of the harness's row in the harness table.
 
 A harness that cannot offer one of these is not supported. One that offers them all gets a row, a door, a section here
 and a flow of its own, which runs the installed harness against a scripted model in every full gate.
+
+Beside its row it needs its door's folder under `plugins/` and its entry among the doors the build makes, recorded
+events under `test/recordings/`, its setup row for the flow, saying for each thing the flow asks whether the harness
+offers it or why not, and the scripted model's dialect where no other harness speaks it.

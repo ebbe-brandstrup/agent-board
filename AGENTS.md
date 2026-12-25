@@ -31,9 +31,27 @@ Agents learn the board by using it, not by reading its documents, so the command
 - A bad invocation's refusal carries that contract beside its `why`.
 - An answer carrying a state or a fact the caller must act on says what it means in this system and what to do about
   it.
-- A door a harness runs answers in its harness's shape; its help and refusals go to standard error.
+- A door a harness runs answers in its harness's shape, which its row names: where the harness shows its user a hook's
+  message, a refusal is that message and the door exits 0; elsewhere it is on standard error. A door's help and a bad
+  invocation go to standard error on every harness.
 
 A new command meets this from its first version.
+
+## Changing the board
+
+- A rule lives in a pure core. A command or a harness's door translates and holds none.
+- A behaviour a harness's door needs is built in the part every door shares. Before a change to one harness's
+  behaviour is done, check what each other harness does in the same case.
+- The board has no upgrade path. A change to anything it stores changes `BOARD_FORM` in `src/board-form.mjs`.
+
+## Working in a checkout
+
+- Node 24 or later, npm. Run `npm ci` in a new checkout or worktree before any gate.
+- `node --run quick-gate` while iterating, and `node --run full-gate` once the work is done. A change that touches
+  only documents runs `node --run check:docs` instead. [`TESTING.md`](TESTING.md) says what each gate runs and needs.
+- `dist/` is committed and is the build of the source. After changing `bin/`, `src/`, `plugins/` or a dependency, run
+  `node --run build` and commit `dist/` with the change; `node --run check:dist` fails otherwise.
+- [`PROTOTYPING.md`](PROTOTYPING.md): standing a checkout up and what a probe may run.
 
 ## Where things are written down
 
