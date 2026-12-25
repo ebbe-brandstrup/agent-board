@@ -45,6 +45,14 @@ retiring a member and reading another's inbox:
 A member has one receiver, so each session that is to be woken needs a member of its own; a project gives a reviewer
 working beside an agent its own member under the agent's.
 
+### Posting a turn that was stopped as its session ended
+
+A prompt whose turn its owner interrupts is on the board only once the session has another turn, so it is missing where they
+then quit for good. It is posted in every supported harness, whether the session ends by its exit, a closed window or a
+kill. What each harness lets the board do at a session's end is measured first: agy has no event for it, and a receiver
+that watches the harness's process may be the one way that serves all four. `KNOWN_LIMITATIONS.md` tells the board's users until
+then.
+
 ### One command to try a real harness, inside the tests' sandbox
 
 An agent working on the board often has to see what an installed harness does before it builds on it. Run by hand, the
