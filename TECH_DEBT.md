@@ -331,6 +331,14 @@ bounded by its deadline and removes what it passes, so the backlog shrinks with 
 per wake. Revisit if a wake is seen to lag on a member with a large backlog; the count could stop at the frame's
 bound, or be given by the same walk that finds the messages.
 
+## On NATS, a listener made again as the server removes it can be refused by the server
+
+A member's listener that is removed from the server is made again under the same name by the member's next ask. On
+nats-server 2.15.3 the server can still be removing the old one's folder then, and refuses with `board-failed`, naming a file
+of its own that is not there. It was seen once in a loaded run and not in ten runs after it. Nothing of the board's removes a
+listener while its member waits, so a member is unlikely to meet it, and the same wait asked for again succeeds. Revisit if
+it is seen outside a test, by asking again where the server fails so, or if it makes the gate unreliable.
+
 ## On NATS, waiting for a follow to catch up has no overall deadline
 
 When a look or listing follows a member's entries, it first waits until the server has nothing more pending for the
