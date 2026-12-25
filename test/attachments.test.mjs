@@ -3,13 +3,12 @@ import assert from 'node:assert/strict';
 import { MAX_PATH_LENGTH } from '../src/absolute-path.mjs';
 import { attachmentPlan, MAX_ATTACHMENTS } from '../src/attachments.mjs';
 import { decideRequest } from '../src/forwarder/decisions.mjs';
-import { MAX_REQUEST_BYTES, parseRequest, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
+import { parseRequest, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
-import { longestMemberId, MemberId } from '../src/member-id.mjs';
+import { MemberId } from '../src/member-id.mjs';
 import { handedMessage } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { recordOf } from './support/values/record-lookup.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
@@ -80,11 +79,4 @@ test('a post request reads back with its attachments, and one of none, of too ma
   for (const attachments of [[], ['plan.md'], [7], Array.from({ length: MAX_ATTACHMENTS + 1 }, (_, index) => `/${index}`)]) {
     assert.throws(() => postRequest({ to: critic, text: 'x', attachments }), refusedAs('bad-record'), JSON.stringify(attachments));
   }
-});
-
-test('the largest post request fits in the most bytes a request file holds with the most attachments, each of the longest path in the longest form JSON gives it', () => {
-  const longest = Array.from({ length: MAX_ATTACHMENTS }, () => `/${'\ud800'.repeat(MAX_PATH_LENGTH - 1)}`);
-  const [bare, full] = [{}, { attachments: longest }].map((more) => Buffer.byteLength(serialiseRequest(postRequest({ to: longestMemberId(), text: '\u0001'.repeat(MAX_TEXT_BYTES), ...more }))));
-  assert.ok(full <= MAX_REQUEST_BYTES, `${full} bytes, over ${MAX_REQUEST_BYTES}`);
-  assert.ok(full - bare > MAX_ATTACHMENTS * MAX_PATH_LENGTH * 5);
 });

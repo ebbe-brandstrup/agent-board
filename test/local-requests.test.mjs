@@ -1,5 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { MAX_PATH_LENGTH } from '../src/absolute-path.mjs';
+import { MAX_ATTACHMENTS } from '../src/attachments.mjs';
 import { acknowledgeRequest, ASKS, fileRequest, finishRequest, MAX_REQUEST_BYTES, placeRequest, postRequest, readRequest, reopenRequest, serialiseRequest, parseRequest, requestFileName, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { longestMemberId, MemberId } from '../src/member-id.mjs';
@@ -144,7 +146,8 @@ test('the largest post request with every field a sender may give fits too, each
   const reference = { source: lone, id: lone };
   const keys = Array.from({ length: MAX_FIELDS - 2 }, (_, index) => `k${String(index).padStart(MAX_FIELD_KEY_LENGTH - 1, '0')}`);
   const fields = { ...Object.fromEntries(keys.map((key) => [key, lone])), question: reference, typed: Array.from({ length: MAX_FIELDS }, () => reference) };
-  const worst = serialiseRequest(postRequest({ to: longestMemberId(), text: '\u0001'.repeat(MAX_TEXT_BYTES), replyTo: parent, thread: parent, fields, filedBy: 'unfiled', recordFrom: longestMemberId() }));
+  const attachments = Array.from({ length: MAX_ATTACHMENTS }, () => `/${'\ud800'.repeat(MAX_PATH_LENGTH - 1)}`);
+  const worst = serialiseRequest(postRequest({ to: longestMemberId(), text: '\u0001'.repeat(MAX_TEXT_BYTES), replyTo: parent, thread: parent, fields, attachments, filedBy: 'unfiled', recordFrom: longestMemberId() }));
   assert.ok(Buffer.byteLength(worst) <= MAX_REQUEST_BYTES, `${Buffer.byteLength(worst)} bytes, over ${MAX_REQUEST_BYTES}`);
 });
 
