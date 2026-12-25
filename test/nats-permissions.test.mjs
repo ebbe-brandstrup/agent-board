@@ -1,8 +1,10 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { createAccount } from '@nats-io/nkeys';
 import { grantsFrom } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { factFilters, forwarderPermissions, installationPermissions, mayPostUnder, permissionsFor, postFilters } from '../src/nats/permissions.mjs';
+import { credentialFrom, mintCredential } from '../src/nats/credential.mjs';
+import { factFilters, forwarderPermissions, inboxFilters, installationPermissions, mayPostUnder, permissionsFor, postFilters, postFiltersUnder } from '../src/nats/permissions.mjs';
 import { SLOTS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -51,10 +53,78 @@ test('a member granted to address anyone, a prefix that covers no one yet includ
   assert.deepEqual(['owner', 'run/builder', 'run/watcher'].map((id) => MemberId.parse(id)).map((member) => mayPostUnder(permissionsFor(told, member), member)), [true, true, false]);
 });
 
-test('a member that may post still reads as one that may where its credential also lists what is posted to it', () => {
-  const { pub } = permissionsFor(grants, builder);
-  const ownInbox = [SUBJECTS.postsTo(builder), SUBJECTS.factsTo(builder)].map((filter) => `$JS.API.CONSUMER.CREATE.BOARD.${SUBJECTS.views(builder)[0]}.${filter}`);
-  assert.equal(mayPostUnder({ pub: { allow: [...pub.allow, ...ownInbox] } }, builder), true);
+test('a poster that lists its own inbox is still read as one that may post', () => {
+  const permissions = permissionsFor(grants, builder);
+  assert.deepEqual(viewsListing(permissions, 'BOARD', SUBJECTS.postsTo(builder)), SUBJECTS.views(builder));
+  assert.equal(mayPostUnder(permissions, builder), true);
+});
+
+const inboxGrants = grantsFrom({
+  members: {
+    'run/lead': { address: ['run/builder'], inbox: ['run/builder'] },
+    'run/auditor': { inbox: ['run/builder'] },
+    'run/builder': { address: ['run/lead'] },
+    'run/critic': { address: ['run/builder'] },
+  },
+});
+const [lead, auditor] = ['run/lead', 'run/auditor'].map((id) => MemberId.parse(id));
+const BUILDERS_INBOX = { posts: 'board.post.run/builder.>', facts: 'board.fact.*.run/builder.>', unread: '$KV.unread.run/builder.>' };
+
+/** The names of the consumers a credential lists `filter` in `stream` under. */
+function viewsListing({ pub }, stream, filter) {
+  const start = `$JS.API.CONSUMER.CREATE.${stream}.view-`;
+  return pub.allow.filter((subject) => subject.startsWith(start) && subject.endsWith(`.${filter}`)).map((subject) => subject.split('.')[5]);
+}
+
+test("A58 an inbox grant lets a member get and list one member's messages, list its unread entries and get its facts, and nothing of another's", () => {
+  const permissions = permissionsFor(inboxGrants, lead);
+  const { posts, facts, unread } = BUILDERS_INBOX;
+  const named = permissions.pub.allow.filter((subject) => /run[/.](builder|critic|auditor)\b/.test(subject));
+  assert.deepEqual(new Set(named), new Set([
+    `$JS.API.DIRECT.GET.BOARD.${posts}`,
+    `$JS.API.DIRECT.GET.BOARD.${facts}`,
+    ...SUBJECTS.views(lead).flatMap((view) => [`$JS.API.CONSUMER.CREATE.BOARD.${view}.${posts}`, `$JS.API.CONSUMER.CREATE.KV_unread.${view}.${unread}`]),
+  ]));
+});
+
+test('A58 a member granted an inbox that posts to nobody lists the facts of it too, so its records hold them', () => {
+  const permissions = permissionsFor(inboxGrants, auditor);
+  assert.ok(postFilters(permissions).includes(BUILDERS_INBOX.posts) && factFilters(permissions).includes(BUILDERS_INBOX.facts));
+  for (const filter of [...postFilters(permissions), ...factFilters(permissions)]) assert.deepEqual(viewsListing(permissions, 'BOARD', filter), SUBJECTS.views(auditor), filter);
+});
+
+test("the posts a forwarder looks for a member's message under are those its credential may get, an inbox it is granted among them and its own first", () => {
+  const expected = ['board.post.run/lead.>', 'board.post.run/builder.>', 'board.post.*.*.run.lead'];
+  assert.deepEqual(postFiltersUnder(inboxGrants, lead), expected);
+  assert.deepEqual(postFilters(permissionsFor(inboxGrants, lead)), expected);
+});
+
+test("a credential's inbox filters are those of its member's own inbox and of each it is granted, and none of another's", () => {
+  const permissions = permissionsFor(inboxGrants, lead);
+  assert.deepEqual(inboxFilters(permissions, builder), BUILDERS_INBOX);
+  assert.deepEqual(inboxFilters(permissions, lead), { posts: 'board.post.run/lead.>', facts: 'board.fact.*.run/lead.>', unread: '$KV.unread.run/lead.>' });
+  assert.equal(inboxFilters(permissions, critic), undefined);
+});
+
+test("a credential that lacks any of an inbox's permissions carries no filters of it, the member's own included where only its listener is on its posts", () => {
+  const { pub } = permissionsFor(inboxGrants, lead);
+  const without = (dropped) => ({ pub: { allow: pub.allow.filter((subject) => !dropped(subject)) } });
+  const [listsPosts, listsUnread] = ['BOARD.view-', 'KV_unread.view-'].map((start) => (subject) => subject.startsWith(`$JS.API.CONSUMER.CREATE.${start}`));
+  const gets = (kind) => (subject) => subject.startsWith(`$JS.API.DIRECT.GET.BOARD.board.${kind}.`);
+  for (const dropped of [listsPosts, listsUnread, gets('post'), gets('fact')]) {
+    assert.deepEqual([lead, builder].map((whose) => inboxFilters(without(dropped), whose)), [undefined, undefined]);
+  }
+});
+
+test('A58 a coordinator of a 28-character id with 200 agents of 47-character ids, read and inbox both, has a credential the issuer mints', async () => {
+  const coordinator = 'studio/agent-board/run7/lead';
+  const agents = Array.from({ length: 200 }, (_, index) => `studio/agent-board/run7/builder-of-the-part-${String(index).padStart(3, '0')}`);
+  const wide = grantsFrom({ members: { [coordinator]: { address: agents, read: agents, inbox: agents }, ...Object.fromEntries(agents.map((id) => [id, { address: [coordinator] }])) } });
+  const account = createAccount();
+  const { credential } = await mintCredential({ account: account.getPublicKey(), signingSeed: new TextDecoder().decode(account.getSeed()), grants: wide, member: MemberId.parse(coordinator) });
+  const { permissions } = await credentialFrom(credential, { account: account.getPublicKey() });
+  assert.deepEqual([coordinator.length, agents[0].length], [28, 47]);
+  assert.deepEqual(agents.filter((id) => inboxFilters(permissions, MemberId.parse(id)) === undefined), []);
 });
 
 test("a member lists its own record, wake record and turn record through the buckets' leaders, under each of its views, and no other member's", () => {
@@ -90,14 +160,14 @@ test("a reader's permissions grow with the members it may read, not with whom th
   assert.deepEqual(filters, ['$JS.API.DIRECT.GET.BOARD.board.post.*.*.run.member-7', '$JS.API.DIRECT.GET.BOARD.board.fact.*.*.*.run.member-7', ...listings('board.post.*.*.run.member-7'), ...listings('board.fact.*.*.*.run.member-7')]);
 });
 
-test("a reader that may post lists the posts of each member it may read, and no facts, so the history's listings add nothing to its credential", () => {
+test("a reader that may post lists the posts to it and those of each member it may read, and no facts, so the history's listings of facts add nothing to its credential", () => {
   const many = Array.from({ length: 40 }, (_, index) => `run/member-${index}`);
   const wide = grantsFrom({ members: { 'run/reader': { read: many, address: [many[0]] }, ...Object.fromEntries(many.map((id) => [id, { address: many }])) } });
   const reader = MemberId.parse('run/reader');
   const allow = permissionsFor(wide, reader).pub.allow;
   const listings = (filter) => SUBJECTS.views(reader).map((view) => `$JS.API.CONSUMER.CREATE.BOARD.${view}.${filter}`);
   assert.deepEqual(allow.filter((subject) => subject.endsWith('.run.member-7')), ['$JS.API.DIRECT.GET.BOARD.board.post.*.*.run.member-7', '$JS.API.DIRECT.GET.BOARD.board.fact.*.*.*.run.member-7', ...listings('board.post.*.*.run.member-7')]);
-  assert.deepEqual(allow.filter((subject) => /^\$JS\.API\.CONSUMER\.CREATE\.BOARD\.view-.*\.board\.(fact\.|post\.run\/reader\.)/.test(subject)), []);
+  assert.deepEqual(allow.filter((subject) => /^\$JS\.API\.CONSUMER\.CREATE\.BOARD\.view-.*\.board\.(fact\.|post\.run\/reader\.)/.test(subject)), listings('board.post.run/reader.>'));
 });
 
 test("a member's listener is the one consumer named for it, on the posts to it, and replies reach it under its own prefix alone", () => {

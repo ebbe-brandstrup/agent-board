@@ -20580,18 +20580,18 @@ function permissionsFor(grants, member) {
   refuseUnlessDefined(grants, member);
   const key = SUBJECTS.memberKey(member);
   const sources = sourcesRead(grants, member);
-  const postsFrom = sources.map(SUBJECTS.postsFrom);
-  const factsFrom = sources.map(SUBJECTS.factsFrom);
+  const inboxes = inboxesRead(grants, member);
+  const posts3 = [...inboxes.map(SUBJECTS.postsTo), ...sources.map(SUBJECTS.postsFrom)];
+  const facts3 = [...inboxes.map(SUBJECTS.factsTo), ...sources.map(SUBJECTS.factsFrom)];
   const listener = SUBJECTS.listener(member);
   const views = SUBJECTS.views(member);
-  const ownUnread = `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`;
-  const records2 = [SUBJECTS.postsTo(member), SUBJECTS.factsTo(member), ...postsFrom, ...factsFrom];
-  const listed2 = mayPostAny(grants, member) ? postsFrom : records2;
+  const ownUnread = unreadIn(member);
+  const listed2 = mayPostAny(grants, member) ? posts3 : [...posts3, ...facts3];
   const ofThreads = SUBJECTS.threadEntriesOf(member);
   const listings = [
     ...[...listed2, ...SUBJECTS.ofMemberInThread("*", member)].map((filter) => [STREAM, filter]),
     [THREADS2, ofThreads],
-    [`KV_${BUCKETS.unread}`, ownUnread],
+    ...inboxes.map((whose) => [`KV_${BUCKETS.unread}`, unreadIn(whose)]),
     [`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`],
     [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`],
     [`KV_${BUCKETS.turns}`, `$KV.${BUCKETS.turns}.${key}`]
@@ -20602,10 +20602,10 @@ function permissionsFor(grants, member) {
     `$KV.${BUCKETS.wakes}.${key}`,
     `$KV.${BUCKETS.turns}.${key}`,
     ownUnread,
-    ...[...records2, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member)].map((filter) => `${DIRECT}${filter}`),
-    ...listings.flatMap(([stream, filter]) => views.map((view) => `${API}.CONSUMER.CREATE.${stream}.${view}.${filter}`)),
+    ...[...posts3, ...facts3, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member)].map((filter) => `${DIRECT}${filter}`),
+    ...listings.flatMap(([stream, filter]) => views.map((view) => creating(stream, view, filter))),
     ...[...new Set(listings.map(([stream]) => stream))].flatMap((stream) => views.flatMap((view) => [`${API}.CONSUMER.INFO.${stream}.${view}`, `${API}.CONSUMER.DELETE.${stream}.${view}`])),
-    `${API}.CONSUMER.CREATE.${STREAM}.${listener}.${SUBJECTS.postsTo(member)}`,
+    creating(STREAM, listener, SUBJECTS.postsTo(member)),
     `${API}.CONSUMER.MSG.NEXT.${STREAM}.${listener}`,
     `$JS.ACK.${STREAM}.${listener}.>`,
     `${API}.DIRECT.GET.${REQUESTS2}.${SUBJECTS.requestsOf(member)}`,
@@ -20617,11 +20617,23 @@ function permissionsFor(grants, member) {
   ];
   return { pub: { allow }, sub: { allow: [`${SUBJECTS.inboxPrefix(member)}.>`] } };
 }
+function creating(stream, name, filter) {
+  return `${API}.CONSUMER.CREATE.${stream}.${name}.${filter}`;
+}
+function unreadIn(member) {
+  return `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`;
+}
 function sourcesRead(grants, member) {
-  return [...grants.members.keys()].map((id) => MemberId.parse(id)).filter((from) => mayRead(grants, member, from));
+  return definedMembers(grants).filter((from) => mayRead(grants, member, from));
+}
+function inboxesRead(grants, member) {
+  return [member, ...definedMembers(grants).filter((whose) => !whose.equals(member) && mayReadInbox(grants, member, whose))];
+}
+function definedMembers(grants) {
+  return [...grants.members.keys()].map((id) => MemberId.parse(id));
 }
 function postFiltersUnder(grants, member) {
-  return [SUBJECTS.postsTo(member), ...sourcesRead(grants, member).map(SUBJECTS.postsFrom)];
+  return [...inboxesRead(grants, member).map(SUBJECTS.postsTo), ...sourcesRead(grants, member).map(SUBJECTS.postsFrom)];
 }
 function forwarderPermissions() {
   return {
@@ -20656,7 +20668,7 @@ function installationPermissions() {
   };
 }
 function mayPostUnder(permissions, member) {
-  return !SUBJECTS.views(member).some((view) => permissions.pub.allow.includes(`${API}.CONSUMER.CREATE.${STREAM}.${view}.${SUBJECTS.factsFrom(member)}`));
+  return !SUBJECTS.views(member).some((view) => permissions.pub.allow.includes(creating(STREAM, view, SUBJECTS.factsFrom(member))));
 }
 function postFilters(permissions) {
   return gettable(permissions, "board.post.");

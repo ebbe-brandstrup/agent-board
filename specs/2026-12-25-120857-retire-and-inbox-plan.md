@@ -434,13 +434,13 @@ server fixture's row), `TECH_DEBT.md`, `test/support/places/nats/server.mjs`; te
   carry them.
 - `postFiltersUnder` gains the same posts, so the forwarder's look-up of a message follows the grant.
 
-- [ ] **Failing cases,** in `test/nats-permissions.test.mjs`: `A58 an inbox grant lets a member get and list one member's
+- [x] **Failing cases,** in `test/nats-permissions.test.mjs`: `A58 an inbox grant lets a member get and list one member's
   messages and unread entries and get its facts, and nothing of another's`; `A58 a coordinator of a 28-character id with 200 agents of
   47-character ids, read and inbox both, has a credential the issuer mints`, below the 369 measured so that a later
   permission has room; and `a poster that lists its own inbox is still read as one that may post`, over `mayPostUnder`.
-- [ ] **Failing case,** in `test/nats-server-permissions.integration.mjs`: `A58 the server lets a member list an inbox it
+- [x] **Failing case,** in `test/nats-server-permissions.integration.mjs`: `A58 the server lets a member list an inbox it
   is granted, and refuses one it is not`.
-- [ ] **Run** both files; fail, implement, green; then `test/board-port-nats.integration.mjs` and
+- [x] **Run** both files; fail, implement, green; then `test/board-port-nats.integration.mjs` and
   `test/recorder.integration.mjs`. **Build. Commit.**
 
 ### T9: `board inbox` (P-INBOX, A56, A57, A59)
