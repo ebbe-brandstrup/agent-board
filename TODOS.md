@@ -14,3 +14,8 @@ as a finding, not a silent pass. Likely to matter only if a document shows eithe
 `node --run check:docs` covers a change that touches only documents, and nothing states which paths those are. A
 committed pattern list naming them, one pattern a line, lets a tool decide that a change is documents only. Likely to
 matter at each documents-only change.
+
+## `board agy-recipe --help` does not say the recipe allows `ask`
+
+The recipe the command prints also allows `ask`, and its help leaves that out. Likely to matter to someone deciding
+from the help alone what the recipe grants.
