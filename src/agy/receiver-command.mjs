@@ -4,17 +4,21 @@ import path from 'node:path';
 export const RECEIVER_FILE = 'board-receive.mjs';
 
 /**
- * The one command line `Stop` asks the agent to run and `PreToolUse` lets run: the plugin's own
- * receiver, as the member, for the agy harness, in the conversation's session. Each part a shell
- * would split or expand is quoted.
+ * The one command line `Stop` asks the agent to run: the plugin's own
+ * receiver, as the member, for the agy harness. The receiver reads its conversation from
+ * `ANTIGRAVITY_SOURCE_METADATA` in the command's environment, so the command line is identical
+ * across conversations and an exact permission rule can name it before any conversation exists.
+ * The receiver's path is always in single quotes, so the rule a user writes in agy's settings to
+ * let it run, which agy matches against the command as written, takes one form for every plugin
+ * folder; each other part a shell would split or expand is quoted.
  *
- * @param {{ pluginRoot: string, member: string, conversationId: string }} input `pluginRoot` is the
+ * @param {{ pluginRoot: string, member: string }} input `pluginRoot` is the
  *   plugin's folder, an absolute path
  * @returns {string}
  */
-export function receiverCommand({ pluginRoot, member, conversationId }) {
-  const parts = ['node', path.join(pluginRoot, RECEIVER_FILE), '--as', member, '--harness', 'agy', '--session', conversationId];
-  return parts.map(shellWord).join(' ');
+export function receiverCommand({ pluginRoot, member }) {
+  const parts = ['--as', member, '--harness', 'agy'];
+  return ['node', singleQuoted(path.join(pluginRoot, RECEIVER_FILE)), ...parts.map(shellWord)].join(' ');
 }
 
 /**
@@ -29,6 +33,10 @@ export function stopInstruction(command) {
 
 const SAFE_WORD = /^[\w@%+=:,./-]+$/;
 
-function shellWord(word) {
-  return SAFE_WORD.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+export function shellWord(word) {
+  return SAFE_WORD.test(word) ? word : singleQuoted(word);
+}
+
+export function singleQuoted(word) {
+  return `'${word.replaceAll("'", "'\\''")}'`;
 }

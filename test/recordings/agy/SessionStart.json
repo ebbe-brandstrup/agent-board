@@ -1,0 +1,16 @@
+{
+  "recorded": "agy 1.6.1, agy-parity probe: the SessionStart hook's standard input in log.jsonl, the home folder written as /home/someone and the conversation id replaced with conversation-recorded-1",
+  "event": {
+    "artifactDirectoryPath": "/home/someone/.gemini/antigravity-cli/brain/conversation-recorded-1",
+    "conversationId": "conversation-recorded-1",
+    "cwd": "/home/someone/.cache/agent-board-agy-parity/probe/ws",
+    "hookEventName": "SessionStart",
+    "lastUserInput": "say hi",
+    "modelName": "gemini-4-neon-medium",
+    "rootConversationId": "conversation-recorded-1",
+    "transcriptPath": "/home/someone/.gemini/antigravity-cli/brain/conversation-recorded-1/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/home/someone/.cache/agent-board-agy-parity/probe/ws"
+    ]
+  }
+}

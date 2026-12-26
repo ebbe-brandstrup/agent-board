@@ -1,19 +1,21 @@
 import { describe, test, beforeEach, afterEach, eventually, settles } from '../values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from '../values/members.mjs';
+import { GRANTS, MEMBERS } from '../values/members.mjs';
 import { afterAWholePass } from './pass-marker.mjs';
 import { BoardId } from '../../../src/ids.mjs';
 import { MemberId } from '../../../src/member-id.mjs';
-import { BoardRefusal } from '../../../src/refusal.mjs';
+import { BoardRefusal, isOfOneMessage } from '../../../src/refusal.mjs';
 import { SessionId } from '../../../src/session-id.mjs';
 import { systemClock } from '../../../src/system-clock.mjs';
 import { msOfTime } from '../../../src/time-forms.mjs';
 
-const [orchestrator, builder, critic, outsider, recorder] = [MEMBERS.orchestrator, MEMBERS.builder, MEMBERS.critic, MEMBERS.outsider, RECORDER].map((id) => MemberId.parse(id));
+const [orchestrator, builder, critic, outsider] = [MEMBERS.orchestrator, MEMBERS.builder, MEMBERS.critic, MEMBERS.outsider].map((id) => MemberId.parse(id));
 const [session, otherSession] = [SessionId.parse('session-one'), SessionId.parse('session-two')];
 const [first, second] = [msOfTime('2026-12-01T10:00:00.000Z'), msOfTime('2026-12-01T10:00:07.250Z')];
 /** A presence lease that outlasts any case, and one that has lapsed by the time it is asked of. */
 const LONG_TTL_MS = 3_600_000;
+/** The end of a lease that lasts past any run of the suite, so a member armed with it is present while a case runs. */
+const LEASE_PAST_EVERY_RUN = msOfTime('2999-01-01T00:00:00.000Z');
 const LAPSED_TTL_MS = 1;
 /**
  * How long a look that is expected to end with none waits. Only such a look is given a timeout: a look
@@ -36,16 +38,20 @@ const asId = (text) => BoardId.parse(text);
  *
  * Each case opens a board of its own, grants it `GRANTS` and starts its forwarder.
  *
- * @param {() => Promise<{ portAs: (member: MemberId) => object, grant: (table: object, name?: string) => Promise<void>,
- *   start: () => Promise<void>, stop: () => Promise<void>, fillOutbox: (member: MemberId) => Promise<void>,
- *   close: () => Promise<void> }>} openBoard opens a fresh board: `portAs(member)` is a port that acts as
- *   `member`, opened after every grant it acts under, and another one at each call; `grant(table, name?)`
+ * @param {() => Promise<{ portAs: (member: MemberId, command?: { timeLimit: number }) => object, grant: (table: object, name?: string) => Promise<void>,
+ *   start: () => Promise<void>, stop: () => Promise<void>, holdDelivery: () => Promise<() => Promise<void>>,
+ *   fillOutbox: (member: MemberId) => Promise<void>, close: () => Promise<void> }>} openBoard opens a fresh board:
+ *   `portAs(member, command?)` is a port that acts as `member`, opened after every grant it acts under,
+ *   as a command with `timeLimit` milliseconds opens it where given, and another one at each call;
+ *   `holdDelivery()` keeps the board's forwarders from deciding anything, as one stopped part way would,
+ *   and resolves to a function that lets them go on; `grant(table, name?)`
  *   writes a grants table; `start()` starts a forwarder and `stop()` stops every one; `fillOutbox(member)`
  *   places as many requests for the member as the board holds waiting, while no forwarder runs;
  *   `close()` closes the ports and the board
- * @param {{ capabilities: { refusesImpersonation: true | string }, verifiesSenders: { withoutUser: string } }} traits
+ * @param {{ capabilities: { refusesImpersonation: true | string, refusesListenOutsideGrants: true | string }, verifiesSenders: { withoutUser: string } }} traits
  *   the board factory's own: whether one member's caller is refused acting as another, or the reason it
- *   is not, and what the board verifies a sender whose grants entry names no user by
+ *   is not; whether a member the grants no longer define is refused a listen by the grants, or the
+ *   reason it is not; and what the board verifies a sender whose grants entry names no user by
  */
 export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
   describe('the board port', () => {
@@ -70,6 +76,8 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       return { delivered: marker.queued === undefined, id: marker.id.toString(), answer: marker };
     });
     const commit = async (port, ids, to = session, at = first) => port.commitWake(critic, { session: to, ids, at, follows: await port.lastWake(critic) });
+    /** Arms `receiver` as the critic's until `until` by recording its arming in place of the one the port reads armed, as a receiver does. */
+    const armedOn = async (port, receiver, until = first + LONG_TTL_MS) => port.recordBaseline(critic, { kind: 'waiter-armed', session, waiter: receiver, at: first, until, replaces: await port.armedReceiver(critic) });
 
     test('the next unread is the oldest post to the member that is not read, and it stays next until it is, with what the board verified its sender by', async () => {
       const port = portAs();
@@ -169,6 +177,33 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.equal(await port.lastWake(critic), first);
     });
 
+    test('a run kept for the harness process holding it goes on where that process starts a receiver again, is handed nothing as another process holds it, starts anew where another does, and is superseded once a newer conversation starts under the same process', async () => {
+      const port = portAs();
+      const [holder, another] = [{ host: 'a-host', pid: 41, startedAt: '1798059838.207102' }, { host: 'a-host', pid: 42, startedAt: '1798059838.207102' }];
+      const one = await post('one');
+      await port.startRun(critic, session, { holder, keptForItsHolder: true });
+      assert.equal(await port.runSuperseded(critic, session, holder), false);
+      await port.commitWake(critic, { session, ids: [one.id], at: first, follows: await port.lastWake(critic), holder });
+      await port.startRun(critic, session, { holder, keptForItsHolder: true });
+      await noneNext(port, { holder });
+      assert.deepEqual([await nextId(port, { holder: another, timeout: NONE_WITHIN_MS }), await port.unreadCount(critic, session, another), await port.unreadCount(critic, session, holder)], [one.id.toString(), 1, 0]);
+      await port.startRun(critic, session, { holder: another, keptForItsHolder: true });
+      assert.equal(await nextId(port), one.id);
+      await port.startRun(critic, otherSession, { holder, keptForItsHolder: true });
+      assert.deepEqual([await port.runSuperseded(critic, session, holder), await port.runSuperseded(critic, otherSession, holder)], [true, false]);
+    });
+
+    test("a hand-over released from a run is given to it again, and the member's last wake, the run's other hand-overs and other sessions' runs stay", async () => {
+      const port = portAs();
+      const [one, two] = [await post('one'), await post('two')];
+      await commit(port, [one.id], otherSession);
+      await commit(port, [one.id, two.id], session, second);
+      await port.releaseHandOver(critic, { session, ids: [one.id] });
+      assert.deepEqual([await nextId(port), await nextId(port, { session: otherSession })], [one.id, two.id]);
+      await noneNext(port, { except: [one.id] });
+      assert.equal(await port.lastWake(critic), second);
+    });
+
     test("a run's hand-over of a message goes once the board holds its read, so the record keeps only what is handed and unread", async () => {
       const port = portAs();
       const one = await post('one');
@@ -217,8 +252,32 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.deepEqual([asked.thread, answered.thread], [asked.id, asked.id]);
       const shown = await portAs(critic).show(critic, asId(asked.id));
       assert.deepEqual([shown.id, shown.from, shown.to, shown.thread, shown.text].map(String), [asked.id, builder, critic, asked.id, 'ready for review'].map(String));
-      assert.deepEqual(Object.keys(await portAs(builder).facts(builder, asId(asked.id))).sort(), ['answered', 'delivered']);
+      assert.deepEqual(Object.keys(await portAs(builder).facts(builder, asId(asked.id))).sort(), ['answered', 'delivered', 'read']);
       assert.deepEqual((await portAs(critic).posts(critic, builder)).map(({ id, text }) => [id.toString(), text]), [[asked.id, 'ready for review'], [later.id, 'another']]);
+    });
+
+    test("a member's own posts after a message to it are those the board stored after that message alone, and one whose message it may not read is refused unknown-message", async () => {
+      const mine = (text, replyTo) => post(text, { from: critic, to: builder, replyTo });
+      await mine('sent before it was asked');
+      const asked = await post('is it done?');
+      const [answer, later] = [await mine('done', asked.id), await mine('and more')];
+      const between = await post('between others', { from: orchestrator, to: builder });
+      const after = async (id) => (await portAs(critic).posts(critic, critic, { after: asId(id) })).map(({ id: each, replyTo }) => [String(each), String(replyTo)]);
+      assert.deepEqual(await after(asked.id), [[answer.id, asked.id], [later.id, 'undefined']]);
+      assert.deepEqual(await after(later.id), []);
+      await assert.rejects(after(between.id), refusedAs('unknown-message'));
+    });
+
+    test("a reply by its message's recipient records the message read with its answer, so the run it was handed to lets it go and no later run is handed it", async () => {
+      const port = portAs();
+      const asked = await post('handed over, not yet shown');
+      assert.equal(await commit(port, [asked.id]), true);
+      await post('re', { from: critic, to: builder, replyTo: asked.id });
+      const { read: at, answered } = await portAs(builder).facts(builder, asId(asked.id));
+      assert.deepEqual([typeof at, at], ['string', answered]);
+      assert.equal(await commit(port, [asked.id], session, second), true, 'the run no longer holds it handed');
+      await port.startRun(critic, session);
+      await noneNext(port);
     });
 
     test('a member the grants let address someone may post, and one they let address no one may not', async () => {
@@ -227,7 +286,7 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
 
     test('A7 a heartbeat makes its member present to every reader until its time to live lapses, and a heartbeat of no time to live withdraws it at once', async ({ signal }) => {
       const readers = [portAs(builder), portAs(outsider)];
-      const presentTo = () => Promise.all(readers.map((reader) => reader.present(critic)));
+      const presentTo = () => Promise.all(readers.map(async (reader) => (await reader.present(critic)).present));
       assert.deepEqual(await presentTo(), [false, false]);
       await portAs(critic).heartbeat(critic, LAPSED_TTL_MS);
       await eventually(signal, presentTo, (present) => present.every((one) => one === false), 'the member is no longer present to any reader once its time to live lapses');
@@ -240,53 +299,54 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
     test('the receiver armed last is the armed one, for its member alone', async () => {
       const port = portAs();
       const [earlier, newer] = [BoardId.fresh(systemClock), BoardId.fresh(systemClock)];
-      await port.armReceiver(critic, earlier);
+      await armedOn(port, earlier);
       assert.equal((await port.armedReceiver(critic))?.toString(), earlier.toString());
-      await port.armReceiver(critic, newer);
+      await armedOn(port, newer);
       assert.equal((await portAs().armedReceiver(critic))?.toString(), newer.toString());
       assert.equal(await portAs(builder).armedReceiver(builder), undefined);
     });
 
-    test('of receivers armed at once, exactly one is the armed one, and it stays so', async () => {
+    // A replica that has not seen the member's last write cannot be arranged on one server, so this case holds each
+    // board's answer to the member's own look; that the look sees past a lagging read is held by the operations' unit cases.
+    test("a member's own presence, looked at right after its arming, is present for the arming's session and names the receiver armed last", async () => {
+      const [earlier, newer] = [BoardId.fresh(systemClock), BoardId.fresh(systemClock)];
+      await armedOn(portAs(), earlier, LEASE_PAST_EVERY_RUN);
+      await armedOn(portAs(), newer, LEASE_PAST_EVERY_RUN);
+      const { present, receiver, session: of } = await portAs().ownPresence(critic);
+      assert.deepEqual([present, receiver?.toString(), of?.toString()], [true, newer.toString(), session.toString()]);
+    });
+
+    test('of receivers armed at once, each in place of the one it read armed, exactly one is the armed one, and it stays so', async () => {
       const receivers = Array.from({ length: 16 }, () => BoardId.fresh(systemClock));
-      await Promise.all(receivers.map((receiver) => portAs().armReceiver(critic, receiver)));
+      await Promise.all(receivers.map((receiver) => armedOn(portAs(), receiver)));
       const armed = (await portAs().armedReceiver(critic))?.toString();
       assert.equal(receivers.filter((receiver) => receiver.toString() === armed).length, 1);
       assert.equal((await portAs().armedReceiver(critic))?.toString(), armed);
     });
 
-    test("a member may not commit another member's wake, nor read its wake record", { skip: capabilities.refusesImpersonation === true ? false : capabilities.refusesImpersonation }, async () => {
+    test('what a member the grants no longer define asks for its messages or another\'s posts is refused not-granted, saying the grants do not define it', { skip: capabilities.refusesListenOutsideGrants === true ? false : capabilities.refusesListenOutsideGrants }, async () => {
+      const port = portAs(critic);
+      const { id } = await post('to a member about to be dropped');
+      const { [critic.toString()]: _dropped, ...others } = GRANTS.members;
+      await board.grant({ members: others });
+      const refusedAsUndefined = (error) => refusedAs('not-granted')(error) && /is not a member the grants define/.test(error.message);
+      await assert.rejects(port.take(critic, { timeout: NONE_WITHIN_MS }), refusedAsUndefined);
+      await assert.rejects(port.nextUnread(critic, { session, timeout: NONE_WITHIN_MS }), refusedAsUndefined);
+      await assert.rejects(port.unreadCount(critic, session), refusedAsUndefined);
+      await assert.rejects(port.markRead(asId(id), critic), refusedAsUndefined);
+      await assert.rejects(port.inbox(critic, critic, { unread: false }), refusedAsUndefined);
+      await assert.rejects(port.posts(critic, builder), refusedAsUndefined);
+    });
+
+    test("a member may not commit another member's wake, release its hand-overs, nor read its wake record", { skip: capabilities.refusesImpersonation === true ? false : capabilities.refusesImpersonation }, async () => {
+      const handed = await post('handed to the critic');
+      assert.equal(await commit(portAs(critic), [handed.id]), true);
       const port = portAs(builder);
-      await assert.rejects(port.commitWake(critic, { session, ids: [], at: first }), refusedAs('not-granted'));
+      await assert.rejects(port.commitWake(critic, { session, ids: [], at: second, follows: first }), refusedAs('not-granted'));
+      await assert.rejects(port.releaseHandOver(critic, { session, ids: [asId(handed.id)] }), refusedAs('not-granted'));
       await assert.rejects(port.lastWake(critic), refusedAs('not-granted'));
-      assert.equal(await portAs(critic).lastWake(critic), undefined);
-    });
-
-    test('records read from the position a read gave go on to what the board recorded since, and a position the board never gave is refused bad-position', async () => {
-      await board.grant(RECORDER_GRANTS, 'recorder');
-      const port = portAs(recorder);
-      const before = await post('before');
-      const read = await drained(port);
-      assert.ok(read.ids.has(before.id), [...read.ids].join(' '));
-      const after = await post('after');
-      const next = await drained(port, read.position);
-      assert.ok(next.ids.has(after.id), [...next.ids].join(' '));
-      await assert.rejects(port.records(recorder, { after: 'not a position' }), refusedAs('bad-position'));
-    });
-
-    test("records read while the grants no longer let the reader read a sender leave that sender out, and once they let it again give what the sender posted meanwhile, and nothing it gave before", async () => {
-      await board.grant(RECORDER_GRANTS, 'recorder');
-      const before = await post('before the narrowing', { from: orchestrator });
-      const first = await drained(portAs(recorder));
-      assert.ok(first.ids.has(before.id), [...first.ids].join(' '));
-      await board.grant({ members: { [recorder]: { read: [builder, critic] } } }, 'recorder');
-      const during = await post('while not readable', { from: orchestrator });
-      const kept = await post('still readable');
-      const narrowed = await drained(portAs(recorder), first.position);
-      assert.deepEqual([narrowed.ids.has(kept.id), narrowed.ids.has(during.id)], [true, false], [...narrowed.ids].join(' '));
-      await board.grant(RECORDER_GRANTS, 'recorder');
-      const widened = await drained(portAs(recorder), narrowed.position);
-      assert.deepEqual([...widened.ids].sort(), [during.id, `${during.id}.delivered`]);
+      assert.equal(await portAs(critic).lastWake(critic), first);
+      assert.equal(await portAs(critic).nextUnread(critic, { session, timeout: 0 }), undefined, 'the hand-over stays');
     });
 
     test("an operation the grants do not allow is refused not-granted: a post to a member its sender may not address, writing nothing, the board's records to a member that may post, and, while no forwarder runs, a listing of a member its reader may not read and a read by a reader that may read the message and is not its recipient", async () => {
@@ -296,17 +356,29 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       const posted = await post('to the critic');
       await board.stop();
       await assert.rejects(portAs(critic).posts(critic, orchestrator), refusedAs('not-granted'));
-      await assert.rejects(portAs(orchestrator).markRead(asId(posted.id), orchestrator), refusedAs('not-granted'));
+      await assert.rejects(portAs(orchestrator).markRead(asId(posted.id), orchestrator), (error) => refusedAs('not-granted')(error) && isOfOneMessage(error));
+    });
+
+    test("a read the forwarder has not decided by its command's deadline is answered queued for the time limit, and the forwarder records it once it may", async ({ signal }) => {
+      const posted = await post('read past the deadline');
+      const letGo = await board.holdDelivery();
+      try {
+        const timed = board.portAs(critic, { timeLimit: 2000 });
+        assert.deepEqual(await timed.markRead(asId(posted.id), critic), { recorded: false, queued: 'time-limit' });
+      } finally {
+        await letGo();
+      }
+      await eventually(signal, async () => (await portAs(critic).facts(critic, asId(posted.id))).read, (read) => read !== undefined, 'the forwarder records the read once it may decide');
     });
 
     test('a message the board does not hold is refused unknown-message by show and by a read, while no forwarder runs as while one does, and has no facts', async () => {
       const absent = absentId();
       const port = portAs(critic);
       await assert.rejects(port.show(critic, absent), refusedAs('unknown-message'));
-      await assert.rejects(port.markRead(absent, critic), refusedAs('unknown-message'));
+      await assert.rejects(port.markRead(absent, critic), (error) => refusedAs('unknown-message')(error) && isOfOneMessage(error));
       await board.stop();
       await assert.rejects(port.show(critic, absent), refusedAs('unknown-message'));
-      await assert.rejects(port.markRead(absent, critic), refusedAs('unknown-message'));
+      await assert.rejects(port.markRead(absent, critic), (error) => refusedAs('unknown-message')(error) && isOfOneMessage(error));
       assert.deepEqual(await port.facts(critic, absent), {});
     });
 
@@ -341,20 +413,4 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.deepEqual((await port.posts(builder, builder)).map(({ id: each, text }) => [each.toString(), text]), [[id.toString(), 'the first text']]);
     });
   });
-}
-
-/** More reads than a case's few records take to drain, so a position that never moves on fails the case rather than holding it. */
-const MOST_READS = 100;
-
-/** Every record `port` gives the recorder from `after` on, read until a read gives none, and the position it ends at. */
-async function drained(port, after) {
-  const ids = new Set();
-  let position = after;
-  for (let reads = 0; ; reads += 1) {
-    assert.ok(reads < MOST_READS, `the records were not drained in ${MOST_READS} reads`);
-    const read = await port.records(recorder, { after: position });
-    position = read.position;
-    if (read.records.length === 0) return { ids, position };
-    for (const record of read.records) if (record.id !== undefined) ids.add(record.id.toString());
-  }
 }

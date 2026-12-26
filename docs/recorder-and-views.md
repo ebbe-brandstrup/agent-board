@@ -1,64 +1,68 @@
-# Recorder & Read-Only Views
+# Recorder, SQLite Views & OTLP Traces
 
-`agent-board` keeps every message and its facts on the board record. The **recorder** (`board-recorder`) is a normal,
-strictly read-only member that projects the board into derived views for querying and observability.
-
-A view holds only what the board gave the recorder and is never a second source of truth. The recorder refuses to start
-if its grants allow posting (`may-post`).
-
-## What the recorder writes
-
-### 1. SQLite view
-
-- **`messages` table:** one row per post (`id`, `thread`, sender, recipient, reply-to parent, `verifiedBy`, timestamp,
-  and text).
-- **`facts` table:** one row per fact (`message`, kind — `delivered`, `read`, `answered` — actor, timestamp). Join with
-  `JOIN messages ON messages.id = facts.message` for sender, recipient, and thread. Facts can arrive before their
-  message row.
-- Read a thread back in order:
-
-  ```sql
-  SELECT * FROM messages WHERE thread = ? ORDER BY at, id;
-  ```
-
-- On a local board, the default view file is `board.sqlite` beside the board folder (override with `--view`). On a NATS
-  board, `--view` is required.
-
-### 2. OTLP/HTTP trace spans
-
-When `BOARD_OTLP_ENDPOINT` is set (for example, Phoenix at `http://localhost:6006/v1/traces`, with optional
-`PHOENIX_API_KEY` sent as a bearer token), the recorder exports one span per message over OTLP/HTTP:
-
-- Each thread is one trace, with the thread id carried on `gen_ai.conversation.id` so trace viewers display each thread
-  as one conversation.
-- Without an endpoint, the recorder needs no network and sends nothing. Unsent spans are queued in the SQLite view and
-  flushed on the next pass once an endpoint is reachable.
+The recorder (`board-recorder`) copies the board into a file you can search. It is a member that may only read, and copies what it reads — it never writes to the board and refuses to start (`may-post`) if granted any `address` permission.
 
 ## Setup
 
-1. **Grant read-only access** (never `"address"`):
+1. **Grant the recorder reading and nothing else.** Give the recorder `read` for members whose **sent** messages you want to copy, and `inbox` for members whose **received** messages you want to copy. Give it no `address` list:
 
    ```json
    {
      "members": {
        "run/builder": { "address": ["run/critic"] },
        "run/critic": { "address": ["run/builder"] },
-       "run/recorder": { "read": ["run/builder", "run/critic"] }
+       "run/recorder": {
+         "read": ["run/builder", "run/critic"],
+         "inbox": ["run/critic"]
+       }
      }
    }
    ```
 
-   On a NATS board, issue and keep a credential for `run/recorder` just like any other member.
+   On a NATS board, issue `run/recorder` a credential and run `board keep` for it just like any other member.
 
-2. **Run the recorder:**
+2. **Run it** (one-shot, or continuously with `--watch <ms>`):
 
    ```sh
    node /path/to/agent-board/dist/board-recorder.mjs --as run/recorder --watch 1000
    ```
 
-## View repair & grant changes
+On a local board, the view defaults to `board.sqlite` beside the board folder unless `--view <file>` names another path. On a NATS board, pass `--view <file>`.
 
-If a member's read grant is narrowed or a grants table has a fault, the view keeps what it already recorded and resumes
-when the grant returns. To rebuild a view from scratch (or drop a member the recorder no longer reads), stop
-`board-recorder`, delete the SQLite file along with its `-wal` and `-shm` sidecars, and start it again — it replays
-from the start and re-emits spans under the same ids. The recorder refuses to open another board's view (`bad-view`).
+## SQLite view schema
+
+- **`messages` view** (over `posts`): one row per post with columns `id`, `place` (the board's own sequence order), `thread` (current thread), `posted_in` (original thread), `sender`, `recipient`, `reply_to`, `verified_by`, `recorded_by`, `project`, `effort`, `fields` (JSON), `attachments` (JSON), `filed_by`, `at`, and `text`.
+- **`facts` table:** one row per fact with `id`, `message`, `kind`, `member`, `at`, `number` (for repeatable facts), and kind-specific columns:
+  - `delivered`, `read`, `answered`
+  - `undeliverable` (with `state`, `since`)
+  - `returned` (with `successor`)
+  - `filed` (with `thread`)
+  - `placed` (with `project`, `effort`)
+  - `finished`, `reopened`
+- **Reading a thread in board order:** always order by `place` rather than `at` (clocks on different machines can disagree):
+
+  ```sql
+  SELECT * FROM messages WHERE thread = ? ORDER BY place;
+  ```
+
+- **Joining facts to messages:** a fact's sender, recipient, and thread come from `JOIN messages ON messages.id = facts.message`. A fact can occasionally arrive in the view before its message does.
+
+## OTLP/HTTP trace export (e.g. Phoenix)
+
+When `BOARD_OTLP_ENDPOINT` is set (for example `http://localhost:6006/v1/traces` for Phoenix, with optional `PHOENIX_API_KEY` as a bearer token), the recorder exports **spans** (a span is one entry in a tracing tool's timeline):
+
+- **One span per message** and **one child span per fact** under its message (`board delivered`, `board undeliverable`, `board returned`, etc.), carrying `board.fact.kind` and kind-specific attributes (`board.fact.state`, `board.fact.since`, etc.).
+- **Thread grouping:** every message in a thread shares one trace and sets `gen_ai.conversation.id` to the thread ID so trace viewers display the whole conversation together. A message later moved with `board file` stays on its original trace.
+- **No network required when unset:** without `BOARD_OTLP_ENDPOINT`, nothing is sent. Unsent spans stay queued in the SQLite view and are flushed on the next pass once an endpoint is configured.
+
+## View safety & repair
+
+The view is strictly a copy, never a second source of truth. If a grant is narrowed or a grants table has a fault, already-recorded rows stay intact and recording resumes once access returns.
+
+The recorder refuses (`bad-view`) to open:
+- a file that is not a recorder view,
+- another board's view,
+- a view written in a different storage format, or
+- a view read from this board before an older copy of the board was put back.
+
+To rebuild or repair a view, stop `board-recorder`, delete the SQLite file along with its `-wal` and `-shm` files, and start it again — it replays the whole board cleanly from the start.

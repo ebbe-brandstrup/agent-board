@@ -4,7 +4,7 @@ import { launchdPacingProblems, systemdPacingProblems, systemdStartLimitProblems
 /**
  * The checks on this package's documents that a change to the documents alone can break: the
  * command forms they give against the forms the commands' help gives, the commands they show a
- * reader running, their JSON examples, and their relative links. Pure: each takes text and answers
+ * reader running, their JSON examples and their relative links. Pure: each takes text and answers
  * findings, one sentence each, empty where the documents hold.
  */
 
@@ -293,6 +293,51 @@ function commandHooksIn(value) {
   if (value === null || typeof value !== 'object') return [];
   const nested = Object.values(value).flatMap(commandHooksIn);
   return typeof value.command === 'string' ? [value, ...nested] : nested;
+}
+
+/**
+ * Checks that `markdown` includes the exact canonical agy launch recipe in a fenced code block.
+ *
+ * @param {string} markdown
+ * @param {string} expectedRecipe
+ * @returns {string[]} a finding when the canonical recipe is absent
+ */
+export function agyRecipeFindings(markdown, expectedRecipe) {
+  const present = codeBlocks(markdown).some(({ lines }) => lines.includes(expectedRecipe));
+  return present ? [] : [`does not include the canonical agy launch recipe in a code block: ${expectedRecipe}`];
+}
+
+const MIN_FRAME_LINE_LENGTH = 25;
+
+/**
+ * Checks that `readmeMarkdown` does not duplicate distinctive prose lines of `frameText` (the
+ * shared frame wording owned by `board brief`). Lines inside fenced code blocks of `frameText`
+ * (such as the wire-format diagram) and short lines are excluded.
+ *
+ * @param {string} readmeMarkdown
+ * @param {string} frameText
+ * @returns {string[]} a finding for each distinctive frame wording line found verbatim in `readmeMarkdown`
+ */
+export function frameWordingFindings(readmeMarkdown, frameText) {
+  const distinctiveLines = proseLinesOutsideCodeBlocks(frameText)
+    .map((line) => line.trim())
+    .filter((line) => line.length >= MIN_FRAME_LINE_LENGTH);
+  return distinctiveLines
+    .filter((line) => readmeMarkdown.includes(line))
+    .map((line) => `duplicates frame wording from board brief instead of pointing to it: ${line}`);
+}
+
+function proseLinesOutsideCodeBlocks(markdown) {
+  const lines = [];
+  let inCode = false;
+  for (const line of markdown.split('\n')) {
+    if (/^```/.test(line.trim())) {
+      inCode = !inCode;
+    } else if (!inCode) {
+      lines.push(line);
+    }
+  }
+  return lines;
 }
 
 /**

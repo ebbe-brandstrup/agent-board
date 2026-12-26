@@ -16,14 +16,14 @@ export function defaultViewOf(folder) {
 /**
  * The file a recorder keeps its view in.
  *
- * @param {{ named: string | undefined, board: string | undefined, cwd: string }} input `named`, the
+ * @param {{ named: string | undefined, board: string | undefined, cwdOf: () => string }} input `named`, the
  *   file `--view` names; `board`, the board's own view (`defaultViewOf`), undefined for a board kept
- *   in no folder; `cwd`, the folder the recorder runs in
- * @returns {string} `named` resolved against `cwd` where given, otherwise the board's own view
+ *   in no folder; `cwdOf`, the folder the recorder runs in, asked for only for a relative `named`
+ * @returns {string} `named` resolved against that folder where given, otherwise the board's own view
  * @throws {BoardRefusal} `bad-invocation` where neither names a file
  */
-export function viewFileOf({ named, board, cwd }) {
+export function viewFileOf({ named, board, cwdOf }) {
   const file = named ?? board;
   if (file === undefined) throw new BoardRefusal('bad-invocation', 'a NATS board has no folder to keep the view beside, so name its file with --view');
-  return path.resolve(cwd, file);
+  return path.isAbsolute(file) ? file : path.resolve(cwdOf(), file);
 }

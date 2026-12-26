@@ -1,12 +1,12 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { shaped, kinded } from '../src/shape.mjs';
+import { holding, kinded, parsedJson, shaped } from '../src/shape.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 
 const refusal = { code: 'bad-thing', what: 'the thing' };
 const refusedWith = (pattern) => (error) => error instanceof BoardRefusal && error.code === 'bad-thing' && pattern.test(error.message);
 
-const fields = { name: 'text', note: 'string?', tags: 'list?', more: 'object?' };
+const fields = { name: 'text', note: 'string?', tags: 'list?', more: 'object?', count: 'positive-integer?' };
 
 test('a shaped value keeps only its declared fields that are present, in declared order', () => {
   const value = { more: {}, note: '', name: 'n', tags: undefined };
@@ -39,12 +39,38 @@ const wrongTypes = {
   'a list that is text': { name: 'n', tags: 'x' },
   'an object that is a list': { name: 'n', more: [] },
   'an object that is null': { name: 'n', more: null },
+  'a positive integer that is 0': { name: 'n', count: 0 },
+  'a positive integer that is negative': { name: 'n', count: -3 },
+  'a positive integer that is a fraction': { name: 'n', count: 1.5 },
+  'a positive integer that is text': { name: 'n', count: '3' },
+  'a positive integer past the safe integers': { name: 'n', count: 2 ** 53 },
 };
 for (const [name, value] of Object.entries(wrongTypes)) {
   test(`a field of the wrong type is refused: ${name}`, () => {
     assert.throws(() => shaped(value, fields, refusal), refusedWith(/must be/));
   });
 }
+
+test('a positive integer is kept', () => {
+  assert.deepEqual(shaped({ name: 'n', count: 4242 }, fields, refusal), { name: 'n', count: 4242 });
+});
+
+test('JSON text is read as its value, and text that is not JSON is refused with the caller\'s code, naming the value', () => {
+  assert.deepEqual(parsedJson('{"name":"n"}', refusal), { name: 'n' });
+  assert.throws(() => parsedJson('not json', refusal), refusedWith(/^the thing is JSON: /));
+});
+
+test('a refusal of a value the thing holds is refused with the caller\'s code, naming the thing, and any other error passes', () => {
+  assert.equal(holding(refusal, () => 7), 7);
+  const inner = () => {
+    throw new BoardRefusal('bad-invocation', 'a session id is a letter');
+  };
+  assert.throws(() => holding(refusal, inner), refusedWith(/^the thing holds a session id is a letter$/));
+  const other = new TypeError('not a refusal');
+  assert.throws(() => holding(refusal, () => {
+    throw other;
+  }), (error) => error === other);
+});
 
 const kinds = { local: { folder: 'text?' }, remote: { server: 'text' } };
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
+import { publish } from '../src/local/publication.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -28,9 +29,13 @@ beforeEach(async () => {
 });
 afterEach(() => board.close());
 
-/** Posts from the builder to the critic, each with its delivered fact, written into the local board's record. */
+/**
+ * Posts from the builder to the critic, each with its delivered fact, written into the local board's
+ * record and published to the views its members read, as a forwarder's pass leaves them.
+ */
 async function postsOnTheBoard(count) {
-  const record = openRecordForWriting(boardFolder(board.folder).record, { clock: systemTiming.clock });
+  const folder = boardFolder(board.folder);
+  const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   const posts = [];
   try {
     for (let index = 0; index < count; index += 1) {
@@ -38,6 +43,7 @@ async function postsOnTheBoard(count) {
       await record.decide(() => ({ outcome: 'recorded', records: [post, newFact({ fact: 'delivered', about: post.id, by: builder, at })] }));
       posts.push(post);
     }
+    await publish(folder, record, { now: systemTiming.clock.now });
   } finally {
     record.close();
   }
@@ -45,7 +51,8 @@ async function postsOnTheBoard(count) {
 }
 
 /** The ids of the messages whose spans the OTLP request bodies carry, in the order sent. */
-const spanIdsIn = (bodies) => bodies.flatMap((body) => body.resourceSpans[0].scopeSpans[0].spans.map(({ attributes }) => attributes.find(({ key }) => key === 'board.message.id').value.stringValue));
+/** The spans the bodies carry, in the order sent, each as its name and the message it is of. */
+const spansIn = (bodies) => bodies.flatMap((body) => body.resourceSpans[0].scopeSpans[0].spans.map(({ name, attributes }) => ({ name, message: attributes.find(({ key }) => key === 'board.message.id').value.stringValue })));
 
 /** The board's port, noting the position each read of the records is made after. */
 function notingReads(port) {
@@ -53,7 +60,7 @@ function notingReads(port) {
   return { afters, port: { ...port, records: (member, options) => (afters.push(options.after), port.records(member, options)) } };
 }
 
-test("each new message's span is sent once, in order, and a send that fails is said and tried again at the next pass", async ({ signal }) => {
+test("each new message's span and each new fact's is sent once, the messages' in order, and a send that fails is said and tried again at the next pass", async ({ signal }) => {
   const posts = await postsOnTheBoard(3);
   const file = path.join(await newScratch(), 'board.sqlite');
   const recording = async (send) => {
@@ -68,10 +75,12 @@ test("each new message's span is sent once, in order, and a send that fails is s
   assert.deepEqual(failed.lines, [{ recording: board.folder, view: file }, { spans: { failed: 'the receiver is down' } }]);
   const bodies = [];
   const again = await recording(async (body) => { bodies.push(body); });
-  assert.deepEqual(again.outcome, { pass: { recorded: 0, sent: posts.length } });
+  assert.deepEqual(again.outcome, { pass: { recorded: 0, sent: posts.length * 2 } });
   assert.deepEqual(again.afters, [failed.afters.at(-1)], 'a recorder started again reads once, from where its view got to');
   assert.notEqual(failed.afters.at(-1), undefined);
-  assert.deepEqual(spanIdsIn(bodies), posts.map(({ id }) => id.toString()));
+  const sent = spansIn(bodies);
+  assert.deepEqual(sent.filter(({ name }) => name === 'board message').map(({ message }) => message), posts.map(({ id }) => id.toString()));
+  assert.deepEqual(sent.filter(({ name }) => name === 'board delivered').map(({ message }) => message).sort(), posts.map(({ id }) => id.toString()).sort());
   const view = await openView(file, { clock: virtualClock() });
   try {
     assert.equal(view.unsent(10).length, 0);

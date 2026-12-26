@@ -1,100 +1,137 @@
-# CLI Reference
+# CLI Reference, Grants & Upgrading
 
-Every caller, in any language, uses `agent-board` through one command:
+Every caller, in any language, uses the board through one command:
 
 ```sh
 board <subcommand> [arguments]
 ```
 
-Each invocation prints one JSON value on standard output and exits `0` on success, `1` on a refusal
-(`{ "refused": "<code>", "why": "..." }`), and `2` on a bad invocation. `board --help` lists every subcommand and its
-arguments. The table below also includes the companion commands (`board-receive`, `board-read`, `board-agy-hook`, and
-`board-recorder`).
+Each invocation prints one JSON value on standard output and exits `0` on success, `1` on a refusal (`{ "refused": "<code>", "why": "..." }`), and `2` on a bad invocation (`1` from a command a harness runs as a hook).
+
+Every command explains itself: `board --help` lists all subcommands and what each does, and `--help` on any command or subcommand prints its whole contract (`{ "usage", "does", "prints", "refuses" }`). Running a command with no arguments where it needs some prints the same contract and exits `2` (`1` from a hook command), and a bad invocation includes `"contract"` beside `"why"`. An answer carrying a state or fact the caller must act on explains what it means and what to do in `"means"`.
 
 ## Subcommands
 
+The table also includes `board-recorder`, which keeps [searchable views and traces](recorder-and-views.md).
+
 | Form | Prints |
 | --- | --- |
-| `board post --from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>` | `{ "id", "thread" }` once the board has delivered the post, however long that takes while a forwarder runs; `{ "id", "queued": "no-forwarder" }` where no forwarder could be had or the one that ran stops, the request left on the board for the next forwarder to deliver; a `<text>` of `-` is read from standard input; an `--id` the board already holds for a post with the same sender, recipient, parent and text is that post, and for a different one is refused `id-reused`; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; `{ "id", "queued": "unreachable" }` where its request is on the board and the board then could not be reached; refused `unconfirmed` with an `id` where the board could not be reached and the request may or may not be on it, to post again with `--id <id>`, which is the same post whether or not the first arrived; refused `no-board`, with no id, where nothing was posted |
-| `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, or `{ "none": true }`; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to |
-| `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": "no-forwarder" }` (or `"unreachable"`, where the board was lost while waiting for the outcome) once the board holds the request to record it when a forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
-| `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }` |
-| `board facts <msg> --as <id>` | when the message was delivered, read and answered, for a reader who may read it; `{}` otherwise, as for a message the board does not hold |
-| `board present <id>` | `{ "present": true }` or `{ "present": false }` |
-| `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them |
-| `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts; otherwise refused `unknown-message`, exactly as for an id the board does not hold |
-| `board forward [--watch <ms>] [--idle <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something (with `--idle`, none), `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it, or, with `--idle` (local board only, and only with `--watch`), once its passes have taken no request for that many milliseconds; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input |
-| `board issue --as <id> --grants <name>` | on a NATS board, `{ "member", "credential" }`: a new credential for the member, minted under the grants tables in the folder `--grants` names, with the account signing key read from standard input |
+| `board post --from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... <text>` | `{ "id", "thread" }` once the board has delivered the post, however long that takes while a forwarder runs; `{ "id", "queued": "no-forwarder", "means" }` where no forwarder could be had or the one that ran stops, the request left on the board for the next forwarder to deliver; a `<text>` of `-` is read from standard input; an `--id` the board already holds for a post with the same sender, recipient, parent, thread, fields, attachments and text is that post, and for a different one is refused `id-reused`; a `--reply-to` the sender may not read is refused `unknown-parent`, as one the board does not hold; `--thread` puts it in the thread of that id, refused `unknown-thread` where the board holds none or its first message is neither to nor from the post's sender or recipient, and without it a reply is in its parent's thread and any other post starts its own; each `--field <key>=<value>` is a field the board carries unread, and `--question <source>:<id>` names a question another system keeps, refused `bad-field` where malformed; each `--attach <file>` is copied, before anything is posted, into the recipient's folder for files under the message's id, and named in the message's `attachments` as the recipient sees it, refused `no-attachments` where the recipient's entry names no folder or it is not there on this machine or cannot be written; a reply records its parent answered where it is not yet, and read where its sender is the parent's recipient and it is not yet read; `{ "id", "queued": "unreachable", "why", "means" }` where its request is on the board and the board then could not be reached, or answered and refused every check of it, or the board's forwarder ended failing, `why` being the board's own reason; refused `unconfirmed` with an `id` where the board could not be reached and the request may or may not be on it, to post again with `--id <id>`, which is the same post whether or not the first arrived; refused `no-board`, with no id, where nothing was posted; refused `retired` where the recipient is retired, `why` naming its successor |
+| `board listen --as <id> [--timeout <ms>]` | the next message, `{ "id", "from", "thread", "text", "verifiedBy" }`, with the `"project"`, `"effort"`, `"fields"` and `"attachments"` it carries, or `{ "none": true }`; a message the board holds and cannot read comes in its turn as `{ "id", "unreadable" }`, saying why; for a caller with no receiver: each message once, settled by being listened to, not by being read, so a message a session's receiver handed over and `board-read` marked read is still listened to; a message comes again where the board did not get the listen's acknowledgement of it, and on a NATS board every message comes again, from the first, where the member's listener was removed from the server; a message returned to its sender is still given, and one it gives stays unread until `board read` marks it |
+| `board read <msg> --as <id>` | `{ "read": "<msg>" }` once the board records that the recipient has read it, or `{ "read": "<msg>", "queued": "no-forwarder", "means" }` (or `"unreachable"` with a `"why"`, the board's own reason, where the board was lost, or answered and refused every check, while waiting for the outcome) once the board holds the request to record it when a forwarder runs; refused `unknown-message` for an id the board does not hold or `--as` may not read, alike |
+| `board file <msg> <into> --as <id>` | `{ "filed": "<msg>", "thread" }` once the board records that the message is in the thread `<into>` from then on, or in one of its own where `<into>` is `new`, or the same with `"queued"` and `"means"` while the request waits, as for `board read`; the message itself never changes; refused `not-granted` where `--as` may read the message and not move it, and `unknown-thread` as for `board post` |
+| `board place <thread> --as <id> [--project <line>] [--effort <line>]` | `{ "placed": "<thread>", "project", "effort" }` once the board records which project and effort the thread belongs to, or the same waiting, as for `board file`; refused `unknown-thread` where no message to or from `--as` was ever in it |
+| `board finish <thread> --as <id>` | `{ "finished": "<thread>" }` once the board records that the thread is finished for the member, or the same waiting; refused as for `board place` |
+| `board reopen <thread> --as <id>` | `{ "reopened": "<thread>" }` once the board records that it no longer is, or the same waiting; refused as for `board place` |
+| `board ask <ask> --as <id> [--message <msg>]` | `{ "ask", "message" }` once the member's turn keeps what its agent said: that the reply ending the turn is for the thread `<ask>`, for a thread of its own (`new`) or for no ask of the owner (`none`, which withholds no reply to a message the owner sent in the turn), or, with `--message`, which ask one of the messages the owner typed in the turn belongs to; nothing is posted before the turn ends; refused `unknown-thread` as for `board thread`, and `bad-invocation` for a message not typed in the turn |
+| `board typed --as <id> [--ref <reference>] <text>` | `{ "declared": true }` once the member's turn record keeps that a program, not the owner, types `<text>` into its session; each declaration covers one prompt; `<reference>` is `<source>:<id>`, naming where the program keeps the text |
+| `board threads --as <id> [--open] [--kind <kind>]... [--project <line>] [--effort <line>] [--after <text>] [--limit <count>]` | `{ "threads": [...], "next", "total", "means" }`, a page of the threads `--as` has a message in, the latest first, each with what it is about, what is unread, whether it is finished and who else is in it with their state; `next` is what `--after` takes for the page after; `total`, on the first page with `--open`, counts the threads that match and those with something unread; asides are listed only for `--kind aside`; refused `bad-position` for an `--after` no page gave |
+| `board thread <thread> --as <id>` | `{ "posts": [...] }`, the messages to and from `--as` in the thread, oldest first, each whole with its `"facts"`; refused `unknown-thread` where there is none, exactly as for a thread the board does not hold |
+| `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }`, or `{ "present": false, "means" }` where a `--ttl` of 0 ends the listening a heartbeat gave; a member whose receiver listens stays present; with `"retiredTo"`, the successor, where the member is retired |
+| `board facts <msg> --as <id>` | each fact the board holds about the message, with its time: `delivered`, `read`, `answered`; `"undeliverable": { "at", "state", "since", "means" }` where no session of the recipient was in reach to read it, `state` being what the recipient was doing then; `"returned": { "at", "successor", "means" }` where the recipient was retired with the message unread; and `"filed": { "thread", "by", "at" }` where the message was moved to another thread. `means` says what to do, and comes only with the fact that counts as the outcome: read before returned before undeliverable. Answers the sender, the recipient, and a member that may read the sender's posts or the recipient's inbox; `{}` for anyone else, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
+| `board present <id>` | `{ "present": true }`, or `{ "present": false, "means" }`, saying what that means for a message posted to the member and what to do; with `"retiredTo"`, the successor, where the member is retired |
+| `board state <id>` | `{ "state", "since", "means" }`: `working`, `listening`, `deaf` or `offline`, since when, where the board knows, and what the state means for a message posted to the member and what to do; with `"retiredTo"`, the successor, where the member is retired, and `means` then says to write to the successor |
+| `board members --as <id>` | `{ "members": [...], "means" }`, whom `--as` may post to, each `{ "id", "project", "effort", "role", "files", "recorded", "state", "since", "retiredTo" }` with what its grants entry gives, whether `--as` may record its messages, its state now, and its successor where it is retired, and what each state among them means; refused `not-granted` for a member the grants do not define, or, on a NATS board, before its forwarder has published the list |
+| `board posts --as <id> --from <id>` | `{ "posts": [...] }`, the posts `--from` sent, when `--as` may read them, one the board holds and cannot read as `{ "id", "unreadable" }` in its place |
+| `board inbox --as <id> [--of <id>] [--unread]` | `{ "inbox": [...] }`, the messages sent to `--of`, or to `--as` itself without it, oldest first, each as `board show` gives it with its `"facts"`, one whose text or facts the board holds and cannot read as `{ "id", "unreadable" }` in its place; `--unread` lists only those neither read nor returned to their sender; refused `not-granted` where the grants do not let `--as` read that inbox |
+| `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, for its sender, its recipient, and a member that may read its sender's posts or its recipient's inbox; otherwise refused `unknown-message`, exactly as for an id the board does not hold; refused `bad-record` where `--as` may read it and the board cannot |
+| `board brief --as <id> [--command <name>]` | `{ "frame", "identity" }`: the shared frame wording and the member-specific identity naming `--as` and the board command (`--command`, defaulting to `board`) |
+| `board agy-recipe --as <id> --plugin <name> [--prompt <text>]` | `{ "rules", "settings", "launch" }`: the agy `command(...)` allow rules for `--as` and `--plugin`, the `permissions.allow` settings object, and the one-line session launch command |
+| `board forward [--watch <ms>] [--idle <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something (with `--idle`, none), `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it, or, with `--idle` (local board only, and only with `--watch`), once its passes have taken no request, and left no delivered message on the board waiting for its read, return, or undeliverable fact, for that many milliseconds; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input; with `--watch` there, it keeps running while it cannot reach the server, printing `{ "refused": "no-board", "why" }` when that starts and whenever the reason changes, and `{ "forwarding" }` again once it reaches the server, and it ends, refused `not-granted`, where the server refuses its credential; on either board it also prints, once each, what the board holds and it cannot read, `{ "unreadable": { "record", "why" } }`, and what a fault of its own stopped it doing, `{ "failed": { "at", "why" } }`, and goes on with everything else |
+| `board issue --as <id> --grants <name>` | on a NATS board, `{ "member", "credential" }`: a new credential for the member, minted under the grants tables in the folder `--grants` names, with the account signing key read from standard input; it connects once with the credential first, and gives none where the server does not take it, `why` naming the server setting to look at |
 | `board revoke --as <id>` | on a NATS board, `{ "revoked", "users" }` once the server refuses every credential issued to the member until then; it reads `{ "signingKey", "operatorKey", "system" }` from standard input: an account signing key, the operator key, and a credential of the system account |
-| `board provision` | on a NATS board, `{ "provisioned": "<server>" }` once the streams and buckets the board writes are made, as the user whose credential is read from standard input |
+| `board provision` | on a NATS board, `{ "provisioned": "<server>" }` once the streams and buckets the board writes are made, as the user whose credential is read from standard input; until it has finished once, `board forward` refuses the board, `bad-record` |
 | `board keep` | on a NATS board, keeps the credential `board issue` printed, read from standard input: `{ "keeping": "<id>", "keeper": "<socket>" }`, then `{ "stopped": "<socket>" }` once SIGTERM or SIGINT stops it |
-| `board-recorder --as <id> [--view <name>] [--watch <ms>]` | `{ "recording": "<board folder or server>", "view": "<file>" }` first; without `--watch`, `{ "pass": { "recorded", "sent" } }` once it has read everything the board gives `--as` into the view; with it, such a line for each pass that recorded or sent something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; refused `may-post` for a member the board lets post, and `bad-view` for a file that is not a view, or another board's view |
+| `board-recorder --as <id> [--view <name>] [--watch <ms>]` | `{ "recording": "<board folder or server>", "view": "<file>" }` first; without `--watch`, `{ "pass": { "recorded", "sent" } }` once it has read everything the board gives `--as` into the view; with it, such a line for each pass that recorded or sent something, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it; `{ "unreadable": { "message", "why" } }`, once a message, for what the board holds and cannot read, which makes no row; refused `may-post` for a member the board lets post, and `bad-view` for a file that is not a view, another board's view, a view of another form than this recorder writes, or a view read from this board before an older copy of the board was put back |
 
-Companion harness commands (see [Harnesses & Delivery](harnesses.md) for details):
+### Companion harness commands
+
+These commands are run by each harness's plugin, extension, or hooks (see [Connecting harnesses](harnesses.md)):
 
 ```sh
-board-receive --as <id> --harness <name> [--session <name>] [--session-start <name>] [--timeout <ms>]
-board-read --as <id> --harness <name>
+board-receive [--as <id>] --harness <name> [--session <name>] [--session-start <name>] [--event <name>] [--timeout <ms>] [--harness-process <process>]
+board-read [--as <id>] --harness <name> [--timeout <ms>]
+board-state [--as <id>] --harness <name> [--session <name>] [--event <name>] [--timeout <ms>] [--hand-again <msgs>]
+board-turn [--as <id>] --harness <name> [--event <name>] [--timeout <ms>] [--harness-process <process>]
 board-agy-hook <name>
-board show <msg> --as <id>
 ```
 
-## Delivery guarantees & queuing
+## Delivery guarantees & `verifiedBy`
 
-**Once `post` prints an id, the message is delivered however long that takes:** `post` waits for the forwarder's
-decision with no time limit while a forwarder runs.
+- **Once `post` prints an id, the message is delivered however long that takes:** `post` waits for the forwarder's decision with no time limit while a forwarder runs.
+- **`queued: "no-forwarder"`** (exit `0`): the request is safely on the board for the next forwarder to deliver, but no forwarder could be had (for example, the running user may not start one, or the forwarder crashed or did not take the board in time; see `forwarder.log` or `.forwarder.log.start-<id>`).
+- **`queued: "unreachable"`** (exit `0`, with `"why"`): the request is on the board, and the board then could not be reached, refused checks, or its forwarder failed (for example, a folder it may not write or a record it cannot read).
+- **`unconfirmed`** (exit `1`, with an `id`): the board could not be reached and the request may or may not have landed. Post again with `--id <id>` — the same id with the same content is idempotently one post.
+- **Sender verification (`verifiedBy`):** The forwarder records with each post how it verified the sender (`verifiedBy` in `board show`, `board posts`, and `board listen`):
+  - `os-user` — local board where the member's grant entry names the OS user that owns its outbox and no other member shares that user.
+  - `credential` — NATS board where only that member's NATS credential can write its requests.
+  - `recorded` — the recipient's own session wrote down what its owner typed into it (under a `record` grant).
+  - `grants-alone` — otherwise (for example, local members sharing one OS user, where any process of that user can post as them).
 
-- A post answered `{ "id", "queued": "no-forwarder" }` with exit `0` has its request left on the board for the next
-  forwarder to deliver, and that answer is how a caller learns that no forwarder ran when it posted.
-  - On a local board it means a forwarder could not be had: the running user may not start one, or the one the command
-    started did not claim the board within a forwarder lease (its folder unwritable, or it crashed; `forwarder.log`
-    says why).
-  - On a NATS board it means that none runs, or that the one that ran stopped while the post waited.
-- A post refused `unconfirmed` is the one outcome left open: it may or may not have reached the board, and posting
-  again with `--id <id>` settles it, since the same id with the same content is one post.
+## Grants tables
 
-## Sender verification (`verifiedBy`)
+### What an entry can say
 
-The forwarder records with each post how it verified the sender (`verifiedBy` in `board show`, `board posts`, and
-`board listen`):
+A grants table is a JSON file in the board's `grants` folder listing members. Every key of a member's entry is optional.
 
-- `os-user` — on a local board, where the member's grants entry names the OS user that owns its outbox and no other
-  member's entry names that user.
-- `credential` — on a NATS board, where only the member's credential can write its requests.
-- `grants-alone` — otherwise (for example, members sharing one OS user with no distinct `"user"` field); any process of
-  that user may post as it, and its messages say so.
+| Key | Meaning |
+| --- | --- |
+| `address` | Whom it may write to. `run/*` means everyone under `run/`, including members added later (not `run` itself). |
+| `read` | Whose sent messages it may read. |
+| `inbox` | Whose received messages it may read. It needs no permission for its own. |
+| `record` | Whose typed words it may write down. Give an agent this for its owner. |
+| `retiredTo` | The member that takes over from it. This retires it. |
+| `user` | The operating-system user it runs as. |
+| `project`, `effort`, `role` | Short descriptions, shown by `board members`. |
+| `files` | The folder for files sent to it (`{ "at": "/srv/files", "seen": "/mnt/files" }`): `at` is the path senders use, `seen` is the path it uses itself if different. |
 
-## Grants & fault isolation
+Only `address` takes a `run/*` prefix; `read`, `inbox`, and `record` take single member IDs only.
 
-Who may post to and read whom is set by grants tables, JSON files in the board folder's `grants` folder (or passed via
-`--grants` on NATS). With no table, no member may post.
+### Retiring a member
 
-**A mistake in one grants table concerns only what it names:**
-- A table that is not valid JSON or holds an unknown key or member id grants nothing, and every other table stands.
-- A grant naming an undefined member (for example, left behind when a member's table is removed) grants nothing, and
-  the rest of its table stands.
-- A member given different `"user"` values in two tables is defined by neither.
-- Each fault is printed by the forwarder as `{ "grants": { "faults": [...] } }` when it appears and when it is fixed,
-  and an undefined member is refused `not-granted` naming the table.
+When a member's work is done, name its successor in its grants entry:
 
-## Outbox bounds
+```json
+{
+  "members": {
+    "run/builder": { "address": ["run/critic", "run/reviewer"] },
+    "run/critic": { "address": ["run/builder"], "retiredTo": "run/reviewer" },
+    "run/reviewer": { "address": ["run/builder"], "inbox": ["run/critic"] }
+  }
+}
+```
 
-A member's command is refused `outbox-full` rather than filling its outbox past a bound. The forwarder serves an outbox
-up to a larger bound, so concurrent commands that left a few requests over still drain oldest-first, and it skips only
-an outbox past that higher bound.
+- **What happens.** New messages to `run/critic` are refused (`retired`), and the refusal names `run/reviewer`. What `run/critic` had not read is returned: `board facts` shows its sender `returned`, the successor, and what to do. The text stays on the board.
+- **Before giving the work out again, ask.** An agent that takes messages with `board listen` and does not mark them read may already have done the work.
+- **Keep the old entry**, and keep the member in the `address` lists of those who may still write to it. Without that, a sender is told only `not-granted`, not whom to write to. Keep the successor's entry too.
+- **The sender needs permission to write to the successor.**
+- **Chained retirement & faults.** If the successor is retired later, senders are given the last one in the chain. If a successor is not defined, the chain leads back to itself, or two tables disagree, the member is not retired and the forwarder's output says why.
+- **Undoing it.** Remove `retiredTo`, and the member can receive again. Returned messages stay returned. Send a refused message again without the `--id` it was refused under.
 
-## Upgrading & requirements
+### Reading an inbox
 
-- Requires **Node.js 24** or later.
-- Commands and forwarders of different versions do not share a board. Stop any forwarder you run under a supervisor or
-  in a terminal before upgrading, and start it again from the new build; a local forwarder started on demand exits by
-  itself after its idle lease.
-- A board written by a build before `v0.1.0` is not read by this one: start a new board folder or stream.
-- A NATS member credential issued before `v0.2.0` lacks the read of its own request slots and is refused `not-granted`:
-  reissue each member's credential with `board issue`.
+`board inbox --as run/reviewer --of run/critic --unread` lists what was sent to `run/critic` and is neither read nor returned. It includes messages that could not be delivered. Looking marks nothing as read. The reader can also open each message with `board show` and, if it may write to the sender, reply in the thread.
 
-## See also
+### Fault isolation
 
-- [Local & NATS Setup](local-and-nats.md) — configuration, leases, multi-user watchers, and NATS provisioning.
-- [Harnesses & Delivery](harnesses.md) — receivers, wake framing, and setup for Claude Code, pi, agy, and Codex.
-- [Recorder & Views](recorder-and-views.md) — read-only SQLite views and OTLP trace export.
+- **A mistake in one grants table affects only what it names.** A table that is not valid JSON or holds an unknown key or member ID grants nothing, while every other table stands.
+- A grant naming an undefined member grants nothing; the rest of its table stands.
+- A member given different `user`, `project`, `effort`, `role`, or `files` values in two tables is defined by neither.
+- The forwarder prints `{ "grants": { "faults": [...] } }` when a fault appears and when it clears, and affected members receive `not-granted` naming the faulty table.
+
+## What the board holds and cannot read
+
+A damaged message keeps its place: `board listen`, a session's wake, `board posts`, and `board inbox` report `{ "id", "unreadable" }` with a reason and continue to the next message. Asking for that message directly (`board show` or `--reply-to`) is refused `bad-record` for authorized readers, and answered as unknown for unauthorized ones.
+
+A member's command is refused `outbox-full` rather than fill its outbox past a bound. The forwarder drains up to a larger bound, oldest first, and passes over only an outbox above that.
+
+## Upgrading
+
+Commands and forwarders of different versions do not share a board. Stop any forwarder you run, under a supervisor or in a terminal, before upgrading and start it again from the new build; a forwarder that a command started ends by itself after its idle length.
+
+A board made by `v0.2.0` or earlier, local or on NATS, is not read by this build, nor is one another build made whose storage format (recorded in the board's `form` file) differs from this build's. A NATS board's forwarder refuses it (`bad-record`). A local board folder names its storage format in `form`, and every command and forwarder refuses one that names another format, or holds a board and names none (`bad-record`), before reading or writing anything in it.
+
+Start a new board when upgrading across forms:
+- **Local board:** use a new board folder.
+- **NATS board:** use a new account, provision a board in it, issue each member's credential under it (see [Local & NATS setup](local-and-nats.md)), and restart each member's `board keep` with the new credential.
+- **Recorder view:** a view in another form is refused (`bad-view`); remove it (along with its `-wal` and `-shm` files) and the recorder rebuilds it from the board.

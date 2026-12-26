@@ -7,24 +7,34 @@ import { credsAuthenticator } from '@nats-io/nats-core';
 import { createAccount, createOperator, createUser } from '@nats-io/nkeys';
 import { MAX_CONTROL_LINE_BYTES, MAX_PAYLOAD_BYTES } from '../../../../src/nats/layout.mjs';
 import { provisionBoard } from '../../../../src/nats/provision.mjs';
-import { startWatched } from '../run-board.mjs';
+import { isStopped, startWatched } from '../run-board.mjs';
+import { selfSignedCertificate } from '../../values/self-signed.mjs';
 import { after, eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
 
 const UNLIMITED = { conn: -1, subs: -1, data: -1, payload: -1, imports: -1, exports: -1, wildcards: true, leaf: -1, mem_storage: -1, disk_storage: -1, streams: -1, consumer: -1 };
 const seedOf = (key) => new TextDecoder().decode(key.getSeed());
 
 /**
+ * How long the server waits for a connection to prove its credential, in seconds: far longer than a
+ * loaded machine takes, so no case's connection is refused for the load. The server's own default is 2.
+ */
+const PROOF_WAIT_S = 300;
+
+/**
  * A NATS server of its own for one test, run by `nats-server` from the path, with one board account
  * on it (`account()` of `startedServer`). It gives that account's keys, and `pid`; `stop()` kills
  * the server by its process id and removes its folder; `pause()` stops the server's process and
- * resolves to a function that resumes it; `restart()` kills the server and starts it again on the
- * same port and store, as an operator's restart does.
+ * resolves, once the system shows it stopped, to a function that resumes it and resolves once the
+ * system shows it running again; `restart()` kills the server and starts it again on the
+ * same port and store, as an operator's restart does. With `tls`, it also takes encrypted
+ * connections, at the same address under `tls://`, and `ca` is the file of the authority its
+ * certificate is checked against.
  *
- * @param {{ provisioned?: boolean }} [options]
- * @returns {Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, pid: number, pause: Function, restart: Function, stop: Function }>}
+ * @param {{ provisioned?: boolean, tls?: boolean }} [options]
+ * @returns {Promise<{ url: string, ca?: string, account: string, signingSeed: string, operatorSeed: string, system: string, systemUserAllowed: (subjects: string[]) => Promise<string>, admin: string, pid: number, pause: Function, restart: Function, stop: Function }>}
  */
-export async function startNatsServer({ provisioned = true } = {}) {
-  const server = await startedServer();
+export async function startNatsServer({ provisioned = true, tls = false } = {}) {
+  const server = await startedServer({ tls });
   let board;
   try {
     board = await server.account({ provisioned });
@@ -34,6 +44,7 @@ export async function startNatsServer({ provisioned = true } = {}) {
   }
   return {
     ...board,
+    ca: server.ca,
     get pid() {
       return server.pid;
     },
@@ -50,19 +61,26 @@ export async function startNatsServer({ provisioned = true } = {}) {
  * stream, bucket or subject with another case's: the accounts' JetStream and subjects are kept apart
  * by the server.
  *
- * @returns {{ account: (options?: { provisioned?: boolean }) => Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, admin: string, stop: () => Promise<void> }> }}
- *   whose `stop()` leaves the file's server running
+ * @param {{ proofWait?: number, line?: number, pending?: number }} [options] how long the server waits for a
+ *   connection to prove its credential, in seconds, `PROOF_WAIT_S` by default; its `max_control_line`, in bytes, which
+ *   is what the board asks of an installation by default; and its `max_pending`, the most it keeps waiting for one
+ *   connection before it closes it, in bytes, the server's own by default and never less than a message may hold
+ * @returns {{ account: (options?: { provisioned?: boolean }) => Promise<{ url: string, account: string, signingSeed: string, operatorSeed: string, system: string, systemUserAllowed: (subjects: string[]) => Promise<string>, admin: string, stop: () => Promise<void> }>, url: () => Promise<string> }}
+ *   whose `stop()` leaves the file's server running; and `url()`, the server's address, for a case
+ *   that needs no account on it
  */
-export function natsServerPerFile() {
+export function natsServerPerFile(options) {
   let starting;
   after(async () => {
-    const started = await starting?.catch(() => undefined);
-    await started?.stop();
+    const server = await starting?.catch(() => undefined);
+    await server?.stop();
   });
+  const started = () => (starting ??= startedServer(options));
   return {
-    account: async (options) => {
-      const server = await (starting ??= startedServer());
-      return { ...(await server.account(options)), stop: async () => {} };
+    url: async () => (await started()).url,
+    account: async (accountOptions) => {
+      const server = await started();
+      return { ...(await server.account(accountOptions)), stop: async () => {} };
     },
   };
 }
@@ -74,29 +92,36 @@ export function natsServerPerFile() {
  * the server through its system account, and, unless `provisioned` is false, the board's stream and
  * buckets made in it; it resolves to the keys of an installation: the account's public key and a
  * signing key's seed, the operator's seed, and the credentials of a system-account user and of a
- * board-account user with no limits.
+ * board-account user with no limits; `systemUserAllowed(subjects)` makes the credential of a
+ * system-account user, named `narrowed`, that may publish to `subjects` alone.
  */
-async function startedServer() {
+async function startedServer({ proofWait = PROOF_WAIT_S, line = MAX_CONTROL_LINE_BYTES, pending, tls = false } = {}) {
   const folder = await mkdtemp(path.join(tmpdir(), 'board-nats-'));
   const [operator, system] = [createOperator(), createAccount()];
   const operatorJwt = await encodeOperator('board-test', operator, { system_account: system.getPublicKey() });
   const systemJwt = await encodeAccount('SYS', system, { limits: { conn: -1, subs: -1, data: -1, payload: -1, imports: -1, exports: -1, wildcards: true } }, { signer: operator });
   await writeFile(path.join(folder, 'operator.jwt'), operatorJwt);
+  const encrypted = tls ? await certificateIn(folder) : undefined;
   await writeFile(path.join(folder, 'server.conf'), [
     'listen: 127.0.0.1:-1',
+    `authorization: { timeout: ${proofWait} }`,
     `max_payload: ${MAX_PAYLOAD_BYTES}`,
-    `max_control_line: ${MAX_CONTROL_LINE_BYTES}`,
+    `max_control_line: ${line}`,
+    ...(pending === undefined ? [] : [`max_pending: ${pending}`]),
     `jetstream: { store_dir: ${JSON.stringify(path.join(folder, 'js'))} }`,
     `operator: ${JSON.stringify(path.join(folder, 'operator.jwt'))}`,
     `system_account: ${system.getPublicKey()}`,
     `resolver: { type: full, dir: ${JSON.stringify(path.join(folder, 'accounts'))} }`,
     `resolver_preload: { ${system.getPublicKey()}: ${JSON.stringify(systemJwt)} }`,
+    ...(encrypted === undefined ? [] : ['allow_non_tls: true', `tls: { cert_file: ${JSON.stringify(encrypted.cert)}, key_file: ${JSON.stringify(encrypted.key)} }`]),
   ].join('\n'));
   let server = await launched(folder);
   const url = server.url;
   const systemCredential = await credentialOf('system', system, system);
   let accounts = 0;
   return {
+    url,
+    ca: encrypted?.ca,
     get pid() {
       return server.started.pid;
     },
@@ -111,14 +136,20 @@ async function startedServer() {
         signingSeed: seedOf(signer),
         operatorSeed: seedOf(operator),
         system: systemCredential,
+        systemUserAllowed: (subjects) => credentialOf('narrowed', system, system, { pub: { allow: subjects } }),
         admin: await credentialOf('admin', account, signer),
       };
       if (provisioned) await provisionedAs(url, keys.admin);
       return keys;
     },
     pause: async () => {
-      server.started.kill('SIGSTOP');
-      return async () => { server.started.kill('SIGCONT'); };
+      const { started } = server;
+      started.kill('SIGSTOP');
+      await eventually(NO_CASE, () => isStopped(started.pid), Boolean, `nats-server ${started.pid} is stopped`);
+      return async () => {
+        started.kill('SIGCONT');
+        await eventually(NO_CASE, () => isStopped(started.pid), (stopped) => !stopped, `nats-server ${started.pid} runs again`);
+      };
     },
     restart: async () => {
       await killed(server.started);
@@ -134,9 +165,20 @@ async function startedServer() {
   };
 }
 
+/** Writes a certificate of the server's own, its key, and the authority it is checked against into `folder`, the authority in a file of its own, which a case may take away from the server's clients alone. */
+async function certificateIn(folder) {
+  const files = { cert: path.join(folder, 'server.crt'), key: path.join(folder, 'server.key'), ca: path.join(folder, 'authority.crt') };
+  const { cert, key } = selfSignedCertificate();
+  await Promise.all([writeFile(files.cert, cert), writeFile(files.key, key), writeFile(files.ca, cert)]);
+  return files;
+}
+
+/** A connection that stays unencrypted where the server offers encryption too, so it needs no authority to check the server against. */
+const connectedInTheClear = (url, credential) => connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(credential)), tls: null });
+
 /** Gives the server an account's JWT through its system account, as an operator pushes one to a full resolver. */
 async function givenToTheServer(url, systemCredential, accountJwt) {
-  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(systemCredential)) });
+  const nc = await connectedInTheClear(url, systemCredential);
   try {
     const answer = (await nc.request('$SYS.REQ.CLAIMS.UPDATE', accountJwt)).json();
     if (answer.error !== undefined) throw new Error(`the server did not take the account: ${answer.error.description}`);
@@ -159,17 +201,17 @@ async function killed(started) {
   await settles(NO_CASE, started.exited, `nats-server ${started.pid} exits on SIGKILL`);
 }
 
-/** A credential of a user of `account` with no limits on what it may do, signed by `signer`. */
-async function credentialOf(name, account, signer) {
+/** A credential of a user of `account` signed by `signer`, with no limits on what it may do unless `permissions` gives them. */
+async function credentialOf(name, account, signer, permissions = {}) {
   const user = createUser();
-  const jwt = await encodeUser(name, user, account, {}, { signer });
+  const jwt = await encodeUser(name, user, account, permissions, { signer });
   return new TextDecoder().decode(fmtCreds(jwt, user));
 }
 
 async function provisionedAs(url, credential) {
-  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(credential)) });
+  const nc = await connectedInTheClear(url, credential);
   try {
-    await provisionBoard(nc);
+    await provisionBoard(nc, url);
   } finally {
     await nc.close();
   }

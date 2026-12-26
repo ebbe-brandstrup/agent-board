@@ -20,3 +20,8 @@ test('text that cannot name a file, an argument and a JSON value alike is refuse
   }
   assert.equal(SessionId.parse('x'.repeat(128)).toString().length, 128);
 });
+
+test('session ids that differ are not deep-equal, and equal ones are, so a comparison of what holds them compares them', () => {
+  assert.notDeepStrictEqual(SessionId.parse('one'), SessionId.parse('other'));
+  assert.deepStrictEqual(SessionId.parse('one'), SessionId.parse('one'));
+});

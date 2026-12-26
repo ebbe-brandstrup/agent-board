@@ -1,4 +1,3 @@
-import { BoardId } from '../ids.mjs';
 import { answeredWalk } from '../walk.mjs';
 import { sleptUnlessStopped } from '../watch.mjs';
 import { ASKS, recorderWalk } from './recorder-walk.mjs';
@@ -9,7 +8,7 @@ import { openView } from './view.mjs';
  * trace receiver: a member that reads every record the board gives it, from the board's start, into
  * its view, and posts nothing. A pass reads the board through the port from where the view got to
  * until the board gives nothing more, applies the rows the records make, and, where there is a trace
- * receiver, sends the spans of the messages new to the view.
+ * receiver, sends the spans of the messages and facts new to the view.
  *
  * Without `watch` it makes one pass; with it, a pass every `watch` milliseconds until `signal`
  * aborts, saying each pass that recorded or sent something, and saying a pass the board could not
@@ -30,7 +29,8 @@ import { openView } from './view.mjs';
  *   connection holding it are made on
  * @returns {Promise<{ pass: { recorded: number, sent: number } } | { stopped: string }>}
  * @throws {BoardRefusal} `may-post` where the board takes a post from the member; `bad-view` for a
- *   file that is not a view, or another board's view; and
+ *   file that is not a view, another board's view, or a view of another form than this recorder
+ *   writes; and
  *   every refusal of a pass but `no-board` while watching. The abort of `signal` ending a wait once
  *   the view is open is a stop, not a failure.
  */
@@ -40,8 +40,6 @@ export async function recordBoard({ port, member, file, where, send, watch, emit
     return await answeredWalk(recorderWalk({ member, where, file, watching: watch !== undefined, sending: send !== undefined }), {
       [ASKS.mayPost]: () => port.mayPost(member),
       [ASKS.open]: async () => { opened.view = await openView(file, { clock, signal }); },
-      [ASKS.newest]: () => opened.view.newestOfEachSender(),
-      [ASKS.show]: ({ id }) => port.show(member, BoardId.parse(id)),
       [ASKS.say]: ({ line }) => emit(line),
       [ASKS.position]: () => opened.view.position(),
       [ASKS.records]: ({ after }) => port.records(member, { after }),

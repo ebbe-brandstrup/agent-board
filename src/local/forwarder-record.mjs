@@ -1,108 +1,102 @@
-import { stat } from 'node:fs/promises';
-import path from 'node:path';
 import { BoardRefusal } from '../refusal.mjs';
-import { claimAmong, forwarderRecord, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
-
-import { jsonNamesIn, removeIfPresent, textIfPresent, writeAtomically } from './files.mjs';
-import { underClaimLock } from './claim-lock.mjs';
-
-/** @typedef {{ holder: string, length: number, pid?: string }} ForwarderLease a forwarder's token, how long its record stays live, and the id of its process */
-
-export { forwarderRecord, hasLiveForwarder, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
+import { forwarderRecord, inheritedFrom, isLive, parseForwarderRecord, releasedRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
+import { writerInBoard } from './board-folders.mjs';
+import { isPresent } from './files.mjs';
+import { commitOwnedRecord, readWholeOwnedRecord } from './owned-record.mjs';
 
 /**
- * @param {string} folder the board's forwarders folder
- * @returns {Promise<ForwarderRecord[]>} the record of each forwarder that has one there; a file that
- *   is not a record is no forwarder's
+ * @typedef {{ holder: string, length: number, pid?: string, identity?: { host: string, startedAt: string },
+ *   predecessors?: import('../forwarder/liveness.mjs').ForwarderProcess[], checked?: number }} ForwarderLease
+ *   a forwarder's token, how long its record stays live, the id of its process, and the host it runs
+ *   on with the start time that host reports for it; and what it carries: the earlier holders that may
+ *   still hold the record, and the commit whose views it checked last. The
+ *   forwarder changes these,
+ *   and each commit of its lease writes them as they then are.
  */
-export async function readForwarderRecords(folder) {
-  const records = await Promise.all((await jsonNamesIn(folder)).map((name) => recordIn(path.join(folder, name))));
-  return records.filter((record) => record !== undefined);
+
+export { forwarderRecord, isLive, parseForwarderRecord, serialiseForwarderRecord } from '../forwarder/liveness.mjs';
+
+/**
+ * The local board's forwarder lease: one record (`liveness.mjs`'s `ForwarderRecord`) in the board's
+ * forwarders folder, kept as `owned-record.mjs` keeps a record, written by the board's owner and read
+ * by every process. A claim, a renewal and a release are each a commit on the version last read or
+ * last landed, so of claims made at once on one version one lands, and a holder whose lease another
+ * claimed since its last renewal finds its version passed over. Nothing a claim, a renewal or a
+ * release does holds anything another process waits on, so a forwarder stopped at any point of one
+ * holds back no other forwarder: its lease lapses, and the next claim takes it.
+ */
+
+/**
+ * @param {ReturnType<typeof import('./board-folder.mjs').boardFolder>} folder the board's folder
+ * @returns {Promise<import('../forwarder/liveness.mjs').ForwarderRecord | undefined>} the lease,
+ *   live or lapsed; undefined where none was ever claimed, or the place holds text that is no lease
+ * @throws {BoardRefusal} `bad-record`, naming the lease's place, where it holds no whole version or
+ *   this process may not read it: the board's own record, which every process may read, is damaged
+ *   then, and is not taken for no forwarder
+ */
+export async function readForwarderLease(folder) {
+  return recordOrNone((await leaseRead(folder.forwarderLease)).text);
+}
+
+function leaseRead(place) {
+  const refused = (what) => new BoardRefusal('bad-record', `the board's forwarder lease cannot be read: ${what}`);
+  return readWholeOwnedRecord(place, { damaged: refused, unreadable: refused });
 }
 
 /**
- * Starts a forwarder's hold on the board: refuses while another forwarder's record is live, removes
- * the lapsed records it finds, and writes the forwarder's own, all while holding the claim lock, so
- * of forwarders that start at once one holds the board and the others are refused.
+ * Claims the board's forwarder lease for a forwarder: refused while another's lease is live,
+ * otherwise committed on the version read, and read and judged again where another commit landed
+ * first.
  *
- * @param {string} folder the board's forwarders folder, which is there (`makeBoard`)
- * @param {ForwarderLease} lease the starting forwarder's
- * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock
- *   the wait for the claim lock runs on, and the signal that ends it
- * @throws {BoardRefusal} `forwarder-running` while another forwarder's record is live, and nothing
- *   is written; an `AbortError` once `signal` aborts while the claim lock is waited for
+ * @param {ReturnType<typeof import('./board-folder.mjs').boardFolder>} folder the board's folder,
+ *   whose forwarders folder is there (`makeBoard`)
+ * @param {ForwarderLease} lease the claiming forwarder's
+ * @param {{ clock: import('../system-clock.mjs').Clock }} options the clock the lease is stamped on
+ * @returns {Promise<{ renew: () => Promise<void>, release: (failed?: string) => Promise<void> }>} the claim held.
+ *   The claim sets on `lease` what it takes over from the lease it read (`inheritedFrom`), so the
+ *   claim's own commit already carries it. `renew` commits the lease again on the version this
+ *   forwarder last landed, refused `forwarder-running` where that version was passed over, as by a
+ *   successor's claim, and `no-board` where the lease's place is not there, as where the board folder
+ *   was removed, writing nothing and making no folder; `release` commits the lease released, with why
+ *   the run ended where a failure ended it (`failed`), where it is still this forwarder's and its place
+ *   is there, likewise making no folder
+ * @throws {BoardRefusal} `forwarder-running` while another forwarder's lease is live, writing
+ *   nothing; `bad-record` as `readForwarderLease` refuses
  */
-export async function takeForwarderRecord(folder, lease, { clock, signal }) {
-  await underClaimLock(folder, { clock, signal }, async () => {
-    await removeLapsedWhereNoOtherIsLive(folder, lease, clock);
-    await writeAtomically(fileOf(folder, lease.holder), recordText(lease, clock), clock.now);
-  });
+export async function takeForwarderLease(folder, lease, { clock }) {
+  const place = folder.forwarderLease;
+  const writer = writerInBoard(folder.root, folder.forwarders);
+  const commit = (version, record) => commitOwnedRecord(writer, place, version, serialiseForwarderRecord(record), clock.now);
+  const stamped = () => forwarderRecord(lease.holder, clock.now(), lease.length, lease.pid, lease);
+  const takingOver = (version, read) => {
+    Object.assign(lease, inheritedFrom(read));
+    return commit(version, stamped());
+  };
+  let landed = await claimed(place, takingOver, clock);
+  return {
+    renew: async () => {
+      if (!(await isPresent(place))) throw goneRefusal(folder.forwarders);
+      if (!(await commit(landed, stamped()))) throw runningRefusal(folder.forwarders);
+      landed += 1;
+    },
+    release: async (failed) => {
+      if (!(await isPresent(place))) return;
+      if (await commit(landed, releasedRecord(stamped(), clock.now(), failed))) landed += 1;
+    },
+  };
 }
 
-/**
- * Writes a running forwarder's own record again, which renews it, while holding the claim lock and
- * where no other forwarder's record is live, removing the lapsed records it finds. It renews only a
- * record that is there: it makes no folder, so a forwarder whose board folder was removed, or whose
- * record was removed while it ran, does not make the board again, and ends.
- *
- * @param {string} folder the board's forwarders folder
- * @param {ForwarderLease} lease the forwarder's
- * @param {{ clock: import('../system-clock.mjs').Clock, signal?: AbortSignal }} options the clock
- *   the wait for the claim lock runs on, and the signal that ends it
- * @throws {BoardRefusal} `forwarder-running` where another forwarder's record is live, which has
- *   taken over from this one; `no-board` where the forwarder's own record, or the forwarders folder
- *   holding it, is not there; and in either case nothing is written. An `AbortError` once `signal`
- *   aborts while the claim lock is waited for
- */
-export async function renewForwarderRecord(folder, lease, { clock, signal }) {
-  if (!(await isThere(folder))) throw goneRefusal(folder);
-  await underClaimLock(folder, { clock, signal }, async () => {
-    await removeLapsedWhereNoOtherIsLive(folder, lease, clock);
-    if (!(await isThere(fileOf(folder, lease.holder)))) throw goneRefusal(folder);
-    await writeAtomically(fileOf(folder, lease.holder), recordText(lease, clock), clock.now);
-  });
-}
-
-/** Removes the other forwarders' records, all lapsed, where none of them is live; run holding the claim lock. */
-async function removeLapsedWhereNoOtherIsLive(folder, lease, clock) {
-  const claim = claimAmong(await readForwarderRecords(folder), lease.holder, clock.now());
-  if (claim.refused) throw runningRefusal(folder);
-  for (const holder of claim.lapsed) await removeIfPresent(fileOf(folder, holder));
-}
-
-async function isThere(file) {
-  try {
-    await stat(file);
-    return true;
-  } catch (error) {
-    if (error?.code === 'ENOENT') return false;
-    throw error;
+/** The version the claim landed as, once a commit on the version read, given the lease read, lands with no live lease read. */
+async function claimed(place, commitOn, clock) {
+  for (;;) {
+    const { text, version } = await leaseRead(place);
+    const read = recordOrNone(text);
+    if (isLive(read, clock.now())) throw runningRefusal(place);
+    if (await commitOn(version, read)) return version + 1;
   }
 }
 
-/** Removes a stopping forwarder's own record. */
-export async function releaseForwarderRecord(folder, holder) {
-  await removeIfPresent(fileOf(folder, holder));
-}
-
-function recordText({ holder, length, pid }, clock) {
-  return serialiseForwarderRecord(forwarderRecord(holder, clock.now(), length, pid));
-}
-
-function runningRefusal(folder) {
-  return new BoardRefusal('forwarder-running', `a forwarder already runs for this board; its record in ${folder} is live`);
-}
-
-function goneRefusal(folder) {
-  return new BoardRefusal('no-board', `this forwarder's record in ${folder} is not there, as where the board folder was removed, so it ends rather than make the board again`);
-}
-
-function fileOf(folder, holder) {
-  return path.join(folder, `${holder}.json`);
-}
-
-async function recordIn(file) {
-  const text = await textIfPresent(file);
+function recordOrNone(text) {
   if (text === undefined) return undefined;
   try {
     return parseForwarderRecord(text);
@@ -110,4 +104,12 @@ async function recordIn(file) {
     if (error instanceof BoardRefusal) return undefined;
     throw error;
   }
+}
+
+function runningRefusal(where) {
+  return new BoardRefusal('forwarder-running', `a forwarder already runs for this board; its lease in ${where} is live`);
+}
+
+function goneRefusal(where) {
+  return new BoardRefusal('no-board', `this forwarder's lease in ${where} is not there, as where the board folder was removed, so it ends rather than make the board again`);
 }

@@ -1,5 +1,7 @@
 import { BoardId } from '../../../../src/ids.mjs';
 import { MemberId } from '../../../../src/member-id.mjs';
+import { applyBaseline } from '../../../../src/member-events.mjs';
+import { armedReceiverOf } from '../../../../src/member-record.mjs';
 import { framed } from '../../../../src/receiver/frame.mjs';
 import { ASKS, RECEIVER_WALK, receiverWalk } from '../../../../src/receiver/receiver-walk.mjs';
 import { SessionId } from '../../../../src/session-id.mjs';
@@ -15,8 +17,14 @@ export const [RECEIVER, NEWER] = ['01JDQ0000000000000000R0001', '01JDQ0000000000
 /** The interval the cases' receivers keep between wakes unless a case gives its own. */
 export const INTERVAL = 1000;
 
-/** The presence lease the cases' receivers keep their heartbeat on, unless a case gives its own. */
+/** The presence lease the cases' receivers keep their waiter lease on, unless a case gives its own. */
 export const PRESENCE_MS = 30_000;
+
+/** The bound the cases' receivers watch their harness process for once asked to stop, unless a case gives its own. */
+export const HARNESS_END_MS = 1000;
+
+/** The harness process the cases' receivers serve, unless a case gives its own. */
+export const HARNESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1765000000.000001' });
 
 /**
  * More asks than any case's walk needs. A receiver's walk answered without a timer would, asking
@@ -64,8 +72,8 @@ export const frameFor = (message, maxBytes) => framed(message, { reader: critic,
 const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
 
 /**
- * One receiver's walk (`receiverWalk`) for the critic's `session`, with `INTERVAL` between wakes and
- * `PRESENCE_MS` of presence unless `input` says otherwise, its asks answered from values.
+ * One receiver's walk (`receiverWalk`) for the critic's `session`, with `INTERVAL` between wakes,
+ * `PRESENCE_MS` of presence and `HARNESS_END_MS` of watch for its harness's end unless `input` says otherwise, its asks answered from values.
  *
  * The time starts at 0 and moves only by a sleep and by a look that finds nothing, each by its
  * length. A look gives the oldest of `unread` on the board by then, a message with an `arrivesAt`
@@ -78,8 +86,11 @@ const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
  * for. `process` answers whether the receiver is stopped or its session has ended, running by
  * default; `armed`, the member's armed receiver, `RECEIVER` by default; `lastWake`, the member's last
  * wake, none by default; `commit`, whether a wake is committed, as it is by default; `facts`, a
- * message's facts, unread by default; `run`, a command's status, 0 by default; `heartbeat`, nothing.
- * A function that throws is a failed answer; `next` replaces the looks for a case whose look fails.
+ * message's facts, unread by default; `run`, a command's status, 0 by default; `harnessProcess`, the
+ * harness process the session runs in, `HARNESS` by default; `presence`, the member's presence as the
+ * board's `present` answers it, not present by default; `record`, `release` and `serving`, nothing. A
+ * release gives its messages back to the looks. A function that throws is a failed answer; `next`
+ * replaces the looks for a case whose look fails.
  *
  * Every ask but the time's is logged in `asks`, with the `time` it was made at. A walk that asks more
  * than `MOST_ASKS` times fails.
@@ -88,7 +99,7 @@ const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
  */
 export async function walked(input, observations = {}, asks = []) {
   const { unread = [], process = () => RUNNING, armed = () => RECEIVER, lastWake = () => undefined, commit = () => true } = observations;
-  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), heartbeat = () => {}, next } = observations;
+  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), harnessProcess = () => HARNESS, presence = () => ({ present: false }), record = () => {}, release = () => {}, superseded = () => false, next } = observations;
   const handed = new Set();
   const seen = { time: 0, looks: 0, commits: 0 };
   const waiting = (except = []) => unread.filter(({ id, arrivesAt = 0 }) => arrivesAt <= seen.time && !handed.has(id.toString()) && !except.map(String).includes(id.toString()));
@@ -100,11 +111,13 @@ export async function walked(input, observations = {}, asks = []) {
   const answers = {
     [ASKS.process]: process,
     [ASKS.time]: () => seen.time,
-    [ASKS.arm]: () => {},
+    [ASKS.harnessProcess]: harnessProcess,
     [ASKS.armed]: armed,
+    [ASKS.presence]: presence,
+    [ASKS.record]: record,
     [ASKS.startRun]: () => {},
+    [ASKS.superseded]: superseded,
     [ASKS.lastWake]: lastWake,
-    [ASKS.heartbeat]: heartbeat,
     [ASKS.wait]: ({ ms }) => { seen.time += ms; },
     [ASKS.next]: (ask) => {
       seen.looks += 1;
@@ -118,7 +131,13 @@ export async function walked(input, observations = {}, asks = []) {
       return committed;
     },
     [ASKS.facts]: facts,
+    [ASKS.release]: (ask) => {
+      release(ask, seen);
+      for (const id of ask.ids) handed.delete(id);
+    },
     [ASKS.run]: run,
+    [ASKS.serving]: () => {},
+    [ASKS.keptReads]: () => {},
   };
   const counted = askBound();
   const logged = Object.fromEntries(Object.entries(answers).map(([kind, answer]) => [kind, (ask) => {
@@ -126,11 +145,43 @@ export async function walked(input, observations = {}, asks = []) {
     if (kind !== ASKS.time) asks.push({ ...ask, time: seen.time });
     return answer(ask, seen);
   }]));
-  return answeredWalk(receiverWalk({ member: critic, session, interval: INTERVAL, presence: PRESENCE_MS, receiver: RECEIVER, ...input }), logged, RECEIVER_WALK);
+  return answeredWalk(receiverWalk({ member: critic, session, interval: INTERVAL, presence: PRESENCE_MS, harnessEnd: HARNESS_END_MS, receiver: RECEIVER, ...input }), logged, RECEIVER_WALK);
 }
 
-/** The kinds of the asks in `asks`, in order, but the process's and the armed receiver's: the board's writes and looks, and the waits. */
-export const boardAsks = (asks) => asks.map(({ ask }) => ask).filter((ask) => ask !== ASKS.process && ask !== ASKS.armed);
+/**
+ * The kinds of the asks in `asks`, in order, but the process's, its harness process's, the armed
+ * receiver's and the telling of whoever started it: the board's writes and looks, and the waits.
+ */
+export const boardAsks = (asks) => asks.map(({ ask }) => ask).filter((ask) => ![ASKS.process, ASKS.harnessProcess, ASKS.armed, ASKS.serving, ASKS.keptReads].includes(ask));
 
-/** The withdrawals of presence in `asks`: heartbeats of no lease. */
-export const withdrawals = (asks) => asks.filter(({ ask, lease }) => ask === ASKS.heartbeat && lease === 0);
+/** The events the walk recorded on the member's record, in order, each with the time it was asked at. */
+export const recorded = (asks) => asks.filter(({ ask }) => ask === ASKS.record).map(({ event, time }) => ({ ...event, time }));
+
+/** The kinds of the events the walk recorded on the member's record, in order. */
+export const recordedKinds = (asks) => recorded(asks).map(({ kind }) => kind);
+
+/** Where a walk's time, which starts at 0, lies since the epoch, as a member's record holds a time. */
+export const SINCE_EPOCH = 1_700_000_000_000;
+
+/** An event a walk records, with its times as the member's record holds them: since the epoch. */
+export const onTheBoard = ({ time: _time, at, until, ...event }) => ({ ...event, at: SINCE_EPOCH + at, ...(until === undefined ? {} : { until: SINCE_EPOCH + until }) });
+
+/**
+ * The member's record as the board keeps it, for a walk's `armed` and `record` observations: each
+ * event recorded is applied by the record's own rules (`applyBaseline`), and the armed receiver is
+ * the record's waiter. `arm(event)` records an event of another writer, such as a newer receiver's
+ * arming, its times on the walk's clock; `current()` is the record now.
+ */
+export function keptRecord() {
+  let record;
+  const apply = (event) => {
+    record = applyBaseline(record, onTheBoard(event)) ?? record;
+    return record;
+  };
+  return {
+    armed: () => armedReceiverOf(record),
+    record: ({ event }) => apply(event),
+    arm: apply,
+    current: () => record,
+  };
+}

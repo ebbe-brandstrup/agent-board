@@ -77,6 +77,17 @@ test('requests written at once never make an outbox hold more than the bound, ev
   assert.equal(entries.length, MAX_OUTBOX_ENTRIES - 4 + answers.filter((answer) => answer === 'placed').length);
 });
 
+test('requests written at once into an outbox with room for each of them counted twice, under its temporary and under its name, are each placed', async () => {
+  const { own, outbox } = await boardsOutbox();
+  const writers = 8;
+  const room = 2 * writers;
+  for (let index = 0; index < MAX_OUTBOX_ENTRIES - room; index += 1) await writeFile(path.join(outbox, requestName(index)), '{}');
+  const openFolder = countsReleasedTogether(writers);
+  const answers = await Promise.all(Array.from({ length: writers }, (_, index) => written(own, `at-once-${index}.json`, openFolder)));
+  assert.deepEqual(answers, Array.from({ length: writers }, () => 'placed'));
+  assert.equal((await readdir(outbox)).length, MAX_OUTBOX_ENTRIES - room + writers);
+});
+
 /** Opens a folder only once `writers` callers have asked to, so that every count starts together. */
 function countsReleasedTogether(writers) {
   let waiting = 0;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { framedIds, RENEWAL_NOTE, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
 import { ASKS, pauseBefore, WAIT_SLICE_MS } from '../src/receiver/receiver-walk.mjs';
-import { frameFor, INTERVAL, messageSaying, PRESENCE_MS, session, walked } from './support/values/receiver/walked.mjs';
+import { frameFor, HARNESS, INTERVAL, messageSaying, PRESENCE_MS, recorded, session, walked } from './support/values/receiver/walked.mjs';
 
 const renewed = (stream, status) => ({ handedOver: [], failed: [], ended: 'renewed', exit: { stream, status, text: RENEWAL_NOTE } });
 const commits = (asks) => asks.filter(({ ask }) => ask === ASKS.commit);
@@ -27,6 +27,16 @@ test("a receiver at its row's longest wait commits a wake of no message and hand
   }
 });
 
+test("a receiver counts its row's longest wait from its start, before it reads its harness process and arms, as the harness counts the hook's time from the hook's start", async () => {
+  const slowToReadItsHarness = (_ask, seen) => {
+    seen.time += 4000;
+    return HARNESS;
+  };
+  const asks = [];
+  assert.deepEqual(await walked({ harness: claudeWaitingAtMost(5000) }, { harnessProcess: slowToReadItsHarness }, asks), renewed('stderr', 2));
+  assert.deepEqual(wakesAt(asks), [5000]);
+});
+
 test("a timeout before the row's longest wait ends the receiver quietly, waking nothing, whatever its row", async () => {
   for (const harness of [claudeWaitingAtMost(5000), HARNESS_ROWS.pi, HARNESS_ROWS.codex]) {
     const asks = [];
@@ -47,7 +57,7 @@ test('a renewal is not held back by the interval, and leaves the message the int
   assert.deepEqual(commits(asks).map(({ at, ids }) => [at, ids]), [[500, []]]);
 });
 
-test("one wake holds the oldest unread messages that fit within its row's bound, hands each to the session's run, and says how many more wait, leaving those not handed on the board", async () => {
+test("CAP2 one wake holds the oldest unread messages that fit within its row's bound, hands each to the session's run, and says how many more wait, leaving those not handed on the board", async () => {
   const { messages, harness } = backlogOf(10, 3);
   const asks = [];
   const outcome = await walked({ harness }, { unread: messages }, asks);
@@ -69,13 +79,13 @@ test('a backlog larger than a wake holds reaches the session in as many wakes as
   assert.ok(at.length === wakes.length && at.slice(1).every((each, index) => each - at[index] >= INTERVAL), JSON.stringify(at));
 });
 
-test('a receiver does not wake its session before the interval since its last wake has passed, whichever receiver made it, and keeps its heartbeat meanwhile', async () => {
+test('a receiver does not wake its session before the interval since its last wake has passed, whichever receiver made it, and keeps its waiter lease renewed meanwhile', async () => {
   const message = messageSaying('arrived just after a wake');
   const interval = 3 * PRESENCE_MS;
   const asks = [];
   const outcome = await walked({ harness: HARNESS_ROWS.claude, interval }, { unread: [message], lastWake: () => 0 }, asks);
   assert.deepEqual([outcome.handedOver, wakesAt(asks)], [[message.id.toString()], [interval]]);
-  const beats = asks.filter(({ ask, lease }) => ask === ASKS.heartbeat && lease > 0).map(({ time }) => time);
+  const beats = recorded(asks).filter(({ kind }) => ['waiter-armed', 'renewed'].includes(kind)).map(({ at }) => at);
   assert.ok(beats.length >= 3 && beats.slice(1).every((at, index) => at - beats[index] < PRESENCE_MS), JSON.stringify(beats));
 });
 
@@ -98,7 +108,7 @@ test('a last wake recorded later than now holds a wake back for one interval at 
   assert.deepEqual(wakesAt(asks), [INTERVAL]);
 });
 
-test('messages arriving one after another within an interval reach the session in one wake', async () => {
+test('CAP2 messages arriving one after another within an interval reach the session in one wake', async () => {
   const first = messageSaying('the first');
   const flood = Array.from({ length: 10 }, (_, index) => ({ ...messageSaying(`flood ${index}`), arrivesAt: 100 * (index + 1) }));
   const asks = [];
@@ -108,21 +118,35 @@ test('messages arriving one after another within an interval reach the session i
   assert.equal(outcome.handedOver.length, 11);
 });
 
-test('a receiver the interval lets wake looks for a slice at most, and no later than its deadline or its next heartbeat', () => {
+test('a receiver the interval lets wake looks for a slice at most, and no later than its deadline or the next renewal of its waiter lease', () => {
   const now = 10_030;
   const far = now + 10 * WAIT_SLICE_MS;
-  const looking = (times) => pauseBefore({ now, deadline: far, heartbeatDue: far, wakeFrom: now, ...times });
+  const looking = (times) => pauseBefore({ now, deadline: far, renewalDue: far, wakeFrom: now, ...times });
   assert.deepEqual(looking({}), { look: WAIT_SLICE_MS });
   assert.deepEqual(looking({ deadline: now + 130 }), { look: 130 });
-  assert.deepEqual(looking({ heartbeatDue: now + 70 }), { look: 70 });
+  assert.deepEqual(looking({ renewalDue: now + 70 }), { look: 70 });
 });
 
-test('a receiver the interval holds back sleeps until the wake is allowed, a slice at most, and no later than its deadline or its next heartbeat', () => {
+test('a receiver the interval holds back sleeps until the wake is allowed, a slice at most, and no later than its deadline or the next renewal of its waiter lease', () => {
   const now = 10_030;
   const far = now + 10 * WAIT_SLICE_MS;
-  const sleeping = (times) => pauseBefore({ now, deadline: far, heartbeatDue: far, wakeFrom: far, ...times });
+  const sleeping = (times) => pauseBefore({ now, deadline: far, renewalDue: far, wakeFrom: far, ...times });
   assert.deepEqual(sleeping({ wakeFrom: now + 210 }), { sleep: 210 });
   assert.deepEqual(sleeping({}), { sleep: WAIT_SLICE_MS });
   assert.deepEqual(sleeping({ deadline: now + 130 }), { sleep: 130 });
-  assert.deepEqual(sleeping({ heartbeatDue: now + 70 }), { sleep: 70 });
+  assert.deepEqual(sleeping({ renewalDue: now + 70 }), { sleep: 70 });
+});
+
+test('a receiver whose renewal or deadline has already passed waits no time, never a negative one', () => {
+  const now = 10_030;
+  assert.deepEqual([pauseBefore({ now, deadline: now + 1000, renewalDue: now - 40, wakeFrom: now + 500 }), pauseBefore({ now, deadline: now - 40, renewalDue: now + 1000, wakeFrom: now })], [{ sleep: 0 }, { look: 0 }]);
+});
+
+test('A54 a message returned after it was gathered is left out of the wake', async () => {
+  const [returnedMeanwhile, next] = [messageSaying('returned as this receiver gathered it'), messageSaying('next')];
+  const facts = ({ id }) => (id.equals(returnedMeanwhile.id) ? { delivered: 'then', returned: { at: 'later' } } : { delivered: 'then', undeliverable: { at: 'later' } });
+  const asks = [];
+  const outcome = await walked({ harness: HARNESS_ROWS.claude }, { unread: [returnedMeanwhile, next], facts }, asks);
+  assert.deepEqual([outcome.handedOver, outcome.exit.text], [[next.id.toString()], wakeText([frameFor(next)], 0)]);
+  assert.deepEqual(commits(asks).map(({ ids }) => ids), [[returnedMeanwhile, next].map(({ id }) => id.toString())]);
 });

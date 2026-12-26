@@ -1,6 +1,6 @@
-import { mayPost, mayPostAny, mayRead, refuseUnlessDefined } from '../grants.mjs';
+import { mayPostAny, mayRead, mayReadInbox, refuseUnlessDefined } from '../grants.mjs';
 import { MemberId } from '../member-id.mjs';
-import { BUCKETS, REQUESTS, SLOTS, STREAM } from './layout.mjs';
+import { BUCKETS, REQUESTS, SLOTS, STREAM, THREADS } from './layout.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 const API = '$JS.API';
@@ -10,20 +10,23 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  * The grants as one NATS user's permissions: what the server lets a member's credential publish and
  * subscribe to, closed by default.
  *
- * - **It writes only requests**, to its own slots, each named, and its own keys: its presence, armed
- *   receiver, wake record and unread entries. Every record of the board is the
- *   forwarder's to write.
- * - **It reads under its grants**, by direct get by subject: the records of messages to it, and of
- *   messages from itself and from each member it may read; the refusals of its own requests; and the
- *   forwarders' records. It may not ask for a stream's or a consumer's information beyond its own
- *   consumers', so it learns no subject, id or entry beyond those. The
- *   stream sequences the server reports with what it reads and writes still show how much the board
- *   holds and when it grew, which the owner accepts (TECH_DEBT).
- * - **It lists** the posts from itself and from each member it may read; a member whose grants let
- *   it post to no one, as a recorder's do, lists every filter it may get, facts and posts to it
- *   included, which is what the board's `records` reads. Each listing permission names one view and
- *   one filter, so carrying them only for that member keeps every other reader's credential as
- *   small as its posts' listings make it.
+ * - **It writes only requests**, to its own slots, each named, and its own keys: its record, wake
+ *   record, turn record and unread entries. Every record of the board is the forwarder's to write.
+ * - **It reads under its grants**, by direct get by subject: the records of messages to it and to each
+ *   member whose inbox it may read, and of messages from itself and from each member it may read; the
+ *   refusals of its own requests; the list of whom it may address, published for it alone; which members
+ *   are retired and to whom; and the forwarders' records. It may not ask for a stream's or a
+ *   consumer's information beyond its own consumers', so it learns no subject, id or entry beyond
+ *   those. The stream sequences the server reports with what it reads and writes still show how much
+ *   the board holds and when it grew, which the owner accepts (TECH_DEBT).
+ * - **It lists** the posts from itself and from each member it may read, and the posts and the unread
+ *   entries of its own inbox and of each it may read; a member whose grants let it post to no one, as
+ *   a recorder's do, lists the facts it may get as well, and gets the board's first record, which the
+ *   board's `records` reads. Each listing permission names one view and one filter, so carrying the
+ *   facts' only for that member keeps every other reader's credential shorter.
+ * - **It reads and lists its own entries of threads**, published for it alone, and lists which posts
+ *   to it and from it were ever in a thread, whatever the thread, which tells it of no post but its
+ *   own.
  * - Its **listener** is the one durable consumer named for it (`SUBJECTS.listener`), on the posts to
  *   it, and its listings and follows use the consumers named for it (`SUBJECTS.views`), each on a
  *   filter it may read; no other member's permissions admit any of those names, so none is secret.
@@ -38,49 +41,94 @@ const DIRECT = `${API}.DIRECT.GET.${STREAM}.`;
  */
 export function permissionsFor(grants, member) {
   refuseUnlessDefined(grants, member);
-  const defined = [...grants.members.keys()].map((id) => MemberId.parse(id));
   const key = SUBJECTS.memberKey(member);
-  const lengths = (members) => [...new Set(members.map((one) => one.segments.length))].sort((a, b) => a - b);
-  const readable = defined.filter((from) => mayRead(grants, member, from));
-  const addressedBy = (from) => lengths(defined.filter((to) => mayPost(grants, from, to)));
-  const postsFrom = readable.flatMap((from) => addressedBy(from).map((length) => SUBJECTS.postsFrom(from, length)));
-  const factsFrom = readable.flatMap((from) => addressedBy(from).map((length) => SUBJECTS.factsFrom(from, length)));
+  const sources = sourcesRead(grants, member);
+  const inboxes = inboxesRead(grants, member);
+  const posts = [...inboxes.map(SUBJECTS.postsTo), ...sources.map(SUBJECTS.postsFrom)];
+  const facts = [...inboxes.map(SUBJECTS.factsTo), ...sources.map(SUBJECTS.factsFrom)];
   const listener = SUBJECTS.listener(member);
   const views = SUBJECTS.views(member);
-  const ownKeys = (bucket) => `$KV.${bucket}.${key}.=.>`;
-  const records = [SUBJECTS.postsTo(member), SUBJECTS.factsTo(member), ...postsFrom, ...factsFrom];
-  const listed = mayPostAny(grants, member) ? postsFrom : records;
+  const ownUnread = unreadIn(member);
+  const readsRecords = !mayPostAny(grants, member);
+  const listed = readsRecords ? [...posts, ...facts] : posts;
+  const ofThreads = SUBJECTS.threadEntriesOf(member);
   const listings = [
-    ...listed.map((filter) => [STREAM, filter]),
-    [`KV_${BUCKETS.unread}`, ownKeys(BUCKETS.unread)],
-    [`KV_${BUCKETS.receivers}`, `$KV.${BUCKETS.receivers}.${key}`],
+    ...[...listed, ...SUBJECTS.ofMemberInThread('*', member)].map((filter) => [STREAM, filter]),
+    [THREADS, ofThreads],
+    ...inboxes.map((whose) => [`KV_${BUCKETS.unread}`, unreadIn(whose)]),
+    [`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`],
     [`KV_${BUCKETS.wakes}`, `$KV.${BUCKETS.wakes}.${key}`],
+    [`KV_${BUCKETS.turns}`, `$KV.${BUCKETS.turns}.${key}`],
   ];
   const allow = [
     ...Array.from({ length: SLOTS }, (_, slot) => SUBJECTS.request(member, slot)),
     `$KV.${BUCKETS.presence}.${key}`,
-    `$KV.${BUCKETS.receivers}.${key}`,
     `$KV.${BUCKETS.wakes}.${key}`,
-    `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`,
-    ...[...records, SUBJECTS.refusalsOf(member)].map((filter) => `${DIRECT}${filter}`),
-    ...listings.flatMap(([stream, filter]) => views.map((view) => `${API}.CONSUMER.CREATE.${stream}.${view}.${filter}`)),
+    `$KV.${BUCKETS.turns}.${key}`,
+    ownUnread,
+    ...[...posts, ...facts, SUBJECTS.refusalsOf(member), SUBJECTS.doneOf(member), ...(readsRecords ? [SUBJECTS.form] : [])].map((filter) => `${DIRECT}${filter}`),
+    ...listings.flatMap(([stream, filter]) => views.map((view) => creating(stream, view, filter))),
     ...[...new Set(listings.map(([stream]) => stream))].flatMap((stream) => views.flatMap((view) => [`${API}.CONSUMER.INFO.${stream}.${view}`, `${API}.CONSUMER.DELETE.${stream}.${view}`])),
-    `${API}.CONSUMER.CREATE.${STREAM}.${listener}.${SUBJECTS.postsTo(member)}`,
+    creating(STREAM, listener, SUBJECTS.postsTo(member)),
     `${API}.CONSUMER.MSG.NEXT.${STREAM}.${listener}`,
     `$JS.ACK.${STREAM}.${listener}.>`,
     `${API}.DIRECT.GET.${REQUESTS}.${SUBJECTS.requestsOf(member)}`,
+    `${API}.DIRECT.GET.${THREADS}.${ofThreads}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
-    `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownKeys(BUCKETS.unread)}`,
+    `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownUnread}`,
+    `${API}.DIRECT.GET.KV_${BUCKETS.addressable}.$KV.${BUCKETS.addressable}.${key}`,
+    `${API}.DIRECT.GET.KV_${BUCKETS.retired}.>`,
   ];
   return { pub: { allow }, sub: { allow: [`${SUBJECTS.inboxPrefix(member)}.>`] } };
 }
 
+/** The permission to make the consumer `name` on `filter` in `stream`. */
+function creating(stream, name, filter) {
+  return `${API}.CONSUMER.CREATE.${stream}.${name}.${filter}`;
+}
+
+/** The filter of a member's unread entries, as the bucket's stream has them. */
+function unreadIn(member) {
+  return `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(member)}`;
+}
+
+/** The members whose sent messages a member may read, itself among them. */
+function sourcesRead(grants, member) {
+  return definedMembers(grants).filter((from) => mayRead(grants, member, from));
+}
+
+/** The members whose inboxes a member may read, itself first, so a message to it is found as its own. */
+function inboxesRead(grants, member) {
+  return [member, ...definedMembers(grants).filter((whose) => !whose.equals(member) && mayReadInbox(grants, member, whose))];
+}
+
+function definedMembers(grants) {
+  return [...grants.members.keys()].map((id) => MemberId.parse(id));
+}
+
+/**
+ * Every filter of posts the grants let a member read, which are those its credential may get by
+ * subject (`postFilters`) where it was issued under them.
+ *
+ * @param {import('../grants.mjs').Grants} grants
+ * @param {MemberId} member
+ * @returns {string[]} the posts to it alone, for a member the grants do not define
+ */
+export function postFiltersUnder(grants, member) {
+  return [...inboxesRead(grants, member).map(SUBJECTS.postsTo), ...sourcesRead(grants, member).map(SUBJECTS.postsFrom)];
+}
+
 /**
  * The permissions of a forwarder, the installation's writer of the board: it reads every request and
- * removes each once decided, reads and writes the board's record, keeps its own record in
- * `forwarders`, and reads which members the installation issued credentials to in `issued`. It
- * makes no stream, and writes no member's keys.
+ * removes each once decided, reads and writes the board's record, from its leader where a message's
+ * place or a write just refused is asked about, keeps its own record in `forwarders`, publishes in
+ * `addressable` whom each member may address, in `retired` each retired member's successor and in `THREADS`
+ * each member's entries of threads, and reads which members the installation issued credentials to in
+ * `issued`. To decide which messages no session was in reach to read, it reads the entries in `unread`, those left behind by a message no longer unread among
+ * them, and each member's record in `presence` and wake record in `wakes`. To return a retired member's
+ * messages it lists the entries of several members at once in `unread`, and removes each once its return or
+ * a read is held. It makes no stream, and writes no other key of a member's.
  *
  * @returns {{ pub: { allow: string[] }, sub: { allow: string[] } }}
  */
@@ -89,15 +137,24 @@ export function forwarderPermissions() {
     pub: {
       allow: [
         'board.>',
+        'thread.>',
         `$KV.${BUCKETS.forwarders}.>`,
+        `$KV.${BUCKETS.addressable}.>`,
+        `$KV.${BUCKETS.retired}.>`,
+        `$KV.${BUCKETS.unread}.>`,
+        `${API}.CONSUMER.CREATE.KV_${BUCKETS.unread}`,
+        ...['INFO', 'DELETE'].map((verb) => `${API}.CONSUMER.${verb}.KV_${BUCKETS.unread}.*`),
+        `${API}.STREAM.INFO.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}`,
         `${API}.DIRECT.GET.${STREAM}.>`,
-        `${API}.DIRECT.GET.${REQUESTS}`,
-        `${API}.DIRECT.GET.${REQUESTS}.>`,
+        `${API}.DIRECT.GET.${THREADS}`,
+        `${API}.DIRECT.GET.${THREADS}.>`,
         `${API}.STREAM.MSG.DELETE.${REQUESTS}`,
+        `${API}.STREAM.MSG.DELETE.${THREADS}`,
+        ...[STREAM, REQUESTS, `KV_${BUCKETS.issued}`, `KV_${BUCKETS.unread}`, `KV_${BUCKETS.wakes}`, `KV_${BUCKETS.addressable}`, `KV_${BUCKETS.retired}`].map((stream) => `${API}.STREAM.MSG.GET.${stream}`),
+        `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
         `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}.>`,
-        `${API}.DIRECT.GET.KV_${BUCKETS.issued}`,
       ],
     },
     sub: { allow: ['_INBOX.>'] },
@@ -106,7 +163,7 @@ export function forwarderPermissions() {
 
 /**
  * The permissions of the installation's own doors, `board issue` and `board revoke`: the record of
- * the user keys issued to each member, and nothing of the board's.
+ * the user keys issued to each member, whose turn it is to revoke, and nothing of the board's.
  *
  * @returns {{ pub: { allow: string[] }, sub: { allow: string[] } }}
  */
@@ -120,22 +177,21 @@ export function installationPermissions() {
 }
 
 /**
- * The filters of the posts `from` sent that a credential with these permissions may list, read back
- * from what `permissionsFor` wrote: one for each length of the ids `from` may address, so a reader's
- * permissions grow with the members it may read rather than with whom they address.
+ * Whether the grants a credential was issued under let its member post to any member, read back from
+ * what `permissionsFor` wrote: only a member that posts nothing may list the facts about its own
+ * messages by their sender.
  *
  * @param {{ pub: { allow: string[] } }} permissions
- * @param {MemberId} from
- * @returns {string[]} none where the credential may not read `from`
+ * @param {MemberId} member
+ * @returns {boolean}
  */
-export function readableFilters(permissions, from) {
-  const suffix = `.=.*.${SUBJECTS.memberKey(from)}`;
-  return postFilters(permissions).filter((filter) => filter.endsWith(suffix));
+export function mayPostUnder(permissions, member) {
+  return !mayList(permissions, member, STREAM, SUBJECTS.factsFrom(member));
 }
 
 /**
- * Every filter of posts a credential with these permissions may get by subject: those to it, and
- * those from each member it may read.
+ * Every filter of posts a credential with these permissions may get by subject: those to it and
+ * to each member whose inbox it may read, and those from each member it may read.
  *
  * @param {{ pub: { allow: string[] } }} permissions
  * @returns {string[]}
@@ -146,13 +202,37 @@ export function postFilters(permissions) {
 
 /**
  * Every filter of facts a credential with these permissions may get by subject: those about
- * messages to it, and about messages from each member it may read.
+ * messages to it and to each member whose inbox it may read, and about messages from each member it
+ * may read.
  *
  * @param {{ pub: { allow: string[] } }} permissions
  * @returns {string[]}
  */
 export function factFilters(permissions) {
   return gettable(permissions, 'board.fact.');
+}
+
+/**
+ * The filters one member's inbox is read by, where a credential with these permissions carries what
+ * that takes: to get and list its posts, to get their facts and to list its unread entries.
+ *
+ * @param {{ pub: { allow: string[] } }} permissions
+ * @param {MemberId} reader the member the credential was issued to
+ * @param {MemberId} whose the member whose inbox it is, the reader's own included
+ * @returns {{ posts: string, unread: string } | undefined} `posts` in the board's record, `unread` in the
+ *   unread bucket's stream; undefined where the credential lacks any of the permissions, as one issued
+ *   before its member was granted the inbox does
+ */
+export function inboxFilters(permissions, reader, whose) {
+  const [posts, facts, unread] = [SUBJECTS.postsTo(whose), SUBJECTS.factsTo(whose), unreadIn(whose)];
+  const carries = postFilters(permissions).includes(posts) && factFilters(permissions).includes(facts)
+    && mayList(permissions, reader, STREAM, posts) && mayList(permissions, reader, `KV_${BUCKETS.unread}`, unread);
+  return carries ? { posts, unread } : undefined;
+}
+
+/** Whether a reader's credential lets it list `filter` in `stream` under every one of its views, as a listing may use any. */
+function mayList({ pub }, reader, stream, filter) {
+  return SUBJECTS.views(reader).every((view) => pub.allow.includes(creating(stream, view, filter)));
 }
 
 function gettable(permissions, prefix) {

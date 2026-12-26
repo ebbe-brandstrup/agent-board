@@ -16,12 +16,16 @@ const CONSTRUCTION = Symbol('SessionId construction');
  * value with `equals`, and never made from text outside its grammar.
  */
 export class SessionId {
-  #text;
+  /** @type {string} the id; an own field, so ids compare structurally */
+  text;
+
+  /** Set only by the constructor, so no object built another way passes as a session id. */
+  #brand = true;
 
   /** Not for callers: a session id is made by `parse`. */
   constructor(construction, text) {
     if (construction !== CONSTRUCTION) throw new BoardRefusal('bad-invocation', 'a session id is made by SessionId.parse');
-    this.#text = text;
+    this.text = text;
     Object.freeze(this);
   }
 
@@ -39,21 +43,38 @@ export class SessionId {
 
   /** @param {unknown} value @returns {boolean} whether `value` was made by `parse` */
   static isSessionId(value) {
-    return typeof value === 'object' && value !== null && #text in value;
+    return typeof value === 'object' && value !== null && #brand in value;
   }
 
   toString() {
-    return this.#text;
+    return this.text;
   }
 
   toJSON() {
-    return this.#text;
+    return this.text;
   }
 
   /** @param {unknown} other @returns {boolean} whether `other` is a session id with the same text */
   equals(other) {
-    return SessionId.isSessionId(other) && other.toString() === this.#text;
+    return SessionId.isSessionId(other) && other.toString() === this.text;
   }
+}
+
+/**
+ * The session a member's record holds where `board heartbeat` keeps it, for a member with no
+ * harness. It is text outside the grammar, so `parse` refuses it and no harness session is it, and
+ * not a `SessionId`, so `requireSessionId` refuses it as the session an event names.
+ */
+export const HEARTBEAT_SESSION = '_board-heartbeat';
+
+/**
+ * @param {unknown} text a session as a member's record holds it
+ * @returns {string} the text, where it is a session id's text or `HEARTBEAT_SESSION`
+ * @throws {BoardRefusal} `bad-invocation` for any other text, as `parse` refuses it
+ */
+export function requireRecordedSession(text) {
+  if (text !== HEARTBEAT_SESSION) SessionId.parse(text);
+  return text;
 }
 
 /**

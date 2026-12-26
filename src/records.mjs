@@ -1,122 +1,310 @@
+import { checkedAttachments } from './attachments.mjs';
 import { BoardId, requireBoardId } from './ids.mjs';
 import { MemberId, requireMemberId } from './member-id.mjs';
+import { meaningOfReturned, meaningOfUndeliverable } from './outcomes.mjs';
+import { postFields } from './post-fields.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { kinded } from './shape.mjs';
 
-/** The kinds of fact the board records about a post. */
-export const FACT_KINDS = Object.freeze(['delivered', 'read', 'answered']);
+/**
+ * What each state a member can be in (`member-state.mjs`) means for a message posted to it, and what
+ * to do about it: the board's wording, which every answer that carries a state gives as its `means`.
+ * Each says only what the state is and what the board does with such a message, true for every
+ * supported harness: `working` is a turn claim alone, which holds with no receiver attached, and not
+ * every harness hands a message to a session's next turn.
+ */
+const STATE_MEANINGS = Object.freeze({
+  working: "The member's session is in a turn; a message posted to it now reaches the session where its receiver is attached, and otherwise waits on the board unread for the member's next session or run; it need not be posted again.",
+  listening: "A receiver of the member's is attached, or its heartbeat is live, so a message posted to it now is handed to the member when it next looks for its messages; it need not be posted again.",
+  deaf: "The member has no receiver attached and its session is not in a turn, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again.",
+  offline: "The member's harness has ended, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again.",
+});
+
+/** What a member that is not present, neither working nor listening, means for a message posted to it, and what to do. */
+export const MEANING_OF_ABSENCE = "The member is neither in a turn nor listening, so a message posted to it waits on the board unread until its next session, run or listen takes it, and need not be posted again; `board state` says which state it is in and since when, and `board heartbeat` makes a member that no harness runs present.";
+
+/** What is known of a request that waits queued, by why it waits (`forwarder/submission.mjs`). */
+const QUEUED_MEANINGS = Object.freeze({
+  'no-forwarder': 'The request is on the board, and no forwarder was found to take it.',
+  unreachable: 'The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives.',
+});
+
+/** What becomes of a queued request, and what to do, by what it asks for. */
+const QUEUED_REQUESTS = Object.freeze({
+  fact: 'The fact is recorded once a forwarder takes the request, unless it refuses it, and need not be asked for again; where it stays unrecorded, tell whoever runs the board.',
+  post: 'The post is delivered once a forwarder takes it, unless it refuses it, and need not be posted again: posting it again makes a second message, unless --id gives its id. `board facts` shows it `delivered` once it is; where it stays undelivered, tell whoever runs the board.',
+  read: 'The read is recorded once a forwarder takes it, unless it refuses it, and need not be asked for again. `board facts` shows the message `read` once it is; where it stays unread, tell whoever runs the board.',
+});
+
+/**
+ * The kinds of fact a post has at most once, each with the fields its record carries beside
+ * those every fact carries, and, for a kind its sender must act on, what it means as its message's outcome. A fact that carries
+ * nothing more is answered by its time alone (`factAnswer`).
+ */
+const FACTS = Object.freeze({
+  delivered: { fields: {} },
+  read: { fields: {} },
+  answered: { fields: {} },
+  undeliverable: { fields: { state: 'text', since: 'time?' }, means: ({ state }) => meaningOfUndeliverable(state) },
+  returned: { fields: { successor: 'text' }, means: ({ by, successor }) => meaningOfReturned(by, successor) },
+});
+
+/** The kinds of fact a post has at most once. */
+export const FACT_KINDS = Object.freeze(Object.keys(FACTS));
+
+/**
+ * The kinds of fact that can happen to one thing again, each with the fields it takes besides those
+ * every fact has. `filed` is about a post and says which thread it is in from then on. The others are
+ * about a thread, named by its first post's id: `placed` says which project and effort it belongs to,
+ * at least one of them, and `finished` and `reopened` are its member's own word on it.
+ */
+export const RECURRING_FACTS = Object.freeze({
+  filed: Object.freeze({ thread: 'text' }),
+  placed: Object.freeze({ project: 'line?', effort: 'line?' }),
+  finished: Object.freeze({}),
+  reopened: Object.freeze({}),
+});
+
+/** Every field some kind of fact carries beside those every fact of its sort carries, each once, by name. */
+export const CARRIED_FIELDS = Object.freeze([...new Set([...Object.values(FACTS).map(({ fields }) => fields), ...Object.values(RECURRING_FACTS)].flatMap(Object.keys))]);
 
 /**
  * What the board verified a post's sender by, recorded with the post by the forwarder that decides it:
  * the operating-system user that owns the sender's outbox, which the grants name for it; the sender's
- * credential, the only one the server lets write its requests; or nothing beyond the grants, which
- * take any outbox in the member's folder as the member's.
+ * credential, the only one the server lets write its requests; nothing beyond the grants, which
+ * take any outbox in the member's folder as the member's; or nothing but the word of the member that
+ * recorded the post, which the post names.
  */
-export const VERIFIED_BY = Object.freeze(['os-user', 'credential', 'grants-alone']);
+export const VERIFIED_BY = Object.freeze(['os-user', 'credential', 'grants-alone', 'recorded']);
 
-/** The serialised fields of each kind of record, besides `kind`. */
-const RECORDS = {
-  post: { id: 'text', from: 'text', to: 'text', text: 'string', verifiedBy: 'text', thread: 'text', at: 'time', replyTo: 'text?' },
-  fact: { id: 'text', fact: 'text', about: 'text', by: 'text', at: 'time' },
+/**
+ * How a post made from a session's turn came to be in its thread: the agent named the thread, the
+ * rule for a turn it said nothing about chose it, or nothing tied the post to any thread.
+ */
+export const FILED_BY = Object.freeze(['agent', 'default', 'unfiled', 'aside']);
+
+/** What a post may carry that its recipient is shown beside its text: what it is for, its sender's own fields, and the files sent with it. */
+const CARRIED_BY_A_POST = ['project', 'effort', 'fields', 'attachments'];
+
+/** The serialised fields of each kind of record, besides `kind`, and besides those a recurring fact adds. */
+const POST = {
+  id: 'text', from: 'text', to: 'text', text: 'string', verifiedBy: 'text', thread: 'text', at: 'time', replyTo: 'text?',
+  recordedBy: 'text?', project: 'line?', effort: 'line?', fields: 'object?', attachments: 'list?', filedBy: 'text?',
 };
-const MEMBER_FIELDS = ['from', 'to', 'by'];
-const BOARD_ID_FIELDS = ['id', 'thread', 'replyTo', 'about'];
+const FACT = { id: 'text', fact: 'text', about: 'text', by: 'text', at: 'time' };
+const NUMBERED = { ...FACT, number: 'positive-integer' };
+/** A number from 1 on, as `factKey` writes one. */
+const NUMBER = /^[1-9]\d*$/;
+const MEMBER_FIELDS = ['from', 'to', 'by', 'recordedBy', 'successor'];
 const REFUSAL = { code: 'bad-record', what: 'a record' };
 
 /**
+ * @typedef {'os-user' | 'credential' | 'grants-alone' | 'recorded'} VerifiedBy
  * @typedef {Readonly<{ kind: 'post', id: BoardId, from: MemberId, to: MemberId, text: string,
- *   verifiedBy: 'os-user' | 'credential' | 'grants-alone', thread: BoardId, at: string, replyTo?: BoardId }>} Post
- * @typedef {Readonly<{ kind: 'fact', id: string, fact: 'delivered' | 'read' | 'answered',
- *   about: BoardId, by: MemberId, at: string }>} Fact a fact's `id` is `about.factId(fact)`
+ *   verifiedBy: VerifiedBy, thread: BoardId, at: string, replyTo?: BoardId, recordedBy?: MemberId,
+ *   project?: string, effort?: string, fields?: import('./post-fields.mjs').PostFields,
+ *   attachments?: readonly string[], filedBy?: 'agent' | 'default' | 'unfiled' | 'aside' }>} Post
+ * @typedef {Readonly<{ kind: 'fact', id: string, fact: 'delivered' | 'read' | 'answered' | 'undeliverable' | 'returned',
+ *   about: BoardId, by: MemberId, at: string, state?: string, since?: string, successor?: MemberId }>} Fact a fact's `id` is
+ *   `about.factId(fact)`; `state` and `since` are an undeliverable fact's alone, and `successor` a returned one's
+ * @typedef {Readonly<{ kind: 'fact', id: BoardId, number: number, fact: 'filed' | 'placed' | 'finished' | 'reopened',
+ *   about: BoardId, by: MemberId, at: string, thread?: BoardId, project?: string, effort?: string }>} RecurringFact
+ *   a fact in the log of the message it is about; `number` is its place there, from 1 on
  */
 
 /**
- * Makes a post. A reply (`replyTo` given) belongs to its parent's thread; any other post starts a
- * thread whose id is its own id.
+ * Makes a post. It belongs to the thread it is given, else to its parent's where it is a reply
+ * (`replyTo` given), and otherwise starts a thread whose id is its own id.
  *
  * @param {object} input
  * @param {BoardId} input.id the id its sender gave it
  * @param {MemberId} input.from
  * @param {MemberId} input.to
  * @param {string} input.text
- * @param {'os-user' | 'credential' | 'grants-alone'} input.verifiedBy what the board verified its sender by, one of `VERIFIED_BY`
+ * @param {VerifiedBy} input.verifiedBy what the board verified its sender by, one of `VERIFIED_BY`
+ * @param {MemberId} [input.recordedBy] the member that recorded it for its sender, given exactly
+ *   where `verifiedBy` is `recorded`
+ * @param {BoardId} [input.thread] the thread it is posted into; whether the board holds it, and
+ *   whether the sender may post there, is the caller's to have settled
  * @param {BoardId} [input.replyTo] the id of the post this one answers
+ * @param {unknown} [input.fields] the sender's own fields, as `postFields` takes them
+ * @param {{ project?: string, effort?: string }} [input.stamp] what the grants say the post is for,
+ *   each a short line (`isShortLine`)
+ * @param {string[]} [input.attachments] the absolute path of each file sent with it, as its
+ *   recipient sees it, as `checkedAttachments` takes them
+ * @param {'agent' | 'default' | 'unfiled' | 'aside'} [input.filedBy] how a post made from a turn was filed,
+ *   one of `FILED_BY`
  * @param {string} input.at the time, as `Date#toISOString` writes it, with a four-digit year
  * @param {(id: BoardId) => BoardId | undefined} input.threadOf the thread of a known post, or
  *   undefined for an id the board does not hold
  * @returns {Post}
- * @throws {BoardRefusal} `bad-member` for a sender or recipient that is not a `MemberId`;
- *   `bad-record` for an id or `replyTo` that is not a `BoardId`, a `verifiedBy` not in `VERIFIED_BY`,
- *   or any other malformed field; `unknown-parent` when `threadOf` does not know a well-formed `replyTo`
+ * @throws {BoardRefusal} `bad-member` for a sender, recipient or recorder that is not a `MemberId`;
+ *   `bad-field` for fields `postFields` refuses; `bad-record` for an id, `thread` or `replyTo` that is
+ *   not a `BoardId`, a `verifiedBy` not in `VERIFIED_BY`, or any other malformed field;
+ *   `unknown-parent` when `threadOf` does not know a well-formed `replyTo`, a given thread or not
  */
-export function newPost({ id, from, to, text, verifiedBy, replyTo, at, threadOf }) {
-  const post = { kind: 'post', id: boardIdAsText(id), from: memberIdAsText(from), to: memberIdAsText(to), text, verifiedBy, replyTo: replyTo === undefined ? undefined : boardIdAsText(replyTo), at };
+export function newPost({ id, from, to, text, verifiedBy, recordedBy, thread, replyTo, fields, stamp = {}, attachments, filedBy, at, threadOf }) {
+  const post = {
+    kind: 'post', id: boardIdAsText(id), from: memberIdAsText(from), to: memberIdAsText(to), text, verifiedBy,
+    recordedBy: whereGiven(recordedBy, memberIdAsText), replyTo: whereGiven(replyTo, boardIdAsText),
+    project: stamp.project, effort: stamp.effort, fields, attachments, filedBy, at,
+  };
+  const given = whereGiven(thread, boardIdAsText);
   refuseMalformedBeforeParentLookup(post);
-  const thread = replyTo === undefined ? id : parentThread(replyTo, threadOf);
-  return checkedRecord({ ...post, thread: boardIdAsText(thread) });
+  const inherited = replyTo === undefined ? id : parentThread(replyTo, threadOf);
+  return checkedRecord({ ...post, thread: given ?? boardIdAsText(inherited) });
 }
 
 /**
- * Makes a fact: a record that something happened to a post. Its id is the post's id and the fact's
+ * Makes a fact a post has once: a record that something happened to it. Its id is the post's id and the fact's
  * kind, so a post has one fact of each kind however often it is recorded.
  *
  * @param {object} input
- * @param {'delivered' | 'read' | 'answered'} input.fact what happened
+ * @param {'delivered' | 'read' | 'answered' | 'undeliverable' | 'returned'} input.fact what happened
  * @param {BoardId} input.about the id of the post it happened to
- * @param {MemberId} input.by the member that brought it about
+ * @param {MemberId} input.by the member that brought it about; for an undeliverable or a returned
+ *   fact, the post's recipient
  * @param {string} input.at the time, as `Date#toISOString` writes it, with a four-digit year
+ * @param {string} [input.state] an undeliverable fact's alone, and required there: the state its member
+ *   was in when it was written, one `meaningOfState` names
+ * @param {string} [input.since] an undeliverable fact's alone: since when its member was in that state,
+ *   absent where that is unknown
+ * @param {MemberId} [input.successor] a returned fact's alone, and required there: the member that takes the
+ *   place of the retired recipient
  * @returns {Fact}
- * @throws {BoardRefusal} `bad-member` for a `by` that is not a `MemberId`; `bad-fact` for text
- *   that names no kind in `FACT_KINDS`; `bad-record` for an `about` that is not a `BoardId`, or any
- *   other malformed field, a missing or non-text `fact` included
+ * @throws {BoardRefusal} `bad-member` for a `by` or `successor` that is not a `MemberId`; `bad-fact` for text
+ *   that names no kind in `FACT_KINDS`; `bad-record` for an `about` that is not a `BoardId`, a `state`,
+ *   `since` or `successor` given to a kind that does not carry it, a returned fact without a `successor`, or any other malformed field, a missing or
+ *   non-text `fact` included
  */
-export function newFact({ fact, about, by, at }) {
+export function newFact({ fact, about, by, at, state, since, successor }) {
   const subject = requireBoardId(about);
-  return checkedRecord({ kind: 'fact', id: typeof fact === 'string' ? subject.factId(fact) : undefined, fact, about: subject.toString(), by: memberIdAsText(by), at });
+  refuseOtherKinds(fact, FACT_KINDS);
+  return checkedRecord({ kind: 'fact', id: typeof fact === 'string' ? subject.factId(fact) : undefined, fact, about: subject.toString(), by: memberIdAsText(by), at, state, since, successor: whereGiven(successor, memberIdAsText) });
 }
 
 /**
- * The times at which a post was delivered, read and answered, from the given records alone: each
- * the earliest fact of its kind about the post. A time with no fact is absent.
+ * Makes a fact that can happen again, as a post is moved twice. Its id is given, so the same fact
+ * sent twice is one fact, and two facts of one kind about one thing are two. Each message has one
+ * log of them, numbered in the order the board recorded them, a thread's being its first post's. A
+ * reader finds a fact by its message and its number, and two forwarders that decide at once give
+ * one number twice, which the record takes once.
  *
- * @param {Iterable<Post | Fact>} records
- * @param {BoardId} id the post's id
- * @returns {{ delivered?: string, read?: string, answered?: string }}
+ * @param {object} input
+ * @param {BoardId} input.id the fact's own id
+ * @param {number} input.number its place in its message's log, one past the last, from 1 on
+ * @param {'filed' | 'placed' | 'finished' | 'reopened'} input.fact what happened, a key of `RECURRING_FACTS`
+ * @param {BoardId} input.about the id of the post, or of the thread, it happened to
+ * @param {MemberId} input.by the member that brought it about
+ * @param {string} input.at the time, as `Date#toISOString` writes it, with a four-digit year
+ * @param {BoardId} [input.thread] for `filed`, the thread the post is in from then on
+ * @param {string} [input.project] for `placed`, a short line (`isShortLine`)
+ * @param {string} [input.effort] for `placed`, a short line
+ * @returns {RecurringFact}
+ * @throws {BoardRefusal} `bad-member` for a `by` that is not a `MemberId`; `bad-fact` for text that
+ *   names no recurring fact; `bad-record` for an id, `about` or `thread` that is not a `BoardId`, a
+ *   field its kind does not take or lacks, a `placed` fact with neither project nor effort, or any
+ *   other malformed field
  */
-export function facts(records, id) {
-  const times = {};
-  for (const record of records) {
-    const kind = factKindAbout(record, id);
-    if (kind !== undefined && isEarlier(record.at, times[kind])) times[kind] = record.at;
-  }
-  return times;
+export function newRecurringFact({ id, number, fact, about, by, at, thread, project, effort }) {
+  refuseOtherKinds(fact, Object.keys(RECURRING_FACTS));
+  return checkedRecord({ kind: 'fact', id: boardIdAsText(id), fact, about: boardIdAsText(about), by: memberIdAsText(by), at, number, thread: whereGiven(thread, boardIdAsText), project, effort });
 }
 
-/** Times are compared as text, which orders them because every record's time has one form. */
-function isEarlier(time, than) {
-  return than === undefined || time < than;
+/**
+ * What a board holds a fact under, beside its message: its kind for a fact a post has once, and its
+ * number in the message's log for one that can happen again.
+ *
+ * @param {Fact | RecurringFact} fact
+ * @returns {string} one `isFactKey` takes
+ */
+export function factKey({ fact, number }) {
+  return number === undefined ? fact : String(number);
 }
 
-function factKindAbout(record, id) {
-  return record.kind === 'fact' && record.about.equals(id) ? record.fact : undefined;
+/** @param {unknown} key @returns {boolean} whether a fact can be held under `key` (`factKey`) */
+export function isFactKey(key) {
+  return typeof key === 'string' && (FACT_KINDS.includes(key) || NUMBER.test(key));
+}
+
+/**
+ * What the board answers for a fact it holds, as `facts` gives it beside the others: the fact's time,
+ * or, for a kind its sender must act on, its time and the fields its kind carries, and what it means
+ * (`means`) where it is its message's outcome, so a sender is told what to do by one fact alone.
+ *
+ * @param {Fact} fact
+ * @param {{ isOutcome: boolean }} held whether it is the outcome among the facts held of its message (`outcomeOf`)
+ * @returns {string | { at: string, state?: string, since?: string, successor?: MemberId, means?: string }}
+ */
+export function factAnswer(fact, { isOutcome }) {
+  const { means } = FACTS[fact.fact];
+  if (means === undefined) return fact.at;
+  const carried = Object.fromEntries(carriedFields(fact.fact).filter((name) => fact[name] !== undefined).map((name) => [name, fact[name]]));
+  return { at: fact.at, ...carried, ...(isOutcome ? { means: means(fact) } : {}) };
+}
+
+/**
+ * The fields a fact of `kind` carries beside those every fact of its sort carries, by name, as its
+ * kind's row says: none for most kinds, `state` and `since` for an undeliverable fact, `successor` for a returned one.
+ *
+ * @param {string} kind one of `FACT_KINDS`, or a key of `RECURRING_FACTS`
+ * @returns {string[]}
+ */
+export function carriedFields(kind) {
+  return Object.keys(isRecurring(kind) ? RECURRING_FACTS[kind] : FACTS[kind].fields);
+}
+
+/**
+ * What a member's state means for a message posted to it, and what to do: the board's wording for
+ * every answer that carries a state.
+ *
+ * @param {'working' | 'listening' | 'deaf' | 'offline'} state
+ * @returns {string}
+ */
+export function meaningOfState(state) {
+  return STATE_MEANINGS[state];
+}
+
+/**
+ * What it means that a request waits queued, and what to do.
+ *
+ * @param {'post' | 'read' | 'fact'} asked what the request asks for, `fact` standing for one that can happen again
+ * @param {'no-forwarder' | 'unreachable'} queued why it waits, as a command with no time limit
+ *   answers it: a read the door of a harness waits on with a time limit, as `board-read`, is
+ *   answered queued `time-limit` to that door, which acts on no meaning, so none is written for it
+ * @returns {string}
+ */
+export function meaningOfQueued(asked, queued) {
+  return `${QUEUED_MEANINGS[queued]} ${QUEUED_REQUESTS[asked]}`;
+}
+
+/**
+ * Whether a post is settled for its recipient as it is recorded, so neither a receiver nor a listen
+ * hands it over: its recipient recorded it, having had it already.
+ *
+ * @param {Post} post
+ * @returns {boolean}
+ */
+export function isSettledAsRecorded({ to, recordedBy }) {
+  return recordedBy?.equals(to) === true;
 }
 
 /**
  * A post as the board hands it to its recipient: its id, sender, thread and text, and what the board
- * verified its sender by.
+ * verified its sender by, with whatever of `CARRIED_BY_A_POST` it has.
  *
  * @param {Post} post
- * @returns {{ id: BoardId, from: MemberId, thread: BoardId, text: string, verifiedBy: string }}
+ * @returns {{ id: BoardId, from: MemberId, thread: BoardId, text: string, verifiedBy: string, project?: string, effort?: string, fields?: object, attachments?: readonly string[] }}
  */
-export function handedMessage({ id, from, thread, text, verifiedBy }) {
-  return { id, from, thread, text, verifiedBy };
+export function handedMessage({ id, from, thread, text, verifiedBy, ...rest }) {
+  return { id, from, thread, text, verifiedBy, ...Object.fromEntries(CARRIED_BY_A_POST.filter((name) => rest[name] !== undefined).map((name) => [name, rest[name]])) };
 }
 
 /**
  * The serialised form of a record that adapters store and exchange: one line of JSON, member ids
  * written as text.
  *
- * @param {Post | Fact} record
+ * @param {Post | Fact | RecurringFact} record
  * @returns {string}
  */
 export function serialiseRecord(record) {
@@ -124,10 +312,10 @@ export function serialiseRecord(record) {
 }
 
 /**
- * Reads one serialised record back, refusing anything `newPost` or `newFact` would not have made.
+ * Reads one serialised record back, refusing anything `newPost`, `newFact` or `newRecurringFact` would not have made.
  *
  * @param {string} line
- * @returns {Post | Fact}
+ * @returns {Post | Fact | RecurringFact}
  * @throws {BoardRefusal} as `recordFromJson`, and `bad-record` for text that is not JSON
  */
 export function parseRecord(line) {
@@ -144,30 +332,101 @@ export function parseRecord(line) {
  * Reads one record from the value its serialised line parses to.
  *
  * @param {unknown} plain
- * @returns {Post | Fact}
+ * @returns {Post | Fact | RecurringFact}
  * @throws {BoardRefusal} `bad-record` for anything but one record of a known kind with exactly its
- *   fields, a message id that is not a ULID, or a fact whose id is not its message's id and kind;
- *   `bad-fact` for a `fact` of text that names no kind in `FACT_KINDS`; `bad-member` for a malformed
- *   member id
+ *   fields, a fact's being those of its own kind, a message id that is not a ULID, a recorded post
+ *   that names no recorder or another post that names one, a fact a post has once whose id is not its
+ *   message's id and kind, or an undeliverable fact whose state no member can be in; `bad-fact` for a
+ *   `fact` of text that names no kind of fact; `bad-field` for a post's fields that `postFields`
+ *   refuses; `bad-member` for a malformed member id
  */
 export function recordFromJson(plain) {
   return checkedRecord(plain);
 }
 
+/**
+ * Reads the post a board holds as the message `held` names. A whole record that is another message's
+ * is no record of this one, so it is refused as any other damage is.
+ *
+ * @param {string} text
+ * @param {{ id: BoardId, from?: MemberId, to?: MemberId }} held whose post it is held as, as far as the board knows it
+ * @returns {Post}
+ * @throws {BoardRefusal} as `parseRecord`, and `bad-record` for any other record
+ */
+export function parsePostOf(text, { id, from, to }) {
+  const post = parseRecord(text);
+  if (post.kind !== 'post' || !post.id.equals(id) || from?.equals(post.from) === false || to?.equals(post.to) === false) {
+    throw new BoardRefusal('bad-record', `the record held as the post of ${id} is another's`);
+  }
+  return post;
+}
+
+/**
+ * Reads the fact a board holds under `key` (`factKey`) of the message `id`.
+ *
+ * @param {string} text
+ * @param {{ id: BoardId, key: string }} held
+ * @returns {Fact | RecurringFact}
+ * @throws {BoardRefusal} as `parseRecord`, and `bad-record` for any other record
+ */
+export function parseFactOf(text, { id, key }) {
+  const fact = parseRecord(text);
+  if (fact.kind !== 'fact' || factKey(fact) !== key || !fact.about.equals(id)) throw new BoardRefusal('bad-record', `the record held as the ${key} fact of ${id} is another's`);
+  return fact;
+}
+
 function checkedRecord(plain) {
-  const fields = kinded(plain, { key: 'kind', kinds: RECORDS }, REFUSAL);
-  if (fields.kind === 'post' && !VERIFIED_BY.includes(fields.verifiedBy)) {
-    throw new BoardRefusal('bad-record', `a post's sender is verified by ${VERIFIED_BY.join(', ')}, not ${JSON.stringify(fields.verifiedBy)}`);
-  }
-  if (fields.kind === 'fact' && !FACT_KINDS.includes(fields.fact)) {
-    throw new BoardRefusal('bad-fact', `a fact is ${FACT_KINDS.join(', ')}, not ${JSON.stringify(fields.fact)}`);
-  }
+  const fields = kinded(plain, { key: 'kind', kinds: { post: POST, fact: factShape(plain?.fact) } }, REFUSAL);
   for (const name of MEMBER_FIELDS.filter((field) => field in fields)) fields[name] = MemberId.parse(fields[name]);
-  for (const name of BOARD_ID_FIELDS.filter((field) => field in fields && !(fields.kind === 'fact' && field === 'id'))) fields[name] = BoardId.parse(fields[name]);
-  if (fields.kind === 'fact' && fields.id !== fields.about.factId(fields.fact)) {
-    throw new BoardRefusal('bad-record', `a fact's id is its message's id and its kind, ${fields.about.factId(fields.fact)}, not ${JSON.stringify(fields.id)}`);
-  }
-  return Object.freeze(fields);
+  return Object.freeze(fields.kind === 'post' ? checkedPost(fields) : checkedFact(fields));
+}
+
+/** The fields a fact of the kind given carries; those every fact carries where it names no kind, so its kind is refused as `bad-fact`. */
+function factShape(fact) {
+  if (isRecurring(fact)) return { ...NUMBERED, ...RECURRING_FACTS[fact] };
+  return typeof fact === 'string' && Object.hasOwn(FACTS, fact) ? { ...FACT, ...FACTS[fact].fields } : FACT;
+}
+
+function isRecurring(fact) {
+  return typeof fact === 'string' && Object.hasOwn(RECURRING_FACTS, fact);
+}
+
+function checkedPost(fields) {
+  if (!VERIFIED_BY.includes(fields.verifiedBy)) refuseRecord(`a post's sender is verified by ${VERIFIED_BY.join(', ')}, not ${JSON.stringify(fields.verifiedBy)}`);
+  if ((fields.verifiedBy === 'recorded') !== ('recordedBy' in fields)) refuseRecord('a post names the member that recorded it exactly where it is verified by "recorded"');
+  if ('filedBy' in fields && !FILED_BY.includes(fields.filedBy)) refuseRecord(`a post is filed by ${FILED_BY.join(', ')}, not ${JSON.stringify(fields.filedBy)}`);
+  if ('attachments' in fields) fields.attachments = checkedAttachments(fields.attachments);
+  if ('fields' in fields) fields.fields = postFields(fields.fields);
+  return withBoardIds(fields, ['id', 'thread', 'replyTo']);
+}
+
+function checkedFact(fields) {
+  if (isRecurring(fields.fact)) return checkedRecurringFact(fields);
+  refuseOtherKinds(fields.fact, [...FACT_KINDS, ...Object.keys(RECURRING_FACTS)]);
+  if ('state' in fields && !Object.hasOwn(STATE_MEANINGS, fields.state)) refuseRecord(`a fact's state is ${Object.keys(STATE_MEANINGS).join(', ')}, not ${JSON.stringify(fields.state)}`);
+  withBoardIds(fields, ['about']);
+  const id = fields.about.factId(fields.fact);
+  if (fields.id !== id) refuseRecord(`a fact's id is its message's id and its kind, ${id}, not ${JSON.stringify(fields.id)}`);
+  return fields;
+}
+
+function checkedRecurringFact(fields) {
+  if (fields.fact === 'placed' && !('project' in fields) && !('effort' in fields)) refuseRecord('a thread is placed in a project, an effort or both');
+  return withBoardIds(fields, ['id', 'about', 'thread']);
+}
+
+/** Refuses text that names none of `kinds`; a kind that is not text is left to the record's shape to refuse. */
+function refuseOtherKinds(fact, kinds) {
+  if (typeof fact === 'string' && !kinds.includes(fact)) throw new BoardRefusal('bad-fact', `a fact is ${kinds.join(', ')}, not ${JSON.stringify(fact)}`);
+}
+
+function withBoardIds(fields, names) {
+  for (const name of names.filter((each) => each in fields)) fields[name] = BoardId.parse(fields[name]);
+  return fields;
+}
+
+function refuseRecord(why) {
+  throw new BoardRefusal('bad-record', why);
 }
 
 function parentThread(replyTo, threadOf) {
@@ -188,4 +447,8 @@ function boardIdAsText(value) {
 
 function memberIdAsText(value) {
   return requireMemberId(value).toString();
+}
+
+function whereGiven(value, read) {
+  return value === undefined ? undefined : read(value);
 }

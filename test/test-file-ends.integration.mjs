@@ -2,22 +2,49 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { allInTurn, isRunning, killIfRunning, runProcess, startWatched } from './support/places/run-board.mjs';
+import { allInTurn, isRunning, killIfStill, runProcess, startWatched } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { afterEach, beforeEach, describe, eventually, test, WATCHDOG_MS } from './support/values/watchdog.mjs';
 
 const WATCHDOG = new URL('./support/values/watchdog.mjs', import.meta.url).href;
 const RUN_BOARD = new URL('./support/places/run-board.mjs', import.meta.url).href;
+const HARNESS_PROCESS = new URL('../src/harness-process.mjs', import.meta.url).href;
 const CHILD_WATCHDOG_MS = 1_000;
+/**
+ * The watchdog of a file whose case starts a command before it is held. The file's case is ended at
+ * four times its watchdog, and the command's watcher must say it runs within it, so this bounds how
+ * long the case may take to start its command and record it: on a loaded machine that has taken
+ * longer than `CHILD_WATCHDOG_MS` allows, and the case then ended before it wrote what it started.
+ */
+const STARTING_WATCHDOG_MS = 5_000;
 const ENDED_BY_THE_WATCHDOG = /the watchdog ended this test file's process, still held \d+ ms after its cases ended, by: .*Timeout/;
 const scratch = scratchFolders('board-test-file-ends-');
 
-/** The start of a file of cases that writes its process id to the file `HELD_TEST_FILE_PIDS` names, so a run it outlives can end it. */
-const RECORDING_ITS_PID = `
+/**
+ * What a file of cases writes the process ids it names with: each process with its start, as
+ * `processIdentity` reads it, into the file beside `HELD_TEST_FILE_PIDS` (`startsOf`), then the ids
+ * by name into `HELD_TEST_FILE_PIDS`, so the case that runs it can end what is left, and only
+ * while each id is still the process recorded.
+ */
+const WRITING_PIDS = `
 import { writeFileSync } from 'node:fs';
+import { processIdentity } from ${JSON.stringify(HARNESS_PROCESS)};
+
+async function writePids(pids) {
+  const starts = await Promise.all(Object.values(pids).map(async (pid) => ({ pid, startedAt: (await processIdentity(pid))?.startedAt })));
+  writeFileSync(process.env.HELD_TEST_FILE_PIDS + '.starts', JSON.stringify(starts));
+  writeFileSync(process.env.HELD_TEST_FILE_PIDS, JSON.stringify(pids));
+}
+`;
+
+/** The file beside a pids file that holds each process it names with its start. */
+const startsOf = (pidsFile) => `${pidsFile}.starts`;
+
+/** The start of a file of cases that writes its process id, so a run it outlives can end it. */
+const RECORDING_ITS_PID = `${WRITING_PIDS}
 import { test } from ${JSON.stringify(WATCHDOG)};
 
-writeFileSync(process.env.HELD_TEST_FILE_PIDS, JSON.stringify({ file: process.pid }));
+await writePids({ file: process.pid });
 `;
 
 /** A file whose one case passes and whose process nothing holds once it has. */
@@ -37,8 +64,7 @@ test('a case that passes and leaves a timer behind', () => {
  * a started child that its cleanup never stops, because the cleanup throws first. It writes its own
  * process id and the child's.
  */
-const HELD_WITH_FAILED_CLEANUP = `
-import { writeFile } from 'node:fs/promises';
+const HELD_WITH_FAILED_CLEANUP = `${WRITING_PIDS}
 import { startWatched } from ${JSON.stringify(RUN_BOARD)};
 import { afterEach, test } from ${JSON.stringify(WATCHDOG)};
 
@@ -51,7 +77,7 @@ afterEach(async () => {
 
 test('a case that starts a child and a timer that never fires', async () => {
   child = await startWatched(process.execPath, ['-e', 'setInterval(() => {}, 1 << 30)'], { env: process.env, stdio: ['ignore', 'ignore', 'ignore'] });
-  await writeFile(process.env.HELD_TEST_FILE_PIDS, JSON.stringify({ file: process.pid, child: child.pid }));
+  await writePids({ file: process.pid, child: child.pid });
   setTimeout(() => {}, 2 ** 31 - 1);
 });
 
@@ -75,7 +101,7 @@ test('a case that starts three commands and waits for ever', async () => {
   const started = (code) => startWatched(process.execPath, ['-e', ${JSON.stringify(IGNORING_TERM_AND_HUP)} + code], { env: process.env, stdio: ['ignore', 'ignore', 'ignore'] });
   const [waiting, stopped, spinning] = [await started('setInterval(() => {}, 1 << 30)'), await started('setInterval(() => {}, 1 << 30)'), await started('for (;;);')];
   stopped.kill('SIGSTOP');
-  writeFileSync(process.env.HELD_TEST_FILE_PIDS, JSON.stringify({ file: process.pid, waiting: waiting.pid, stopped: stopped.pid, spinning: spinning.pid }));
+  await writePids({ file: process.pid, waiting: waiting.pid, stopped: stopped.pid, spinning: spinning.pid });
   await new Promise(() => {});
 });
 `;
@@ -97,7 +123,7 @@ function runAlone(file, pidsFile, watchdogMs = CHILD_WATCHDOG_MS) {
  */
 async function startedAlone(t, file, pidsFile) {
   const { NODE_TEST_CONTEXT: _runnersMark, ...env } = process.env;
-  const run = await startWatched('/bin/sh', ['-c', 'set -m; "$@" & wait $!', 'sh', process.execPath, '--test', '--test-reporter=tap', file], { env: { ...env, HELD_TEST_FILE_PIDS: pidsFile }, stdio: ['ignore', 'ignore', 'ignore'] });
+  const run = await startWatched(process.execPath, ['--test', '--test-reporter=tap', file], { env: { ...env, HELD_TEST_FILE_PIDS: pidsFile }, stdio: ['ignore', 'ignore', 'ignore'], ownGroup: true });
   t.after(() => run.stop());
   const pids = await eventually(t.signal, () => pidsIn(pidsFile).catch(() => ({})), (written) => written.spinning !== undefined, 'the file writes the process ids of the commands it started');
   const [group, own] = [await groupOf(pids.file), await groupOf(process.pid)];
@@ -138,12 +164,13 @@ describe('a test file run by `node --test`', () => {
     pidsFile = path.join(folder, 'pids.json');
   });
   afterEach(async () => {
-    const left = await pidsIn(pidsFile).catch(() => ({}));
-    await allInTurn(Object.values(left).map((pid) => () => killIfRunning(pid)));
+    const left = await pidsIn(startsOf(pidsFile)).catch(() => []);
+    await allInTurn(left.map((started) => () => killIfStill(started)));
   });
 
   test('ends at the watchdog when a timer and a started child its failed cleanup never stopped still hold it, and the child ends with it', async (t) => {
-    const { status, stdout, stderr } = await runAlone(await written(folder, 'held-with-failed-cleanup.mjs', HELD_WITH_FAILED_CLEANUP), pidsFile);
+    const { status, stdout, stderr } = await runAlone(await written(folder, 'held-with-failed-cleanup.mjs', HELD_WITH_FAILED_CLEANUP), pidsFile, STARTING_WATCHDOG_MS);
+    assert.match(stdout, /failureType: 'hookFailed'/, "the file's case ran to its end, having started its child and recorded it, and only its cleanup failed");
     const { child } = await pidsIn(pidsFile);
     assert.equal(status, 1, stdout);
     assert.match(stdout, /this cleanup fails before it stops the child its case started/);

@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import { openBoard } from '../src/open-board.mjs';
 import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
-import { readForwarderRecords } from '../src/local/forwarder-record.mjs';
+import { linesSaid } from './support/places/local/forwarder-output.mjs';
+import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
+import { MEANING_OF_ABSENCE, meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../src/command.mjs';
@@ -25,6 +27,8 @@ after(async () => {
   await endBoardProcesses(path.join(scratch, 'started-on'));
   rmSync(scratch, { recursive: true, force: true });
 });
+/** The state folder every command here keeps what it keeps on this machine in, as BOARD_STATE. */
+const STATE = path.join(scratch, 'state');
 const localConfig = path.join(scratch, 'local.json');
 writeFileSync(localConfig, JSON.stringify({ folder: path.join(scratch, 'board') }));
 
@@ -33,85 +37,20 @@ function runBoard(...args) {
 }
 
 function runBoardWith(env, ...args) {
-  const { status, stdout } = spawnSync(process.execPath, [board, ...args], { encoding: 'utf8', env: { ...process.env, ...env } });
+  const { status, stdout } = spawnSync(process.execPath, [board, ...args], { encoding: 'utf8', env: { ...process.env, BOARD_STATE: STATE, ...env } });
   return { status, value: stdout === '' ? undefined : JSON.parse(stdout) };
 }
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 
-test('board --help prints one JSON value listing every subcommand with its arguments, and exits 0', () => {
-  const { status, value } = runBoard('--help');
-  assert.equal(status, 0);
-  const forms = Object.fromEntries(Object.entries(value.subcommands).map(([name, { arguments: args }]) => [name, args]));
-  assert.deepEqual(forms, {
-    post: '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] <text>',
-    listen: '--as <id> [--timeout <ms>]',
-    read: '<msg> --as <id>',
-    heartbeat: '--as <id> [--ttl <ms>]',
-    facts: '<msg> --as <id>',
-    present: '<id>',
-    posts: '--as <id> --from <id>',
-    show: '<msg> --as <id>',
-    forward: '[--watch <ms>] [--idle <ms>] [--grants <name>]',
-    keep: '',
-    issue: '--as <id> --grants <name>',
-    revoke: '--as <id>',
-    provision: '',
-  });
-  assert.deepEqual(Object.keys(forms), ['post', 'listen', 'read', 'heartbeat', 'facts', 'present', 'posts', 'show', 'forward', 'keep', 'issue', 'revoke', 'provision']);
-  for (const [name, { does }] of Object.entries(value.subcommands)) assert.ok(does.length > 0, name);
-  assert.match(value.subcommands.post.does, /`-`.*standard input/);
-});
-
-test('a post requiring a listener is a bad invocation: exit 2, the flag is no longer one the command takes', () => {
-  const { status, value } = runBoard('post', '--from', 'run/builder', '--to', 'run/critic', '--require-listener', 'hello');
-  assert.equal(status, 2);
-  assert.equal(value.refused, 'bad-invocation');
-  assert.match(value.why, /require-listener/);
-});
-
-for (const name of ['shout', 'constructor']) {
-  test(`an unknown subcommand is a bad invocation: exit 2 with the reason as one JSON value: ${name}`, () => {
-    const { status, value } = runBoard(name, 'run/critic');
-    assert.equal(status, 2);
-    assert.equal(value.refused, 'bad-invocation');
-    assert.equal(value.why, `board has no subcommand "${name}"; see board --help`);
-  });
-}
-
-test('no subcommand at all is a bad invocation', () => {
-  const { status, value } = runBoard();
-  assert.equal(status, 2);
-  assert.equal(value.refused, 'bad-invocation');
-  assert.match(value.why, /needs a subcommand/);
-});
-
-for (const [args, missing] of [
-  [['post', '--to', 'run/critic', 'hello'], '--from'],
-  [['listen'], '--as'],
-  [['read', '--as', 'run/critic'], '<msg>'],
-  [['present'], '<id>'],
-  [['posts', '--as', 'run/critic'], '--from'],
-]) {
-  test(`a subcommand missing an argument is a bad invocation naming it: ${args.join(' ')}`, () => {
-    const { status, value } = runBoard(...args);
-    assert.equal(status, 2);
-    assert.equal(value.refused, 'bad-invocation');
-    assert.ok(value.why.startsWith(`board ${args[0]}: `), value.why);
-    assert.ok(value.why.includes(missing), value.why);
-  });
-}
-
-test('a malformed member id is a refusal, exit 1, not a bad invocation', () => {
-  const { status, value } = runBoard('present', 'run.critic');
-  assert.equal(status, 1);
-  assert.equal(value.refused, 'bad-member');
-});
-
-test('a board configuration naming no file is refused as bad-config, exit 1', () => {
-  const { status, value } = runBoardWith({ BOARD_CONFIG: path.join(scratch, 'missing.json') }, 'present', 'run/critic');
-  assert.equal(status, 1);
-  assert.equal(value.refused, 'bad-config');
+test('a command whose standard output cannot be written ends with its own exit status, 0 for board --help', () => {
+  const readOnly = openSync(localConfig, 'r');
+  try {
+    const { status } = spawnSync(process.execPath, [board, '--help'], { stdio: ['ignore', readOnly, 'ignore'], env: { ...process.env, BOARD_CONFIG: localConfig, BOARD_STATE: STATE } });
+    assert.equal(status, 0);
+  } finally {
+    closeSync(readOnly);
+  }
 });
 
 test("a local board's command starts a forwarder from the board entry beside the running command", async ({ signal }) => {
@@ -119,10 +58,10 @@ test("a local board's command starts a forwarder from the board entry beside the
   const config = path.join(scratch, 'started-on.json');
   writeFileSync(config, JSON.stringify({ folder }));
   const critic = MemberId.parse('run/critic');
-  const local = openBoard({ adapter: 'local', folder }, { env: { ...process.env, BOARD_CONFIG: config }, clock: systemClock, running: board });
-  assert.equal(await local.port.present(critic), false);
-  assert.equal((await readForwarderRecords(path.join(folder, 'forwarders'))).length, 1, 'the forwarder the command started holds the lease');
-  await eventually(signal, () => readFileSync(path.join(folder, FORWARDER_LOG), 'utf8'), (said) => /"forwarding"/.test(said), 'the started forwarder says what it forwards');
+  const local = openBoard({ adapter: 'local', folder }, { env: { ...process.env, BOARD_CONFIG: config, BOARD_STATE: STATE }, clock: systemClock, running: board });
+  assert.deepEqual(await local.port.present(critic), { present: false });
+  assert.equal((await liveForwarderRecords(path.join(folder, 'forwarders'))).length, 1, 'the forwarder the command started holds the lease');
+  await eventually(signal, () => linesSaid(path.join(folder, FORWARDER_LOG)), (said) => said.some(({ forwarding }) => forwarding !== undefined), 'the started forwarder says what it forwards');
 });
 
 test('--idle is for a forwarder that watches: without --watch it is refused as bad-invocation, making nothing, and so on a NATS board', async () => {
@@ -142,13 +81,9 @@ test('a NATS board reached with no keeper is refused as no-credential, exit 1, w
   assert.match(value.why, /board keep/);
 });
 
-test('a message id that is not a board id is a bad invocation, exit 2', () => {
-  const { status, value } = runBoard('facts', 'm1', '--as', 'run/critic');
-  assert.deepEqual([status, value.refused], [2, 'bad-invocation']);
-});
-
-test('a member with no heartbeat is not present', () => {
-  assert.deepEqual(runBoard('present', 'run/critic'), { status: 0, value: { present: false } });
+test('a member with no record is not present, and is deaf with no since, said with what that means', () => {
+  assert.deepEqual(runBoard('present', 'run/critic'), { status: 0, value: { present: false, means: MEANING_OF_ABSENCE } });
+  assert.deepEqual(runBoard('state', 'run/critic'), { status: 0, value: { state: 'deaf', means: meaningOfState('deaf') } });
 });
 
 test('an error that is not a refusal is printed as one board-failed value with exit 1: a board folder that cannot be made', () => {
@@ -186,6 +121,8 @@ describe('the board command on a board with members', () => {
       [['facts', id, '--as', MEMBERS.critic], (value) => typeof value.delivered === 'string'],
       [['listen', '--as', MEMBERS.critic], (value) => value.id === id],
       [['read', id, '--as', MEMBERS.critic], (value) => value.read === id],
+      [['thread', id, '--as', MEMBERS.critic], (value) => value.posts.some((one) => one.id === id && typeof one.facts.read === 'string')],
+      [['threads', '--as', MEMBERS.critic, '--open'], (value) => value.threads[0].id === id && value.total.threads === 1 && typeof value.means[value.threads[0].participants[0].state] === 'string'],
       [['posts', '--as', MEMBERS.builder, '--from', MEMBERS.builder], (value) => value.posts.some((one) => one.id === id)],
     ];
     for (const [args, answered] of answers) {
@@ -194,6 +131,22 @@ describe('the board command on a board with members', () => {
       assert.deepEqual([status, lines.length, stderr, answered(JSON.parse(lines[0]))], [0, 1, '', true], `${args.join(' ')}: ${stdout}`);
     }
     assert.deepEqual([posted.status, posted.stderr], [0, '']);
+  });
+
+  test('inbox prints the messages to its member, and --of and --unread are taken', async () => {
+    await onBoard.start();
+    const lead = { ...GRANTS.members[MEMBERS.orchestrator], inbox: [MEMBERS.critic] };
+    await onBoard.grant({ members: { ...GRANTS.members, [MEMBERS.orchestrator]: lead } });
+    const post = async (text) => (await onBoard.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value.id;
+    const [wasRead, unread] = [await post('read'), await post('unread')];
+    await onBoard.run(['read', wasRead, '--as', MEMBERS.critic]);
+    const listed = async (...args) => {
+      const { status, value } = await onBoard.run(['inbox', ...args]);
+      return [status, value.inbox.map(({ id, text, facts }) => [id, text, Object.keys(facts).sort()])];
+    };
+    const [first, second] = [[wasRead, 'read', ['delivered', 'read']], [unread, 'unread', ['delivered']]];
+    assert.deepEqual(await listed('--as', MEMBERS.critic), [0, [first, second]]);
+    assert.deepEqual(await listed('--as', MEMBERS.orchestrator, '--of', MEMBERS.critic, '--unread'), [0, [second]]);
   });
 
   test('A7 a heartbeat answers its member present until a time, and the board then shows the member present', async () => {

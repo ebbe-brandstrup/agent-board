@@ -4,8 +4,12 @@ import { flowBoards } from '../support/places/flow-boards.mjs';
 import { GRANTS, MEMBERS } from '../support/values/members.mjs';
 
 const { orchestrator, builder, critic } = MEMBERS;
-/** A forwarder lease short enough to lapse while a case's forwarder is stopped. */
-const SHORT_FORWARDER_LEASE_MS = 1000;
+/**
+ * A forwarder lease short enough to lapse while a case's forwarder is stopped, and long enough for a
+ * forwarder a command starts to claim the board on a loaded machine: a starter gives the forwarder it
+ * starts one lease to claim, and ends it, answering its post queued, where it has not.
+ */
+const SHORT_FORWARDER_LEASE_MS = 5000;
 const POSTS = 6;
 const MARKER = { from: orchestrator, to: builder };
 const NONE_WITHIN_MS = 300;
