@@ -17,8 +17,10 @@ const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.co
  * starts its forwarder.
  *
  * @param {() => Promise<{ portAs: (member: MemberId) => object, grant: (table: object, name?: string) => Promise<void>,
- *   start: () => Promise<void>, close: () => Promise<void> }>} openBoard opens a fresh board, as the
- *   board port suite's `openBoard` does
+ *   start: () => Promise<void>, stop: () => Promise<void>, recordCopied: () => Promise<() => Promise<void>>,
+ *   close: () => Promise<void> }>} openBoard opens a fresh board, as the board port suite's `openBoard` does;
+ *   `recordCopied` copies the board's record and gives a function that puts the copy back, each while no
+ *   forwarder runs
  */
 export function recordsSuite(openBoard) {
   describe("the board's records", () => {
@@ -63,6 +65,27 @@ export function recordsSuite(openBoard) {
       } finally {
         await another.close();
       }
+    });
+
+    test('once an older copy of the board is put back, a position given after the copy was made is refused bad-position, saying the board is an older copy, before and after the board has gone on past it, and one given before the copy was made is read on from', async () => {
+      await board.grant(RECORDER_GRANTS, 'recorder');
+      await post('held by the copy');
+      const { position: before } = await drained(portAs(recorder));
+      await board.stop();
+      const putBack = await board.recordCopied();
+      await board.start();
+      for (const text of ['only', 'before', 'the copy']) await post(text);
+      const { position: after } = await drained(portAs(recorder), before);
+      await board.stop();
+      await putBack();
+      await board.start();
+      const since = [await post('since the copy')];
+      const refused = () => assert.rejects(portAs(recorder).records(recorder, { after }), (error) => refusedAs('bad-position')(error) && /older copy/.test(error.message));
+      await refused();
+      for (const text of ['on', 'past', 'that', 'place']) since.push(await post(text));
+      await refused();
+      const { places } = await drained(portAs(recorder), before);
+      assert.deepEqual([...places.keys()], since.map(({ id }) => id));
     });
 
     test("each post the records give carries its place in the board's order of posts, greater for each post the board stored later, and the same whether it is given with its sender's posts or its recipient's", async () => {

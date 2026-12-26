@@ -20,6 +20,7 @@ const delivered = newFact({ fact: 'delivered', about: ID, by: builder, at: AT })
 /** What a record's `publication` reads for commit 3, which recorded one post and its delivered fact. */
 const commitOfOnePost = ({ heads = [], refusals = [], threads = [], joined = [] } = {}) => ({
   commit: 3,
+  token: 'b6f1',
   posts: [{ seq: 7, commit: 3, id: ID.toString(), kind: 'post', sender: builder, recipient: critic, text: serialiseRecord(post), ordinals: { sender: 0, recipient: PAGE_SIZE + 3 } }],
   facts: [{ seq: 9, commit: 3, id: ID.toString(), kind: 'delivered', sender: builder, recipient: critic, text: serialiseRecord(delivered), ordinals: { sender: 2 * PAGE_SIZE - 1, recipient: 4 } }],
   refusals,
@@ -31,11 +32,11 @@ const commitOfOnePost = ({ heads = [], refusals = [], threads = [], joined = [] 
 /** The record a pointer names, read from the commit file's bytes as a member reads it. */
 const recordAt = (commitText, { at, length }, named) => recordInLine(Buffer.from(commitText).subarray(at, at + length).toString('utf8'), named);
 
-test("a publication writes the commit's posts and facts as one commit file named by the commit, a line each with its place and its record as the record holds it", () => {
+test("a publication writes the commit's posts and facts as one commit file named by the commit, which says the record's token for it first and then a line each with its place and its record as the record holds it", () => {
   const { commit } = publicationOf(commitOfOnePost());
   assert.equal(commit.number, 3);
   const lines = commit.text.split('\n').filter((line) => line !== '').map((line) => JSON.parse(line));
-  assert.deepEqual(lines, [{ seq: 7, record: JSON.parse(serialiseRecord(post)) }, { seq: 9, record: JSON.parse(serialiseRecord(delivered)) }]);
+  assert.deepEqual(lines, [{ commit: 3, token: 'b6f1' }, { seq: 7, record: JSON.parse(serialiseRecord(post)) }, { seq: 9, record: JSON.parse(serialiseRecord(delivered)) }]);
 });
 
 test("each record is linked by its message's id and its kind to where it sits in the commit file, in bytes", () => {
@@ -51,7 +52,7 @@ test('a record the forwarder could not read is linked and paged as any other, to
   const { commit, links, pages } = publicationOf({ ...rows, posts: [{ ...rows.posts[0], text: undefined }] });
   const [postAt, factAt] = links.map(({ target }) => parsePointer(target));
   assert.deepEqual([postAt.from, postAt.to, pages.length], [builder, critic, 4]);
-  assert.deepEqual([isHeldUnread(postAt), isHeldUnread(factAt), commit.text.split('\n').length], [true, false, 2]);
+  assert.deepEqual([isHeldUnread(postAt), isHeldUnread(factAt), commit.text.split('\n').length], [true, false, 3]);
   assert.deepEqual(standInNamed({ id: ID.toString() }), standInFor(ID));
   assert.equal(recordAt(commit.text, factAt, { id: ID.toString(), kind: 'delivered' }).record.fact, 'delivered');
 });

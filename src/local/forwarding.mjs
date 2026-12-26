@@ -144,7 +144,7 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
       await clearStaleTemporaries([folder.root, folder.forwarders, folder.views.staging], clock.now(), leases.staleWrite);
       run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { progressed, clock: waitingOnTheRecord(clock, { progressed, run }), signal, lease: lease.length, sayFault: run.sayFault });
       run.settled = settledRetirements();
-      run.awaited = awaitedMessages({ posted: run.settled.posted });
+      run.awaited = awaitedMessages(run.settled);
     },
     pass: (progressed, stopped) => forwardOnce(folder, run, { progressed, stopped }),
     look: () => lookForWork(folder, run),

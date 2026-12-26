@@ -377,3 +377,8 @@ its sender or its recipient alone, where the inbox grant adds a third party.
   recorded, which it lists again at each look. With 1,000 unread a post waited about 22 s, and an agent closed as its work
   ends seldom leaves many, so it is in `TECH_DEBT.md`, with the undeliverable step's own burst on NATS.
 - **The NATS stand-in had grown into a store of its own.** It keeps nothing again: each case gives the answers it needs.
+- **A recorder went on over an older copy of its board** once a position named the board alone, since a copy has the
+  board's name. That was refused before, so the fix had made a loss silent. A position now also carries what the board
+  said of the last records it gave, which an older copy cannot say: a local commit's token, and on NATS when the server
+  stored each filter's last record. A real snapshot taken and put back showed NATS has the case too. Comparing how far the
+  board had come was not taken, as it stops telling once the board is past that place.

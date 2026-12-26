@@ -29,9 +29,9 @@ export const SPANS_PER_SEND = 100;
  * gives again a span the pass tried to send. A send that fails is said, and its spans and every
  * later one stay queued for the next pass.
  *
- * The board refuses a position it did not give, so the first read of a view that got its position from
- * another board, or an earlier one at the same place, records nothing in it and is refused as `bad-view`,
- * whoever the recorder reads now and whatever the view holds.
+ * The board refuses a position of another board, of an earlier one at the same place, and of its own from
+ * before an older copy of it was put back. So a view that got its position so has nothing recorded in it, and
+ * the read is refused as `bad-view`.
  *
  * Not watching, it makes one pass. Watching, it makes a pass after each wait until a wait is
  * stopped, saying each pass that recorded or sent something, and saying a pass the board could not

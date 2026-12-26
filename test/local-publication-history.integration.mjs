@@ -17,7 +17,7 @@ import { FIRST, SECOND, THIRD, boardWithOnePost, builder, critic, isThere, publi
 /**
  * A board whose views were published from a newer record that went on from commit 1 with SECOND, to
  * the builder, and whose record is then put back from a copy taken at commit 1, which goes on with
- * the critic's acknowledgement of FIRST, a commit with no records of its own and so no commit file.
+ * the critic's acknowledgement of FIRST, a commit with no records of its own.
  */
 async function boardWithAnOlderRecordPutBack() {
   const { folder, record } = await boardWithOnePost();
@@ -70,6 +70,18 @@ test('a record put back from an older copy whose next commit holds no records of
     await publish(folder, restored, { now: publicationStamp });
     for (let check = 0, previous; check < 2; check += 1) previous = await checkNext(folder, restored, previous, { now: publicationStamp });
     assert.deepEqual(await readAfterThePutBack(folder), AS_THE_RESTORED_RECORD);
+  } finally {
+    restored.close();
+  }
+});
+
+test("the views say whether a commit is of the record's history by the record's token for it, a commit that recorded no message among them, and one past the mark is not", async () => {
+  const { folder, restored } = await boardWithAnOlderRecordPutBack();
+  try {
+    await publish(folder, restored, { now: publicationStamp });
+    const through = { commit: 2, token: restored.commitToken(2) };
+    const isOfThisHistory = (each) => readViews(folder, (views) => views.isOfThisHistory(each));
+    assert.deepEqual(await Promise.all([through, { ...through, token: '0'.repeat(32) }, { ...through, commit: 3 }].map(isOfThisHistory)), [true, false, false]);
   } finally {
     restored.close();
   }

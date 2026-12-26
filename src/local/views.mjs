@@ -9,7 +9,8 @@ import { standInFor } from '../unreadable.mjs';
  * a reader reads it back. Every view is a function of the record at its commit, and carries the
  * number of that commit. What the forwarder writes in that form is `view-publication.mjs`'s.
  *
- * - A commit file holds the posts and then the facts the commit recorded, one line each, with each
+ * - A commit file says in its first line the commit and the record's token for it (`commitLine`), and
+ *   holds the posts and then the facts the commit recorded, one line each, with each
  *   record's place in the record (`seq`) and its text as the record holds it. One the forwarder could
  *   not read has no line: what points at it points at no bytes (`isHeldUnread`). It is named by the
  *   commit and written once.
@@ -30,7 +31,8 @@ import { standInFor } from '../unreadable.mjs';
  *   source's last page grows, and it is replaced only by one from a later commit.
  * - The publication mark names the last commit whose every view is written. A reader counts a view
  *   only where the mark covers its commit, so it reads the board as of that one commit. It names the
- *   board too, by the token its record was made with, which a position in the records carries (`Position`).
+ *   board too, by the token its record was made with, which an older copy of the record shares. A position
+ *   in the records carries both (`Position`).
  */
 
 /** How many pointers one page of a source holds. */
@@ -113,6 +115,18 @@ export function nextToCheck(previous, mark) {
 
 /** @returns {boolean} whether a pointer is to no bytes, as one is to a record the board holds and the forwarder could not read */
 export const isHeldUnread = ({ length }) => length === 0;
+
+/** @param {{ commit: number, token: string }} through a commit and the record's token for it @returns {string} the first line of the commit's file, without its end */
+export function commitLine({ commit, token }) {
+  return JSON.stringify({ commit, token });
+}
+
+/** @param {string} text a commit file's first line @returns {string} the record's token for the commit @throws {ViewNotRead} for a line that is not one */
+export function tokenInLine(text) {
+  const { token } = parsedView(text, ['token']);
+  if (typeof token !== 'string') throw badView("a commit's token is text, and this is not");
+  return token;
+}
 
 /**
  * The record a commit file's line holds, where it is the record of kind `kind` of message `id`.

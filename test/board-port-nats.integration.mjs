@@ -17,6 +17,7 @@ import { damagesOnServer, damageFact, placeDamaged } from './support/places/nats
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { memberRecordOf, recordedAsDecided, returnedAppended, undeliverableAppended, wakeRecordAsTheForwarderReadsIt } from './support/places/nats/decided-records.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
+import { streamCopied } from './support/places/nats/stream-copy.mjs';
 import { requestFileName } from '../src/forwarder/requests.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BUCKETS, REQUEST_NAME_HEADER, SLOTS } from '../src/nats/layout.mjs';
@@ -45,6 +46,7 @@ async function openNatsBoard(options) {
     stop: () => board.stop(),
     fillOutbox: (member) => fillSlots(board.server, member),
     placeRecordText: (member, text) => board.placeRecordText(member, text),
+    recordCopied: () => streamCopied(board.server),
     forwarderLines: () => board.forwarderLines(),
     placeDamaged: (damages, between) => placeDamaged(board.server, damages, between),
     damageFact: (id, fact, between) => damageFact(board.server, { ...between, id }, fact),
@@ -138,12 +140,20 @@ describe("a retired member's messages on NATS, returned by a forwarder that ende
     assert.equal((await factsOf(returned.id)).returned.at, AT, 'the return stays as it was written');
   });
 
-  test('A53 more messages than a watching forwarder returns in a pass are all returned, and so they are by a forwarder that makes one pass alone', async ({ signal }) => {
+  /** The most messages of retired members a watching forwarder returns in one pass. */
+  const MOST_A_PASS = 20;
+
+  test('A53 more messages than a watching forwarder returns in a pass are all returned, no more than that in any pass, and a forwarder that makes one pass alone returns as many in it', async ({ signal }) => {
+    const recordedAPass = async () => (await board.forwarderLines()).flatMap(({ pass }) => (pass === undefined ? [] : [pass.recorded]));
+    const sum = (counts) => counts.reduce((total, count) => total + count, 0);
     const postMany = () => Promise.all(Array.from({ length: 45 }, (_, index) => post(`unread ${index}`)));
     const leftUnread = async () => (await board.portAs(critic).inbox(critic, critic, { unread: true })).length;
-    await postMany();
+    const posted = (await postMany()).length;
+    const posting = await eventually(signal, recordedAPass, (passes) => sum(passes) === posted, 'the forwarder said each pass that recorded the posts');
     await board.grant(RETIRED);
     await eventually(signal, leftUnread, (left) => left === 0, 'a watching forwarder returned every message');
+    const returning = (await eventually(signal, recordedAPass, (passes) => sum(passes) === 2 * posted, 'the forwarder said each pass that returned the messages')).slice(posting.length);
+    assert.ok(Math.max(...returning) <= MOST_A_PASS, `the passes returned ${returning.join(', ')}`);
     await board.grant(GRANTS);
     await eventually(signal, () => board.portAs(builder).successorOf(critic), (successor) => successor === undefined, 'the retirement is undone');
     const ids = await postMany();

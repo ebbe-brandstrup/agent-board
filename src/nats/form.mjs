@@ -78,8 +78,9 @@ async function heldBy(jsm) {
 
 /**
  * @param {object} client a client whose credential may get the board's first record (`permissionsFor`)
- * @returns {Promise<string | undefined>} what tells the board from every other: when the server stored
- *   its first record, the form, which is written once and stays; undefined for a board that names no form
+ * @returns {Promise<string | undefined>} what tells the board from every one made apart from it: when
+ *   the server stored its first record, the form, which is written once and stays, and which an older copy of
+ *   the stream put back shares; undefined for a board that names no form
  */
 export async function boardNamed(client) {
   return (await client.get(STREAM, SUBJECTS.form))?.time?.toISOString();

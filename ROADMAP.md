@@ -27,7 +27,8 @@ commands' own help carries the contracts; what a person who runs an installation
   `members` give `retiredTo`; a message's outcome is its read, else its return, else its undeliverable fact; `board show`
   gives a message to a reader of its recipient's inbox too; a credential may read granted inboxes; `board listen` still
   gives a returned message, and one it gave stays unread until it is marked read.
-- **The recorder.** Its view keeps which board it was read from and is refused on another; its kinds include `returned`.
+- **The recorder.** Its view keeps which board it was read from. It is refused (`bad-view`) on another board, and on its own
+  once an older copy of it was put back; its kinds include `returned`.
 - **The server's setting.** `max_control_line` is 1 MiB, not 64 KiB.
 
 ### A board shared by many projects

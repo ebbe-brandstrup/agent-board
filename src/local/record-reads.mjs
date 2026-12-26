@@ -107,6 +107,7 @@ const COUNT = 'SELECT number, typeof(number) AS kind, (SELECT MAX(number) FROM t
  *   as far as it can be read: a row that does not say what it is of is left out, and one whose text is
  *   not the record it should be, or whose commit is none the board has, is there without its text
  * @property {number} commit
+ * @property {string} token the record's token for it (`commitToken`)
  * @property {{ seq: number, commit: number, id: string, kind: 'post', sender?: MemberId, recipient?: MemberId, text?: string, ordinals: { sender?: number, recipient?: number } }[]} posts
  *   the posts it recorded, each with its text as the record holds it and its ordinals in its sender's
  *   and its recipient's posts
@@ -152,6 +153,7 @@ export function readerOf(database, sayFault) {
   };
   const threads = threadsIn(prepared, sayFault);
   const headCommit = (member, commit) => orUnavailable(() => statements.lastTouch.get(member.toString(), commit)).commit ?? 0;
+  const commitToken = (commit) => orUnavailable(() => statements.token.get(commit))?.token;
   const rowOf = (statement, id) => orUnavailable(() => statement.get(id.toString()));
   const post = (id) => {
     const row = rowOf(statements.post, id);
@@ -172,11 +174,12 @@ export function readerOf(database, sayFault) {
       return row === undefined ? undefined : recordedRefusal(refusalRow({ owner: owner.toString(), request: name, ...row }, sayFault));
     },
     commitNumber: () => countedCommits(orUnavailable(() => statements.count.get())),
-    commitToken: (commit) => orUnavailable(() => statements.token.get(commit))?.token,
+    commitToken,
     sourcePage: ({ records, of, member }, page, commit) => orUnavailable(() => statements.pages[`${records} ${of}`].all(member.toString(), page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1, commit))
       .filter(({ id, kind }) => isNamed(id, kind, sayFault)),
     headCommit,
     publication: (commit, { headsAsOf = commit } = {}) => orUnavailable(() => ({
+      token: commitToken(commit),
       ...publicationRows(statements, commit, sayFault, (member) => headsAsOf === commit || headCommit(member, headsAsOf) === commit),
       threads: headsAsOf < commit ? [] : threads.entries(commit, headsAsOf),
       joined: threads.joined(commit),

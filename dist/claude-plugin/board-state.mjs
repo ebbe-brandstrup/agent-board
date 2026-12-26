@@ -6196,6 +6196,14 @@ function nextToCheck(previous, mark) {
   return following2 >= 1 && following2 <= mark ? following2 : mark;
 }
 var isHeldUnread = ({ length }) => length === 0;
+function commitLine({ commit, token }) {
+  return JSON.stringify({ commit, token });
+}
+function tokenInLine(text2) {
+  const { token } = parsedView(text2, ["token"]);
+  if (typeof token !== "string") throw badView("a commit's token is text, and this is not");
+  return token;
+}
 function recordInLine(text2, { id, kind }) {
   const plain = parsedJson2(text2);
   const seq = wholeNumber(plain?.seq, "seq");
@@ -6329,6 +6337,7 @@ function viewsAt(folder, mark, afterListing) {
   };
   return {
     mark,
+    isOfThisHistory: async (through) => through.commit <= mark.commit && await tokenOfCommit(folder, through) === through.token,
     head,
     message,
     messageAsSeenBy: (member, id, kinds) => messageUnlessLost(id, { kinds, isListed: async () => listsAsItsOwn(await head(member), id.toString()) }),
@@ -6475,6 +6484,10 @@ async function linkTarget(link4) {
 async function recordAt(folder, where, named) {
   if (isHeldUnread(where)) return { record: standInNamed(named) };
   return recordInLine(await bytesAt(folder.views.commit(where.commit), where), named);
+}
+async function tokenOfCommit(folder, { commit, token }) {
+  const length = Buffer.byteLength(commitLine({ commit, token }));
+  return tokenInLine(await bytesAt(folder.views.commit(commit), { commit, at: 0, length }));
 }
 async function bytesAt(file, { commit, at, length }) {
   let handle;
@@ -6946,50 +6959,67 @@ async function wakeRecordAsRead(folder, member) {
 var Position = class _Position {
   #board;
   #places;
+  #witness;
   /** Not for callers: a position is made by `parse` or `movedTo`. */
-  constructor(board, places) {
+  constructor(board, places, witness) {
     this.#board = board;
     this.#places = places;
+    this.#witness = Object.freeze({ ...witness });
     Object.freeze(this);
   }
   /**
    * @param {string | undefined} text a position's text, or undefined for the board's start
-   * @param {string | undefined} board what tells the board that reads it from every other; undefined
-   *   for one that nothing is recorded on yet
-   * @returns {Position} the position on `board`
+   * @param {string | undefined} board what tells the board that reads it from every one made apart from it,
+   *   a copy of the board sharing it; undefined for one that nothing is recorded on yet
+   * @returns {Position} the position on `board`, its witness for the caller to check where it has any place
    * @throws {BoardRefusal} `bad-position` for text that is no position's (`toString`), and for a position
-   *   with a place that `board` did not give
+   *   with a place that names another board
    */
   static parse(text2, board) {
-    if (text2 === void 0) return new _Position(board, /* @__PURE__ */ new Map());
+    if (text2 === void 0) return new _Position(board, /* @__PURE__ */ new Map(), {});
     let plain;
     try {
       plain = JSON.parse(text2);
     } catch {
       throw notAPosition(text2);
     }
-    if (!isPlain(plain) || !isPlain(plain.places) || !["string", "undefined"].includes(typeof plain.board)) throw notAPosition(text2);
+    if (![plain, plain?.places, plain?.witness].every(isPlain) || !["string", "undefined"].includes(typeof plain.board)) throw notAPosition(text2);
     const places = Object.entries(plain.places);
     if (!places.every(([, place]) => Number.isSafeInteger(place) && place >= 0)) throw notAPosition(text2);
     if (places.length > 0 && (board === void 0 || plain.board !== board)) throw new BoardRefusal("bad-position", "another board gave this position, or an earlier one at the same place");
-    return new _Position(board, new Map(places));
+    return new _Position(board, new Map(places), plain.witness);
   }
   /** @param {string} source @returns {number} the place of the last record given from `source`, 0 for none */
   of(source) {
     return this.#places.get(source) ?? 0;
   }
+  /** @returns {boolean} whether no source has given a record, so the position has no place and no witness to check */
+  get isTheStart() {
+    return this.#places.size === 0;
+  }
+  /** @returns {Readonly<Record<string, unknown>>} what `movedTo` was given as it moved, as JSON keeps it; empty for the board's start */
+  get witness() {
+    return this.#witness;
+  }
   /**
    * @param {Map<string, number>} moved the new place of each source that gave records
-   * @returns {Position} this position with those sources moved on, and every other where it was
+   * @param {Record<string, unknown>} witness what tells the board, as it gave them, from an older copy of
+   *   it, as plain values; each kind of board has its own
+   * @returns {Position} this position with those sources moved on and every other where it was, and each part
+   *   of `witness` in place of the one of its name; the same position where no source moved
    */
-  movedTo(moved) {
-    return new _Position(this.#board, new Map([...this.#places, ...moved].filter(([, place]) => place > 0)));
+  movedTo(moved, witness) {
+    if (moved.size === 0) return this;
+    return new _Position(this.#board, new Map([...this.#places, ...moved]), { ...this.#witness, ...witness });
   }
   /** @returns {string} the text `parse` reads back, its sources in order */
   toString() {
-    return JSON.stringify({ board: this.#board, places: Object.fromEntries([...this.#places].sort(([a], [b]) => a < b ? -1 : 1)) });
+    return JSON.stringify({ board: this.#board, places: Object.fromEntries([...this.#places].sort(([a], [b]) => a < b ? -1 : 1)), witness: this.#witness });
   }
 };
+function givenBeforeAnOlderCopy() {
+  return new BoardRefusal("bad-position", "the board that gave this position has since been replaced by an older copy of it, which does not hold all that was read there");
+}
 function isPlain(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -7004,16 +7034,17 @@ async function readRecords(folder, reader, after) {
   refuseUnlessDefined(grants, reader);
   refuseRecordsToAPoster(reader, mayPostAny(grants, reader));
   const sources = sourcesOf(grants, reader);
-  const { position, read: read2 } = await readViews(folder, async (views) => {
+  const { position, read: read2, witness } = await readViews(folder, async (views) => {
     const position2 = Position.parse(after, views.mark.board);
+    if (!position2.isTheStart && !await views.isOfThisHistory(position2.witness)) throw givenBeforeAnOlderCopy();
     const bySource = [];
     for (const source of sources) bySource.push([source.key, await views.recordsAfter(source, position2.of(source.key), RECORDS_PER_SOURCE)]);
-    return { position: position2, read: bySource };
+    return { position: position2, read: bySource, witness: { commit: views.mark.commit, token: views.mark.token } };
   });
   const moved = new Map(read2.filter(([, rows]) => rows.length > 0).map(([key, rows]) => [key, rows.at(-1).seq]));
   return {
     records: read2.flatMap(([, rows]) => rows.map(({ seq, record }) => listedRecord(record, seq))),
-    position: position.movedTo(moved).toString()
+    position: position.movedTo(moved, witness).toString()
   };
 }
 async function grantedToPost(folder, member) {
@@ -8158,6 +8189,7 @@ function readerOf(database, sayFault) {
   };
   const threads3 = threadsIn(prepared, sayFault);
   const headCommit = (member, commit) => orUnavailable(() => statements.lastTouch.get(member.toString(), commit)).commit ?? 0;
+  const commitToken = (commit) => orUnavailable(() => statements.token.get(commit))?.token;
   const rowOf = (statement, id) => orUnavailable(() => statement.get(id.toString()));
   const post3 = (id) => {
     const row2 = rowOf(statements.post, id);
@@ -8177,10 +8209,11 @@ function readerOf(database, sayFault) {
       return row2 === void 0 ? void 0 : recordedRefusal(refusalRow({ owner: owner.toString(), request: name, ...row2 }, sayFault));
     },
     commitNumber: () => countedCommits(orUnavailable(() => statements.count.get())),
-    commitToken: (commit) => orUnavailable(() => statements.token.get(commit))?.token,
+    commitToken,
     sourcePage: ({ records, of, member }, page, commit) => orUnavailable(() => statements.pages[`${records} ${of}`].all(member.toString(), page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1, commit)).filter(({ id, kind }) => isNamed(id, kind, sayFault)),
     headCommit,
     publication: (commit, { headsAsOf = commit } = {}) => orUnavailable(() => ({
+      token: commitToken(commit),
       ...publicationRows(statements, commit, sayFault, (member) => headsAsOf === commit || headCommit(member, headsAsOf) === commit),
       threads: headsAsOf < commit ? [] : threads3.entries(commit, headsAsOf),
       joined: threads3.joined(commit)
@@ -8423,9 +8456,10 @@ function pageOf2(entries) {
   return { first: entries[0].seq, commit, text: viewText2({ commit, entries: entries.map(pageEntryOf) }) };
 }
 function placedRecords(rows) {
-  const lines = [];
+  const first = commitLine(rows);
+  const lines = [first];
   const placed = [];
-  let at = 0;
+  let at = Buffer.byteLength(first) + 1;
   for (const row2 of [...rows.posts, ...rows.facts]) {
     if (row2.text === void 0) {
       placed.push({ ...row2, where: { commit: row2.commit, at: 0, length: 0 } });
@@ -8522,7 +8556,7 @@ function viewsOf(folder, record, { now, progressed = async () => {
     await progressed();
     const plan = publicationOf(rows);
     let linksMade = false;
-    if (plan.commit.text !== "") await made(() => fileWrittenAs(writer, folder.views.commit(commit), plan.commit.text, now));
+    await made(() => fileWrittenAs(writer, folder.views.commit(commit), plan.commit.text, now));
     if (plan.links.length > 0) {
       await writer.makeFolder(folder.views.links);
       for (const { name, target } of plan.links) if (await made(() => linkWrittenAs(writer, path17.join(folder.views.links, name), target, now))) linksMade = true;
@@ -8773,7 +8807,7 @@ function stillFollowed(followed, read2) {
 }
 
 // src/forwarder/undeliverable-pass.mjs
-function awaitedMessages({ posted: toldOf, isPartWay = () => false }) {
+function awaitedMessages({ posted: toldOf, isPartWay }) {
   let followed = /* @__PURE__ */ new Map();
   let cursor;
   return {
@@ -8941,7 +8975,7 @@ async function runForwarder(root, { watch, idle, emit: emit2, timing, signal, op
       await clearStaleTemporaries([folder.root, folder.forwarders, folder.views.staging], clock.now(), leases.staleWrite);
       run2.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { progressed, clock: waitingOnTheRecord(clock, { progressed, run: run2 }), signal, lease: lease.length, sayFault: run2.sayFault });
       run2.settled = settledRetirements();
-      run2.awaited = awaitedMessages({ posted: run2.settled.posted });
+      run2.awaited = awaitedMessages(run2.settled);
     },
     pass: (progressed, stopped) => forwardOnce(folder, run2, { progressed, stopped }),
     look: () => lookForWork(folder, run2),
@@ -21016,17 +21050,35 @@ var given3 = (id, { value, refused: refused2 }) => () => {
 
 // src/nats/history.mjs
 var RECORDS_PER_SOURCE2 = 500;
+var [CATCH_UP_MS, CATCH_UP_POLL_MS2] = [1e3, 50];
 async function readRecords2(client, after) {
   refuseRecordsToAPoster(client.member, grantedToPost2(client));
   const position = Position.parse(after, await boardNamed(client));
   const sources = [...postFilters(client.permissions), ...factFilters(client.permissions)];
   const read2 = [];
-  for (const filter of sources) read2.push([filter, await client.list(STREAM, filter, { after: position.of(filter), most: RECORDS_PER_SOURCE2 })]);
-  const moved = new Map(read2.filter(([, stored2]) => stored2.length > 0).map(([filter, stored2]) => [filter, stored2.at(-1).seq]));
+  for (const filter of sources) read2.push([filter, await givenAfter(client, filter, position)]);
+  const last = read2.filter(([, stored2]) => stored2.length > 0).map(([filter, stored2]) => [filter, stored2.at(-1)]);
+  const moved = new Map(last.map(([filter, { seq }]) => [filter, seq]));
+  const storedAt2 = Object.fromEntries(last.map(([filter, { time }]) => [filter, timeText(time)]));
   return {
     records: read2.flatMap(([, stored2]) => stored2.flatMap(listedItem)),
-    position: position.movedTo(moved).toString()
+    position: position.movedTo(moved, storedAt2).toString()
   };
+}
+async function givenAfter(client, filter, position) {
+  const place = position.of(filter);
+  if (place === 0) return client.list(STREAM, filter, { most: RECORDS_PER_SOURCE2 });
+  const [lastGiven, ...since] = await listedFrom(client, filter, place);
+  if (lastGiven?.seq !== place || timeText(lastGiven.time) !== position.witness[filter]) throw givenBeforeAnOlderCopy();
+  return since;
+}
+async function listedFrom(client, filter, place) {
+  const { clock } = client;
+  for (const deadline2 = clock.now() + CATCH_UP_MS; ; ) {
+    const stored2 = await client.list(STREAM, filter, { after: place - 1, most: RECORDS_PER_SOURCE2 + 1 });
+    if (stored2.length > 0 || clock.now() >= deadline2) return stored2;
+    await clock.sleep(CATCH_UP_POLL_MS2);
+  }
 }
 function listedItem(stored2) {
   const item = itemOf(stored2);

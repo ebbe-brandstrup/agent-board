@@ -79,10 +79,11 @@ const REFUSED_ID = '01JDQ0000000000000000000P2';
 const AT = '2026-12-08T10:00:00.000Z';
 const ENTRY = (kind, at, length, seq = 1) => `{"seq":${seq},"id":"${POST_ID}","kind":"${kind}","commit":1,"at":${at},"length":${length}}`;
 const PAGE = (...entries) => `{"commit":1,"entries":[${entries.join(',')}]}`;
+const COMMIT_LINE = '{"commit":1,"token":"<32 hex digits>"}\n';
 const POST_LINE = `{"seq":1,"record":{"kind":"post","id":"${POST_ID}","from":"run/builder","to":"run/critic","text":"a question","verifiedBy":"grants-alone","thread":"${POST_ID}","at":"${AT}"}}\n`;
 const FACT_LINE = `{"seq":2,"record":{"kind":"fact","id":"${POST_ID}.delivered","fact":"delivered","about":"${POST_ID}","by":"run/builder","at":"${AT}"}}\n`;
 const UNDELIVERABLE_LINE = `{"seq":3,"record":{"kind":"fact","id":"${POST_ID}.undeliverable","fact":"undeliverable","about":"${POST_ID}","by":"run/critic","at":"${AT}","state":"deaf"}}\n`;
-const FACTS_PAGE = PAGE(ENTRY('delivered', 226, 185, 2), ENTRY('undeliverable', 412, 207, 3));
+const FACTS_PAGE = PAGE(ENTRY('delivered', 282, 185, 2), ENTRY('undeliverable', 468, 207, 3));
 
 const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","first":"${POST_ID}","last":"${POST_ID}","lastFrom":"run/builder","unread":${unread},"finished":false,"filings":{"agent":0,"default":0,"unfiled":0,"aside":0},"kind":"conversation","participants":["run/builder","run/critic"]}`;
 
@@ -91,7 +92,7 @@ const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","first":"${POST_ID}","last"
  * builder to the critic is requested, recorded with its delivered and undeliverable facts and
  * published with a refusal of another of the builder's requests, and the critic has beaten its heart and been woken with the post: its name,
  * and its text, a link's target, or `folder`. Written by hand, so no change to what writes them
- * changes these. The record is held by the case above; the tokens of the publication mark are made at
+ * changes these. The record is held by the case above; the tokens of the commit file and the publication mark are made at
  * random, so each is held as its shape.
  */
 const HELD_FOLDER = {
@@ -123,7 +124,7 @@ const HELD_FOLDER = {
     'views': 'folder',
     'views/.staging': 'folder',
     'views/commits': 'folder',
-    'views/commits/1': POST_LINE + FACT_LINE + UNDELIVERABLE_LINE,
+    'views/commits/1': COMMIT_LINE + POST_LINE + FACT_LINE + UNDELIVERABLE_LINE,
     'views/members': 'folder',
     'views/members/run': 'folder',
     'views/members/run/builder': 'folder',
@@ -134,7 +135,7 @@ const HELD_FOLDER = {
     'views/members/run/builder/.posts-sender': 'folder',
     'views/members/run/builder/.posts-sender/1': 'folder',
     'views/members/run/builder/.posts-sender/1/0': 'folder',
-    'views/members/run/builder/.posts-sender/1/0/0.json': PAGE(ENTRY('post', 0, 225)),
+    'views/members/run/builder/.posts-sender/1/0/0.json': PAGE(ENTRY('post', 56, 225)),
     'views/members/run/builder/.refusals': 'folder',
     [`views/members/run/builder/.refusals/${REFUSED_ID}.json`]: '{"commit":1,"code":"not-granted","why":"run/builder may not post to run/other","ofOneMessage":true}',
     'views/members/run/builder/.threads': 'folder',
@@ -149,13 +150,13 @@ const HELD_FOLDER = {
     'views/members/run/critic/.posts-recipient': 'folder',
     'views/members/run/critic/.posts-recipient/1': 'folder',
     'views/members/run/critic/.posts-recipient/1/0': 'folder',
-    'views/members/run/critic/.posts-recipient/1/0/0.json': PAGE(ENTRY('post', 0, 225)),
+    'views/members/run/critic/.posts-recipient/1/0/0.json': PAGE(ENTRY('post', 56, 225)),
     'views/members/run/critic/.threads': 'folder',
     [`views/members/run/critic/.threads/1.open.unread.conversation.=.=.1.${POST_ID}`]: THREAD_ENTRY(1),
     'views/messages': 'folder',
-    [`views/messages/${POST_ID}.delivered`]: '-> 1.226.185:run/builder:run/critic',
-    [`views/messages/${POST_ID}.post`]: '-> 1.0.225:run/builder:run/critic',
-    [`views/messages/${POST_ID}.undeliverable`]: '-> 1.412.207:run/builder:run/critic',
+    [`views/messages/${POST_ID}.delivered`]: '-> 1.282.185:run/builder:run/critic',
+    [`views/messages/${POST_ID}.post`]: '-> 1.56.225:run/builder:run/critic',
+    [`views/messages/${POST_ID}.undeliverable`]: '-> 1.468.207:run/builder:run/critic',
     'views/published': 'folder',
     'views/published/0': 'folder',
     'views/published/0/0.json': '{"commit":1,"token":"<32 hex digits>","board":"<32 hex digits>"}',

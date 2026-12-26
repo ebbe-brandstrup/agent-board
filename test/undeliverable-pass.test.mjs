@@ -1,5 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { settledRetirements } from '../src/forwarder/returning.mjs';
 import { awaitedMessages, undeliverableDecided } from '../src/forwarder/undeliverable-pass.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -53,7 +54,7 @@ function boardOfMessages(count) {
 test('a pass over many followed messages reports progress after each message and each recipient, so no step of it grows with the board between two reports', async () => {
   const { store, asks, progressed } = boardOfMessages(40);
   const timing = { clock: { now: () => at(30) }, leases: { undeliverable: BOUND } };
-  const written = await undeliverableDecided(store, awaitedMessages({ posted: () => {} }), { grants: NO_GRANTS, timing, here: NOWHERE, sayFault: () => {}, progressed });
+  const written = await undeliverableDecided(store, awaitedMessages(settledRetirements()), { grants: NO_GRANTS, timing, here: NOWHERE, sayFault: () => {}, progressed });
   assert.equal(written, 40);
   assert.ok(asks.most <= 2, `at most two asks of the board between two reports of progress, and there were ${asks.most}`);
 });
@@ -61,7 +62,7 @@ test('a pass over many followed messages reports progress after each message and
 test('A68 a run says whom each message it finds posted is to, once, as it finds it', async () => {
   const { store, progressed } = boardOfMessages(3);
   const told = [];
-  const awaited = awaitedMessages({ posted: (to) => told.push(to.toString()) });
+  const awaited = awaitedMessages({ ...settledRetirements(), posted: (to) => told.push(to.toString()) });
   const at30 = { now: at(30), bound: BOUND, sayFault: () => {}, progressed };
   await awaited.due(store, at30);
   await awaited.due(store, at30);
@@ -71,7 +72,7 @@ test('A68 a run says whom each message it finds posted is to, once, as it finds 
 test('a message to a member whose messages are part-way returned is not due its undeliverable fact until they no longer are, and holds up no other', async () => {
   const { store, progressed } = boardOfMessages(2);
   let partWay = ['run/member-0'];
-  const awaited = awaitedMessages({ posted: () => {}, isPartWay: (to) => partWay.includes(to.toString()) });
+  const awaited = awaitedMessages({ ...settledRetirements(), isPartWay: (to) => partWay.includes(to.toString()) });
   const due = async () => (await awaited.due(store, { now: at(30), bound: BOUND, sayFault: () => {}, progressed })).map(({ to }) => to.toString());
   assert.deepEqual(await due(), ['run/member-1']);
   partWay = [];

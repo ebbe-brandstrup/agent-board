@@ -166,7 +166,7 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
     await progressed();
     const plan = publicationOf(rows);
     let linksMade = false;
-    if (plan.commit.text !== '') await made(() => fileWrittenAs(writer, folder.views.commit(commit), plan.commit.text, now));
+    await made(() => fileWrittenAs(writer, folder.views.commit(commit), plan.commit.text, now));
     if (plan.links.length > 0) {
       await writer.makeFolder(folder.views.links);
       for (const { name, target } of plan.links) if (await made(() => linkWrittenAs(writer, path.join(folder.views.links, name), target, now))) linksMade = true;

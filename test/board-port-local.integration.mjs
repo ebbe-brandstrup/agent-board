@@ -1,3 +1,4 @@
+import { copyFile, rm } from 'node:fs/promises';
 import { a22State } from './support/places/a22-state.mjs';
 import { boardPortSuite } from './support/places/board-port-suite.mjs';
 import { damagedRecordsSuite, damagedUndeliverableSuite } from './support/places/damaged-records-suite.mjs';
@@ -32,6 +33,7 @@ async function openLocalBoard(options) {
     stop: () => board.stop(),
     fillOutbox: (member) => placeInOutbox(boardFolder(board.folder), member, Array.from({ length: MAX_OUTBOX_ENTRIES }, () => postTo(MemberId.parse(MEMBERS.critic), 'waiting'))),
     placeRecordText: (member, text) => board.placeRecordText(member, text),
+    recordCopied: () => recordCopied(boardFolder(board.folder)),
     forwarderLines: () => board.forwarderLines(),
     placeDamaged: (damages, between) => placeDamaged(board, damages, between),
     damageFact: (id, fact, between) => damageFact(board, id, fact, between),
@@ -55,6 +57,16 @@ returnedSuite(openLocalBoard);
 inboxSuite(openLocalBoard);
 damagedRecordsSuite(openLocalBoard, damagesOnDisk);
 damagedUndeliverableSuite(openLocalBoard, damagesOnDisk);
+
+/** Copies the board's record, and gives a function that puts the copy back as `KNOWN_LIMITATIONS.md` says to, a recorder's view left as it is. */
+async function recordCopied({ record, views }) {
+  const copy = `${record}.copy`;
+  await copyFile(record, copy);
+  return async () => {
+    await copyFile(copy, record);
+    await rm(views.root, { recursive: true });
+  };
+}
 
 /** The timing a command opens the board with: the machine's clock, and the deadline its time limit sets from now, where it has one. */
 function timingFor(command) {

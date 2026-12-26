@@ -256,8 +256,8 @@ removes the record.
 2. Put the copy in place of `record.sqlite`, and remove `record.sqlite-journal` beside it if there is one. A journal
    left from the record before would be applied to the copy the next time it is opened.
 3. Remove the board folder's `views` folder. Remove each recorder's view of the board too, with the `-wal` and `-shm`
-   files beside it. The copy is the same board to a recorder, so one that had read past the copy would go on from
-   there: it would keep messages the copy does not hold, and miss what the board records until it is past that place.
+   files beside it. A recorder that had read past the copy refuses its view, `bad-view`, until it is removed, as the
+   view holds messages the copy does not.
 4. Start the board's sessions and forwarder again. Commands are refused, or wait, until a forwarder has published the
    restored record, and none reads what the record before held.
 

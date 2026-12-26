@@ -8,7 +8,7 @@ import { holdsBytes, regularTextIfPresent } from './files.mjs';
 import { readWholeOwnedRecord } from './owned-record.mjs';
 import { entriesAt, hasEntryOnlyPast, placedPosts } from './thread-views.mjs';
 import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from './view-answers.mjs';
-import { asView, badView, headAt, isHeldUnread, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS, standInNamed, unreadableView, ViewNotRead } from './views.mjs';
+import { asView, badView, commitLine, headAt, isHeldUnread, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS, standInNamed, tokenInLine, unreadableView, ViewNotRead } from './views.mjs';
 
 /**
  * Every read of the local board's views (`views.mjs`), by a member and by the forwarder's
@@ -77,7 +77,10 @@ export async function unlessTheViewsCannotBeRead(read, otherwise) {
 
 /**
  * @typedef {object} ViewsAtMark the views as of one mark
- * @property {{ commit: number, board?: string }} mark the commit they are of, and the board, undefined where nothing is published
+ * @property {{ commit: number, token?: string, board?: string }} mark the commit they are of, its token and the board, both undefined
+ *   where nothing is published
+ * @property {(through: { commit: number, token: string }) => Promise<boolean>} isOfThisHistory whether the mark covers the
+ *   commit, and the record made it with that token
  * @property {(member: object) => Promise<typeof NO_HEAD>} head the member's head as of the mark
  * @property {(id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} message
  *   the message as `publishedMessage` gives it, of its records of `kinds` alone, every record of it where not given
@@ -109,6 +112,7 @@ function viewsAt(folder, mark, afterListing) {
   };
   return {
     mark,
+    isOfThisHistory: async (through) => through.commit <= mark.commit && await tokenOfCommit(folder, through) === through.token,
     head,
     message,
     messageAsSeenBy: (member, id, kinds) => messageUnlessLost(id, { kinds, isListed: async () => listsAsItsOwn(await head(member), id.toString()) }),
@@ -343,6 +347,12 @@ async function linkTarget(link) {
 async function recordAt(folder, where, named) {
   if (isHeldUnread(where)) return { record: standInNamed(named) };
   return recordInLine(await bytesAt(folder.views.commit(where.commit), where), named);
+}
+
+/** The record's token for `commit`, as the first line of the commit's file says it, every token being as long as `token`. */
+async function tokenOfCommit(folder, { commit, token }) {
+  const length = Buffer.byteLength(commitLine({ commit, token }));
+  return tokenInLine(await bytesAt(folder.views.commit(commit), { commit, at: 0, length }));
 }
 
 /** The bytes of a commit file a pointer names, the file opened without waiting, as `regularTextIfPresent` opens one, and the pointer checked against it before it is read. */

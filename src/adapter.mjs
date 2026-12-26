@@ -193,7 +193,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   gives its records only to a reader whose grants let it post to no one, as a recorder's do, so
  *   only such a reader's credential carries what reading them takes. Refuses `not-granted` for a
  *   reader the grants do not define or let post, and `bad-position` for an `after` that is not a
- *   position's text, or that another board gave: a position names its board. A member the reader stops reading, for a while or for good, keeps its place in
+ *   position's text, that another board gave, or that this one gave before an older copy of it was put
+ *   back in its place. A member the reader stops reading, for a while or for good, keeps its place in
  *   the position, and is read on from there once the reader may read it again; what was given
  *   before stays the reader's.
  * - `threads(reader, { open?, kinds?, project?, effort?, after?, limit? })` resolves to

@@ -1,5 +1,5 @@
 import { entryName, placedName } from './thread-views.mjs';
-import { linkName, PAGE_SIZE } from './views.mjs';
+import { commitLine, linkName, PAGE_SIZE } from './views.mjs';
 
 /**
  * What the forwarder publishes of one commit of the local record, as the text of each view, in the
@@ -51,14 +51,15 @@ export function pageOf(entries) {
 }
 
 /**
- * The commit file's text, a line for each post and then each fact, and each record with where its
+ * The commit file's text, the line that says the commit (`commitLine`), then a line for each post and then each fact, and each record with where its
  * line sits, counted in bytes. A record's text goes in as the record holds it, which is JSON. A
  * record without a text, as one that cannot be read, has no line and sits nowhere.
  */
 function placedRecords(rows) {
-  const lines = [];
+  const first = commitLine(rows);
+  const lines = [first];
   const placed = [];
-  let at = 0;
+  let at = Buffer.byteLength(first) + 1;
   for (const row of [...rows.posts, ...rows.facts]) {
     if (row.text === undefined) {
       placed.push({ ...row, where: { commit: row.commit, at: 0, length: 0 } });
