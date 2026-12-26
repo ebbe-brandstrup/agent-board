@@ -416,5 +416,9 @@ review's note on a recorder and a lagging server went to the cluster's entry in 
 - `TECH_DEBT.md`: a local board returns a mailbox whole; many messages undeliverable at once on NATS; what a long credential
   costs a server; a listener made again as the server removes it; and two faults older than this effort, a read told as
   lost that the board holds, and no real harness's flow showing a read kept.
-- For the captain: `AGENTS.md` opens by saying a message ends in one of two ways, and there are three. The review of the
-  project's agent documents is offered in the closing message and has not run.
+
+**The review of the project's agent documents** ran after the closing passes, and the captain approved what it proposed.
+`AGENTS.md` names the three ends a message has, says that a message can have more parties than two and what a design that
+adds one must list, and names a board's adapter among the places that hold no rule. A rule on work whose size grows with
+the board is attached to the adapters and the forwarder. A document of general policies, read in every session, was not
+made, as it would repeat `AGENTS.md`.

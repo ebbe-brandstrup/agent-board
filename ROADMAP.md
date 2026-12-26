@@ -28,7 +28,11 @@ commands' own help carries the contracts; what a person who runs an installation
   gives a message to a reader of its recipient's inbox too; a credential may read granted inboxes; `board listen` still
   gives a returned message, and one it gave stays unread until it is marked read.
 - **The recorder.** Its view keeps which board it was read from. It is refused (`bad-view`) on another board, and on its own
-  once an older copy of it was put back; its kinds include `returned`.
+  once an older copy of it was put back; its kinds include `returned`, whose row names the successor. A recorder granted
+  a member's inbox also records what was sent to that member.
+- **Where the README knows only a read and an undeliverable fact.** What `board facts` gives, the paragraph that says an
+  answer explains what its facts mean, "A receiver settles nothing; a message is settled by its read", and what
+  `board thread` shows of each message all leave out a returned one.
 - **Setting up a NATS server.** `max_control_line` is 1 MiB, not 64 KiB. An installation with a shorter line sets it and
   reloads the server (`nats-server --signal reload`), which ends no connection, before it issues credentials. A shorter
   line does while every credential is 4 KiB shorter than it, and `board issue` says when one is not. The line lets a client
