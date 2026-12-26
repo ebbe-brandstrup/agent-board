@@ -7,6 +7,7 @@ import { parsedJson, shaped } from '../shape.mjs';
 import { heldFacts, heldLog, unreadableMessage, unreadableRefusal } from '../unreadable.mjs';
 import { isWrittenOnce } from './stream-writes.mjs';
 import { STREAM } from './layout.mjs';
+import { heldUnderTheFirst } from './stored-messages.mjs';
 import { SUBJECTS } from './subjects.mjs';
 
 /**
@@ -25,16 +26,17 @@ import { SUBJECTS } from './subjects.mjs';
  *
  * @param {object} client a forwarder's client
  * @param {{ owner: import('../member-id.mjs').MemberId, name: string, text?: string }} entry
- * @param {{ filters: () => string[], sayFault: import('../forwarder/faults-said.mjs').SayFault }} reading `filters`
+ * @param {{ filters: () => string[], sayFault: import('../forwarder/faults-said.mjs').SayFault, progressed?: () => Promise<void> }} reading `filters`
  *   gives those of the posts the request's member may read, asked for only where the record of a
- *   message's id does not lead to its post; `sayFault` is told each record that cannot be read, by its subject
+ *   message's id does not lead to its post; `sayFault` is told each record that cannot be read, by its subject;
+ *   `progressed` is called after each fact read of a message's log, which has no bound
  * @returns {Promise<import('../forwarder/decisions.mjs').RecordLookUp>} whose `refusal` is the stored
  *   message, unread, since a decision asks only whether there is one
- * @throws what the server or the connection raised, and nothing for what the board holds
+ * @throws what the server or the connection raised, and what `progressed` throws, and nothing for what the board holds
  */
-export async function recordFor(client, entry, { filters, sayFault }) {
+export async function recordFor(client, entry, { filters, sayFault, progressed = async () => {} }) {
   const messages = new Map();
-  for (const id of idsDecisionReads(entry)) messages.set(id.toString(), await messageAt(client, id, { filters, sayFault }));
+  for (const id of idsDecisionReads(entry)) messages.set(id.toString(), await messageAt(client, id, { filters, sayFault, progressed }));
   const refusal = requestOrUndefined(entry.name) === undefined ? undefined : await storedAt(client, SUBJECTS.refused(entry.owner, entry.name), () => true, sayFault);
   const thread = threadAskedOf(entry.name);
   const hadPost = thread !== undefined && await hadPostIn(client, thread, entry.owner);
@@ -74,7 +76,7 @@ async function hadPostIn(client, thread, member) {
  * @returns {Promise<{ address?: object, post: () => import('../records.mjs').Post, facts: () => object, log: () => object[] } | undefined>}
  *   no address for an id the board holds whose post is found neither way; undefined for an id the board does not hold
  */
-async function messageAt(client, id, { filters, sayFault }) {
+async function messageAt(client, id, { filters, sayFault, progressed }) {
   const indexed = await storedAt(client, SUBJECTS.id(id), (text) => addressOfMessage(id, text), sayFault);
   if (indexed === undefined) return undefined;
   const found = await postIndexed(client, id, indexed.value, sayFault) ?? await postAmong(client, id, filters(), sayFault);
@@ -87,7 +89,7 @@ async function messageAt(client, id, { filters, sayFault }) {
     return fact !== undefined;
   };
   for (const kind of FACT_KINDS) await added(kind);
-  for (let number = 1; await added(String(number)); number += 1);
+  for (let number = 1; await added(String(number)); number += 1) await progressed();
   return { address: found.address, post: () => given(found.post), facts: () => heldFacts(facts), log: () => heldLog(facts) };
 }
 
@@ -101,11 +103,8 @@ async function postIndexed(client, id, address, sayFault) {
 
 /** The post of the message `id` among those `filters` match, undefined for none. */
 async function postAmong(client, id, filters, sayFault) {
-  for (const filter of filters) {
-    const stored = await client.first(STREAM, SUBJECTS.withId(filter, id));
-    if (stored !== null) return postAddressed(client, SUBJECTS.parsePost(stored.subject), sayFault);
-  }
-  return undefined;
+  const stored = await heldUnderTheFirst(filters, (filter) => client.first(STREAM, SUBJECTS.withId(filter, id)));
+  return stored === undefined ? undefined : postAddressed(client, SUBJECTS.parsePost(stored.subject), sayFault);
 }
 
 async function postAddressed(client, address, sayFault) {
@@ -253,14 +252,14 @@ function joinsForTheFirstTime(record, { fact, about, thread }) {
   return fact === 'filed' && !record.post(about).thread.equals(thread) && !record.log(about).some((earlier) => earlier.fact === 'filed' && earlier.thread.equals(thread));
 }
 
-const inThread = (thread, address) => ({ subject: SUBJECTS.inThread(thread, address), payload: SUBJECTS.post(address).slice('board.post.'.length) });
+const inThread = (thread, address) => ({ subject: SUBJECTS.inThread(thread, address), payload: SUBJECTS.address(address) });
 
 function postRecords(record, post, records) {
   const address = { to: post.to, id: post.id, from: post.from };
   const subjectOf = (fact) => (fact.about.equals(post.id) ? SUBJECTS.fact(factKey(fact), address) : factSubject(record, fact));
   const facts = records.filter((one) => one.kind === 'fact').map((fact) => ({ subject: subjectOf(fact), payload: serialiseRecord(fact) }));
   return [
-    { subject: SUBJECTS.id(post.id), payload: SUBJECTS.post(address).slice('board.post.'.length) },
+    { subject: SUBJECTS.id(post.id), payload: SUBJECTS.address(address) },
     inThread(post.thread, address),
     ...facts,
     { subject: SUBJECTS.post(address), payload: serialiseRecord(post) },

@@ -62,7 +62,7 @@ export function connectionToSlowServer({ answer, manyAnswer = () => [noResults()
 
 const encoded = (text) => new TextEncoder().encode(text);
 /** A direct get's answer holding a stored message, as the server gives it. */
-const storedReply = (subject, text) => ({ data: encoded(text), headers: { code: 0, last: (name) => (name === 'Nats-Subject' ? subject : undefined), get: () => undefined, has: () => false, keys: () => [] }, string: () => text });
+export const storedReply = (subject, text) => ({ data: encoded(text), headers: { code: 0, last: (name) => (name === 'Nats-Subject' ? subject : undefined), get: () => undefined, has: () => false, keys: () => [] }, string: () => text });
 /** A consumer's information, as the server answers a request to make one or to ask about one. */
 const consumerInfo = (name, { pending, delivered }) => ({ type: 'io.nats.jetstream.api.v1.consumer_info_response', stream_name: 'KV_unread', name, created: '2026-12-08T10:00:00Z', config: { name }, delivered: { consumer_seq: delivered, stream_seq: delivered }, ack_floor: { consumer_seq: 0, stream_seq: 0 }, num_ack_pending: 0, num_redelivered: 0, num_waiting: 0, num_pending: pending });
 
@@ -70,34 +70,47 @@ const KEYS_OF_UNREAD = '$KV.unread.';
 
 /**
  * A connection to a server whose `unread` bucket holds `entries`, each a subject and its sequence,
- * and whose board holds the records `stored` maps from their subjects. It answers every request at
- * once and records each request's subject in `asked`, in order, so a case counts what a NATS module
- * asks of the server. A get by subject answers the record stored there, or that there is none. A
- * write to one of the bucket's keys, as a key's removal is, is taken, and the key it names is added
- * to `removed`. Any other request is answered that nothing is there. A view made on the bucket is
- * handed its first `handedAtOnce` entries as it is made, and the rest once it is asked about, whose
- * answer says until then that they are pending, as a server does whose messages are still on their
- * way to the view.
+ * and whose board holds the records `stored` maps from their subjects. Both are as the case gives them
+ * throughout: nothing written is kept. It answers every request at once and records each request's subject
+ * in `asked`, in order, so a case counts what a NATS module asks of the server.
  *
- * @param {{ entries: { subject: string, seq: number }[], stored?: Map<string, string>, handedAtOnce?: number }} held
+ * - A get by subject answers the record stored there, or that there is none.
+ * - Every write to the board or to the bucket is answered as taken, whatever it expects, and the key of one to
+ *   the bucket, as a key's removal is, is added to `removed`. A case about a write refused gives the refusal itself.
+ * - Each view made is noted in `made`, by the configuration it was made with. A view made on the bucket is
+ *   handed its first `handedAtOnce` entries, from the place it asks for on, as it is made, and the rest once it is asked about, whose
+ *   answer says until then that they are pending, as a server does whose messages are still on their
+ *   way to the view.
+ * - Any other request is answered that nothing is there.
+ *
+ * @param {{ entries: { subject: string, seq: number, headers?: object }[], stored?: Map<string, string>, handedAtOnce?: number }} held
  */
 export function connectionToUnreadBucket({ entries, stored = new Map(), handedAtOnce = entries.length }) {
   const asked = [];
   const removed = [];
+  const made = [];
   const deliveries = new Map();
   const views = new Map();
   const handOver = (view, part) => {
-    for (const { subject, seq } of part) {
+    for (const { subject, seq, headers } of part) {
       view.delivered += 1;
-      deliveries.get(view.inbox)?.({ subject, reply: `$JS.ACK.KV_unread.${view.name}.1.${seq}.${view.delivered}.1765188000000000000.0`, headers: undefined, data: encoded(''), string: () => '' });
+      deliveries.get(view.inbox)?.({ subject, reply: `$JS.ACK.KV_unread.${view.name}.1.${seq}.${view.delivered}.1765188000000000000.0`, headers, data: encoded(''), string: () => '' });
     }
   };
-  const answer = (subject, body) => {
+  const written = (subject) => {
+    if (subject.startsWith(KEYS_OF_UNREAD)) removed.push(subject.slice(KEYS_OF_UNREAD.length));
+    return apiReply({ stream: 'STREAM', seq: 1 });
+  };
+  const answer = (subject, data) => {
+    if (subject.startsWith('board.') || subject.startsWith(KEYS_OF_UNREAD)) return written(subject);
+    const body = data?.length > 0 ? JSON.parse(new TextDecoder().decode(data)) : undefined;
     const [, , kind, verb, , name] = subject.split('.');
     if (kind === 'CONSUMER' && verb === 'CREATE') {
-      const view = { name: body.config.name, inbox: body.config.deliver_subject, delivered: 0, held: entries.slice(handedAtOnce) };
+      const askedFor = entries.filter(({ seq }) => seq >= (body.config.opt_start_seq ?? 0));
+      const view = { name: body.config.name, inbox: body.config.deliver_subject, delivered: 0, held: askedFor.slice(handedAtOnce) };
       views.set(view.name, view);
-      handOver(view, entries.slice(0, handedAtOnce));
+      made.push(body.config);
+      handOver(view, askedFor.slice(0, handedAtOnce));
       return apiReply(consumerInfo(view.name, { pending: view.held.length, delivered: view.delivered }));
     }
     if (kind === 'CONSUMER' && verb === 'INFO') {
@@ -111,15 +124,12 @@ export function connectionToUnreadBucket({ entries, stored = new Map(), handedAt
       const got = subject.split('.').slice(5).join('.');
       return stored.has(got) ? storedReply(got, stored.get(got)) : notFound();
     }
-    if (subject.startsWith(KEYS_OF_UNREAD)) {
-      removed.push(subject.slice(KEYS_OF_UNREAD.length));
-      return apiReply({ stream: 'KV_unread', seq: entries.length + removed.length });
-    }
     return notFound();
   };
   return {
     asked,
     removed,
+    made,
     options: { inboxPrefix: '_INBOX' },
     features: { get: () => ({ min: '0', ok: true }) },
     isClosed: () => false,
@@ -132,7 +142,7 @@ export function connectionToUnreadBucket({ entries, stored = new Map(), handedAt
     },
     request: async (subject, data) => {
       asked.push(subject);
-      return answer(subject, data?.length > 0 ? JSON.parse(new TextDecoder().decode(data)) : undefined);
+      return answer(subject, data);
     },
   };
 }

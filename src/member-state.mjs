@@ -1,6 +1,7 @@
 import { isLive } from './lease.mjs';
 import { isTurnOfItsProcess } from './member-record.mjs';
 import { MEANING_OF_ABSENCE } from './records.mjs';
+import { meaningOfRetirement } from './retirement.mjs';
 import { msOfTime } from './time-forms.mjs';
 
 /**
@@ -68,6 +69,22 @@ export function presenceOf(record, reading) {
  */
 export function answerOfPresence(presence) {
   return presence.present ? presence : { ...presence, means: MEANING_OF_ABSENCE };
+}
+
+/**
+ * An answer about what a member is doing, as it is given of a member that may be retired. What the member's
+ * session is doing is still given, as it can be running as its member is retired.
+ *
+ * @template T
+ * @param {T} answer with what it means for a message posted to the member in `means`, if it says
+ * @param {{ member: import('./member-id.mjs').MemberId, successor?: import('./member-id.mjs').MemberId }} retirement
+ *   `successor` undefined for a member that is not retired
+ * @returns {T | T & { retiredTo: import('./member-id.mjs').MemberId, means: string }} the answer as it is without
+ *   a successor, and otherwise with the successor and what being retired means (`meaningOfRetirement`) in the
+ *   place of any `means` it had
+ */
+export function withRetirement(answer, { member, successor }) {
+  return successor === undefined ? answer : { ...answer, retiredTo: successor, means: meaningOfRetirement(member, successor) };
 }
 
 function isOffline(record, harnessLives) {

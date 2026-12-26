@@ -3,9 +3,10 @@ import { BoardId } from '../ids.mjs';
 import { entriesOf } from '../thread-listing.mjs';
 import { commitIn, isNumbered, ofCommit } from './record-numbers.mjs';
 import { factRow, isNamed, postRow } from './record-rows.mjs';
+import { endsUnread } from './record-schema.mjs';
 
-/** The facts a thread is made of beside its posts: each read, and every fact in a post's log, whose kind is its number there. */
-const OF_THREADS = `(kind = 'read' OR kind GLOB '[1-9]*')`;
+/** The facts a thread is made of beside its posts: each that ends a post's being unread, and every fact in a post's log, whose kind is its number there. */
+const OF_THREADS = `(${endsUnread('kind')} OR kind GLOB '[1-9]*')`;
 const THROUGH = `${commitIn('recorded_in')} <= ?2`;
 /** Every post that was ever in the thread `?1` through commit `?2`: posted there, or filed there. */
 const EVER_IN = `SELECT id FROM posts WHERE thread = ?1 AND ${THROUGH} UNION SELECT about FROM facts WHERE thread = ?1 AND ${THROUGH}`;

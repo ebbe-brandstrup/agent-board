@@ -13,7 +13,7 @@ export const NO_ASK = 'none';
  * @typedef {{ id: string, text: string }} Prompt what the harness records as typed by a person, with
  *   the id minted for it
  * @typedef {{ id: string, thread: string, answered: boolean }} Handed a message the owner sent from a
- *   reader, handed over in the turn, and whether the board holds an answer to it
+ *   reader, handed over in the turn, and whether the board holds the agent's own reply to it
  * @typedef {object} Turn one turn of an agent's session, every id in it as text
  * @property {(Prompt | Handed)[]} asked the owner's messages of the turn, oldest first
  * @property {Declared[]} declared the texts programs said they typed, not yet matched to a prompt

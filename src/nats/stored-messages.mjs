@@ -6,8 +6,9 @@ const [STORED_ON, STORED_AT] = ['Nats-Subject', 'Nats-Sequence'];
 
 /**
  * A stream's or a bucket's stored messages as every read of the board's gives them, and the reads that
- * ask for them by their place: the last on a subject, the first on a filter from a sequence, those
- * that follow it a page at a time, and the last on each subject a filter matches. Whether a message's headers can be read is judged here alone.
+ * ask for them by their place: the last on a subject, the last on a filter, the first on a filter from a
+ * sequence, those that follow it a page at a time, and the last on each subject a filter matches. Whether a
+ * message's headers can be read is judged here alone.
  *
  * @typedef {object} StoredMessage a message a stream holds, given whatever it holds: a read fails
  *   only for the server's or the connection's sake, and what cannot be read is refused where it is read
@@ -15,22 +16,26 @@ const [STORED_ON, STORED_AT] = ['Nats-Subject', 'Nats-Sequence'];
  * @property {number | undefined} seq its place in the stream; undefined where only its headers say it and they cannot be read
  * @property {Date} [time] when it was stored, where the read gives it
  * @property {string} [reply] the subject that acknowledges it, where it was pulled
- * @property {Uint8Array} data its bytes, judged by nothing
+ * @property {number} [size] the size of its text in bytes, where the read asked for it in place of the text
+ *   (`headersOnly` of `stream-views.mjs`)
+ * @property {Uint8Array} data its bytes, judged by nothing, none where the read asked for its size
  * @property {object | undefined} headers refused `bad-record` where they cannot be read, or are the server's own words, as no writer of the board's leaves them
  * @property {() => string} string its text, refused as its headers are
  */
 
 /**
  * @param {object} message as a client library gives it
- * @param {{ subject?: string, seq?: number, time?: Date }} place what the read knows of it beside its headers; its subject is the message's own where `place` names none
+ * @param {{ subject?: string, seq?: number, time?: Date, size?: number }} place what the read knows of it
+ *   beside its headers; its subject is the message's own where `place` names none
  * @returns {Readonly<StoredMessage>}
  */
 export function storedMessage(message, place = {}) {
-  const { seq, time } = place;
+  const { seq, time, size } = place;
   return Object.freeze({
     subject: 'subject' in place ? place.subject : message.subject,
     seq,
     time,
+    size,
     reply: message.reply,
     data: message.data,
     get headers() {
@@ -81,10 +86,24 @@ export async function answeredAsStored(ask, { subject, placeOf = () => ({}) } = 
   }
 }
 
+/**
+ * What is held under the first of `filters` that holds any, every filter asked at once, so it takes one
+ * round trip however many there are.
+ *
+ * @template T
+ * @param {string[]} filters
+ * @param {(filter: string) => Promise<T | null | undefined>} look gives what is held under one, null or undefined for nothing
+ * @returns {Promise<T | undefined>} undefined where none holds any; it fails where any look does
+ */
+export async function heldUnderTheFirst(filters, look) {
+  const held = await Promise.all(filters.map((filter) => look(filter)));
+  return held.find((one) => one !== undefined && one !== null);
+}
+
 /** @returns {Promise<Readonly<StoredMessage> | null>} the last message on `subject` in `stream`; null where it holds none */
 export async function lastOn(jsm, stream, subject) {
   const ask = async () => withItsHeaders(await jsm.direct.getMessage(stream, { last_by_subj: subject }));
-  return (await answeredAsStored(ask, { subject, placeOf: ({ seq }) => ({ seq }) })) ?? null;
+  return (await answeredAsStored(ask, { subject, placeOf: ({ seq, time }) => ({ seq, time }) })) ?? null;
 }
 
 /**
@@ -95,7 +114,19 @@ export async function lastOn(jsm, stream, subject) {
  * @returns {Promise<Readonly<StoredMessage> | null>} null where the stream holds none
  */
 export async function firstFrom(jsm, stream, filter, seq) {
-  const message = await jsm.streams.getMessage(stream, { next_by_subj: filter, seq });
+  return askedOfTheLeader(jsm, stream, { next_by_subj: filter, seq });
+}
+
+/**
+ * @returns {Promise<Readonly<StoredMessage> | null>} the last message on `filter` in `stream`, asked of the
+ *   stream's leader as `firstFrom` asks; null where it holds none
+ */
+export async function lastOf(jsm, stream, filter) {
+  return askedOfTheLeader(jsm, stream, { last_by_subj: filter });
+}
+
+async function askedOfTheLeader(jsm, stream, query) {
+  const message = await jsm.streams.getMessage(stream, query);
   return message === null ? null : storedMessage(withItsHeaders(message), { seq: message.seq });
 }
 
@@ -136,6 +167,7 @@ function withItsHeaders(message) {
   return {
     subject: message.subject,
     seq: message.seq,
+    time: message.time,
     data: message.data,
     get headers() {
       return message.header;

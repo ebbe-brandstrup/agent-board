@@ -2,8 +2,10 @@ import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { STREAM } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
-import { entriesToWrite, labelsHeld, publishedThrough } from '../src/nats/thread-entries.mjs';
+import { entriesToWrite, labelsHeld, publishedThrough, threadsPublished } from '../src/nats/thread-entries.mjs';
+import { askCounter } from './support/values/nats/ask-counter.mjs';
 
 const [owner, agent] = ['owner', 'run/agent'].map((id) => MemberId.parse(id));
 const thread = BoardId.parse('01JDQ0000000000000000000A0');
@@ -47,4 +49,46 @@ test('a thread whose entry is being put in the place of another is held once, by
   const [older, newer] = [held(3, entry(owner, EARLIER)), held(9, entry(owner, LATER))];
   const labels = labelsHeld([newer, held(5, entry(owner, `open.read.aside.=.=.4.${other}`)), older, { seq: 11, subject: 'thread.owner.x' }]);
   assert.deepEqual(labels.map(({ id, place }) => [id, place]).sort(), [[`${thread}`, 2], [`${other}`, 4]]);
+});
+
+const addressOf = (index) => ({ to: owner, id: BoardId.parse(`01JF${String(index).padStart(22, '0')}`), from: agent });
+
+/**
+ * A client of a board whose record holds a fact of each of `facts` messages, each
+ * once in `inThreads`, and `posts` posts that were ever in any thread, of whose records nothing can be read. Each ask is counted by `asked`.
+ */
+function clientOfThreads({ facts, posts = 0, inThreads = [], asked }) {
+  const pageOf = (stored, { from, most }) => stored.filter(({ seq }) => seq >= from).slice(0, most);
+  const recorded = Array.from({ length: facts }, (_, index) => ({ subject: SUBJECTS.fact('delivered', addressOf(index)), seq: index + 1 }));
+  const indexed = Array.from({ length: posts }, (_, index) => ({ subject: 'an index of posts', seq: index + 1, string: () => SUBJECTS.address(addressOf(index)) }));
+  const threads = inThreads.map((id, index) => ({ subject: SUBJECTS.inThread(id, addressOf(0)), seq: index + 1 }));
+  return {
+    clock: { sleep: async () => {} },
+    get: async () => null,
+    first: async (stream, filter, from) => asked(threads.find(({ seq }) => seq >= from) ?? null),
+    page: async (stream, filter, page) => asked(pageOf(filter === 'board.fact.>' ? recorded : indexed, page)),
+    lastMessages: async (stream) => asked(stream === STREAM ? [{ subject: undefined, seq: undefined }] : []),
+    writeAfter: async () => asked(1),
+  };
+}
+
+test('looking up the threads of many facts reports progress as it goes', async () => {
+  const { counted, asked, progressed } = askCounter();
+  await threadsPublished(clientOfThreads({ facts: 200, asked }), { sayFault: () => {}, progressed });
+  assert.ok(counted.reports >= 4 && counted.most <= 53, JSON.stringify(counted));
+});
+
+test('reading a thread of many posts reports progress after each few asks', async () => {
+  const { counted, asked, progressed } = askCounter();
+  await threadsPublished(clientOfThreads({ facts: 1, posts: 2000, inThreads: [thread], asked }), { sayFault: () => {}, progressed });
+  assert.ok(counted.reports > 40 && counted.most <= 5, JSON.stringify(counted));
+});
+
+test('a report of progress that fails while a thread is read ends the publishing, and is not said as a fault of the thread', async () => {
+  const failure = new RangeError('the renewal failed');
+  const said = [];
+  let reports = 0;
+  const progressed = async () => { reports += 1; if (reports > 1) throw failure; };
+  await assert.rejects(threadsPublished(clientOfThreads({ facts: 1, posts: 1, inThreads: [thread], asked: (answer) => answer }), { sayFault: (at) => said.push(at), progressed }), failure);
+  assert.deepEqual(said, []);
 });

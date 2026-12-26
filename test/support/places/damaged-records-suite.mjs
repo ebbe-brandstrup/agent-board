@@ -82,8 +82,9 @@ export function damagedRecordsSuite(openBoard, damages) {
       assert.deepEqual(given([await settles(signal, portOf(critic).nextUnread(critic, { session }), 'the message still unread is given')]), [{ id: between.last.toString(), text: 'last' }]);
     });
 
-    test("a sender's posts and a recorder's records give every message, one that cannot be read by its id in its place", async () => {
+    test("a sender's posts, a recipient's inbox and a recorder's records give every message, one that cannot be read by its id in its place", async () => {
       assert.deepEqual(given(await portOf(critic).posts(critic, builder)), wholeHistory());
+      assert.deepEqual(given(await portOf(critic).inbox(critic, critic, { unread: false })), wholeHistory());
       const items = new Map();
       for (let after, read; read === undefined || read.records.length > 0; after = read.position) {
         read = await portOf(recorder).records(recorder, { after });

@@ -1,7 +1,6 @@
-import { memberListOf } from '../member-list.mjs';
 import { listingAsked, pageOf, totalOf } from '../thread-listing.mjs';
 import { threadShown, threadsShown, threadStandIn } from '../thread-answers.mjs';
-import { readGrants } from './grants-folder.mjs';
+import { membersShownTo } from './members-shown.mjs';
 import { readViews, unlessTheViewsCannotBeRead } from './view-reads.mjs';
 
 /**
@@ -40,7 +39,7 @@ export async function threadGiven(folder, reader, thread) {
 /** The port's `threads`: refused `not-granted` for a reader the grants do not define. */
 export async function threads(folder, reader, given, memberState) {
   const asked = listingAsked(given);
-  const listed = memberListOf(await readGrants(folder.grants), reader);
+  const members = await membersShownTo(folder, reader, memberState);
   const page = await threadsGiven(folder, reader, asked);
-  return { ...page, threads: await threadsShown(reader, page.threads, { listed, memberState }) };
+  return { ...page, threads: await threadsShown(reader, page.threads, members) };
 }

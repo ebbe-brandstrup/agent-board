@@ -1,6 +1,7 @@
 import { addressable, filesOf, mayRecord, memberFields, refuseUnlessDefined } from './grants.mjs';
 import { MemberId } from './member-id.mjs';
 import { meaningOfState } from './records.mjs';
+import { MEANING_OF_THE_RETIRED } from './retirement.mjs';
 import { holding, parsedJson, shaped } from './shape.mjs';
 
 const LIST = { members: 'list' };
@@ -52,22 +53,32 @@ export function parseMemberList(text) {
 }
 
 /**
- * @param {ListedMember[]} list
- * @param {(member: MemberId) => Promise<{ state: string, since?: string }>} memberState the port's `memberState`
- * @returns {Promise<(ListedMember & { state: string, since?: string })[]>} each member with its state now,
- *   and since when where that is known
+ * @typedef {{ memberState: (member: MemberId) => Promise<{ state: string, since?: string }>,
+ *   successorOf: (member: MemberId) => Promise<MemberId | undefined> }} MemberLookUps what is asked of each
+ *   listed member, as the port's operations of those names answer it
  */
-export async function withStates(list, memberState) {
+
+/**
+ * @param {ListedMember[]} list
+ * @param {MemberLookUps} lookUps
+ * @returns {Promise<(ListedMember & { state: string, since?: string, retiredTo?: MemberId })[]>} each member with
+ *   its state now, since when where that is known, and its successor where it is retired
+ */
+export async function withStates(list, { memberState, successorOf }) {
   return Promise.all(list.map(async (member) => {
-    const { state, since } = await memberState(member.id);
-    return { ...member, state, ...(since === undefined ? {} : { since }) };
+    const [{ state, since }, successor] = await Promise.all([memberState(member.id), successorOf(member.id)]);
+    return { ...member, state, ...(since === undefined ? {} : { since }), ...(successor === undefined ? {} : { retiredTo: successor }) };
   }));
 }
 
 /**
- * @param {{ state: string }[]} listed
- * @returns {Record<string, string>} what each state among them means for a message posted to a member in it
+ * @param {{ state: string, retiredTo?: MemberId }[]} listed
+ * @returns {Record<string, string>} what each state among the members that are not retired means for a message
+ *   posted to a member in it, and under `retired`, where any is, what being retired means
  */
 export function statesSaid(listed) {
-  return Object.fromEntries(listed.map(({ state }) => [state, meaningOfState(state)]));
+  const [retired, others] = [listed.filter(isRetired), listed.filter((member) => !isRetired(member))];
+  return { ...Object.fromEntries(others.map(({ state }) => [state, meaningOfState(state)])), ...(retired.length === 0 ? {} : { retired: MEANING_OF_THE_RETIRED }) };
 }
+
+const isRetired = ({ retiredTo }) => retiredTo !== undefined;

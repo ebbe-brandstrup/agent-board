@@ -133,8 +133,8 @@ See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-turns-end-the-board-could-not-t
 ## agy does not show you why the board failed
 
 **What happens.** Where the board refuses one of agy's hooks, a read of your session's could not be recorded, or the board
-will not take a message you typed or the agent's reply to it as a thread, nothing in the session says so. In Claude Code, Codex and pi a message does. Senders are told as ever whether a message was read
-or could not be delivered.
+will not take a message you typed or the agent's reply to it as a thread, nothing in the session says so. In Claude Code, Codex and pi a message does. Senders are told as ever what became of a
+message: it was read, it was returned, or it could not be delivered.
 
 **When.** In agy only, where the board cannot be opened or refuses the member, as with a wrong configuration, a missing
 board or a credential that no longer holds, or refuses the message itself.
@@ -225,7 +225,9 @@ place among a member's messages, the message is missing from that member's list,
 and the forwarder says so. Where a local board's record holds another member or another place that could be true, the
 board cannot tell that it is damage, and nobody is told. A post or a fact removed from a local board's record by hand
 is lost too: asking for that message, or for its facts where a fact was removed, is refused `bad-record`, saying that
-asking again gives the same answer, and a read of it answers that the board does not hold it.
+asking again gives the same answer, and a read of a removed post answers that the board does not hold it. A list
+the message belonged to, such as its recipient's inbox, its sender's posts, its thread or a recorder's records, is either
+refused the same way, whole, or given without the message and without saying so.
 
 **When.** Only where the board's record or its NATS stream is changed from outside the board, or by a failing disk.
 
@@ -253,12 +255,14 @@ removes the record.
    though their senders were told they were delivered, or under a file the copy was written over, which can damage it.
 2. Put the copy in place of `record.sqlite`, and remove `record.sqlite-journal` beside it if there is one. A journal
    left from the record before would be applied to the copy the next time it is opened.
-3. Remove the board folder's `views` folder.
+3. Remove the board folder's `views` folder. Remove each recorder's view of the board too, with the `-wal` and `-shm`
+   files beside it. A recorder that had read past the copy refuses its view, `bad-view`, until it is removed, as the
+   view holds messages the copy does not.
 4. Start the board's sessions and forwarder again. Commands are refused, or wait, until a forwarder has published the
    restored record, and none reads what the record before held.
 
-To start over with an empty record instead, take step 1, remove `record.sqlite`, `record.sqlite-journal` and the
-`views` folder, and start the board again.
+To start over with an empty record instead, take step 1, remove `record.sqlite`, `record.sqlite-journal`, the
+`views` folder and each recorder's view, which its recorder refuses otherwise, and start the board again.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#members-read-the-views-of-another-record-until-a-forwarders-first-pass-after-it-is-put-in-place).
 
@@ -338,3 +342,17 @@ is changed in the configuration while the message waits, which is refused `no-at
 **What to do.** Remove the folder named by the message's id. Post again to send the file.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#copies-of-attached-files-are-never-removed).
+
+## An agent that only listens looks as if it had handled nothing
+
+**What happens.** Messages an agent took with `board listen` and dealt with are still listed as unread in its inbox. When
+the agent is retired, they are returned to their senders as ones the board holds no read of, and a sender may give the same
+work out again.
+
+**When.** Only for an agent that takes its messages with `board listen` and does not mark them read. A session with
+the board's plugin marks what it reads by itself.
+
+**What to do.** Have the agent mark each message with `board read` once it has dealt with it. Before you give out again the work
+of a returned message, ask the agent, or the one that took over from it.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#what-a-listen-gave-is-known-to-the-listener-alone).

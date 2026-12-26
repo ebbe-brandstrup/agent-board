@@ -1,6 +1,7 @@
 import { checkedAttachments } from './attachments.mjs';
 import { BoardId, requireBoardId } from './ids.mjs';
 import { MemberId, requireMemberId } from './member-id.mjs';
+import { meaningOfReturned, meaningOfUndeliverable } from './outcomes.mjs';
 import { postFields } from './post-fields.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { kinded } from './shape.mjs';
@@ -37,7 +38,7 @@ const QUEUED_REQUESTS = Object.freeze({
 
 /**
  * The kinds of fact a post has at most once, each with the fields its record carries beside
- * those every fact carries, and, for a kind its sender must act on, what it means. A fact that carries
+ * those every fact carries, and, for a kind its sender must act on, what it means as its message's outcome. A fact that carries
  * nothing more is answered by its time alone (`factAnswer`).
  */
 const FACTS = Object.freeze({
@@ -45,6 +46,7 @@ const FACTS = Object.freeze({
   read: { fields: {} },
   answered: { fields: {} },
   undeliverable: { fields: { state: 'text', since: 'time?' }, means: ({ state }) => meaningOfUndeliverable(state) },
+  returned: { fields: { successor: 'text' }, means: ({ by, successor }) => meaningOfReturned(by, successor) },
 });
 
 /** The kinds of fact a post has at most once. */
@@ -93,7 +95,7 @@ const FACT = { id: 'text', fact: 'text', about: 'text', by: 'text', at: 'time' }
 const NUMBERED = { ...FACT, number: 'positive-integer' };
 /** A number from 1 on, as `factKey` writes one. */
 const NUMBER = /^[1-9]\d*$/;
-const MEMBER_FIELDS = ['from', 'to', 'by', 'recordedBy'];
+const MEMBER_FIELDS = ['from', 'to', 'by', 'recordedBy', 'successor'];
 const REFUSAL = { code: 'bad-record', what: 'a record' };
 
 /**
@@ -102,9 +104,9 @@ const REFUSAL = { code: 'bad-record', what: 'a record' };
  *   verifiedBy: VerifiedBy, thread: BoardId, at: string, replyTo?: BoardId, recordedBy?: MemberId,
  *   project?: string, effort?: string, fields?: import('./post-fields.mjs').PostFields,
  *   attachments?: readonly string[], filedBy?: 'agent' | 'default' | 'unfiled' | 'aside' }>} Post
- * @typedef {Readonly<{ kind: 'fact', id: string, fact: 'delivered' | 'read' | 'answered' | 'undeliverable',
- *   about: BoardId, by: MemberId, at: string, state?: string, since?: string }>} Fact a fact's `id` is
- *   `about.factId(fact)`; `state` and `since` are an undeliverable fact's alone
+ * @typedef {Readonly<{ kind: 'fact', id: string, fact: 'delivered' | 'read' | 'answered' | 'undeliverable' | 'returned',
+ *   about: BoardId, by: MemberId, at: string, state?: string, since?: string, successor?: MemberId }>} Fact a fact's `id` is
+ *   `about.factId(fact)`; `state` and `since` are an undeliverable fact's alone, and `successor` a returned one's
  * @typedef {Readonly<{ kind: 'fact', id: BoardId, number: number, fact: 'filed' | 'placed' | 'finished' | 'reopened',
  *   about: BoardId, by: MemberId, at: string, thread?: BoardId, project?: string, effort?: string }>} RecurringFact
  *   a fact in the log of the message it is about; `number` is its place there, from 1 on
@@ -158,25 +160,27 @@ export function newPost({ id, from, to, text, verifiedBy, recordedBy, thread, re
  * kind, so a post has one fact of each kind however often it is recorded.
  *
  * @param {object} input
- * @param {'delivered' | 'read' | 'answered' | 'undeliverable'} input.fact what happened
+ * @param {'delivered' | 'read' | 'answered' | 'undeliverable' | 'returned'} input.fact what happened
  * @param {BoardId} input.about the id of the post it happened to
- * @param {MemberId} input.by the member that brought it about; for an undeliverable fact, the member
- *   it could not be delivered to
+ * @param {MemberId} input.by the member that brought it about; for an undeliverable or a returned
+ *   fact, the post's recipient
  * @param {string} input.at the time, as `Date#toISOString` writes it, with a four-digit year
  * @param {string} [input.state] an undeliverable fact's alone, and required there: the state its member
  *   was in when it was written, one `meaningOfState` names
  * @param {string} [input.since] an undeliverable fact's alone: since when its member was in that state,
  *   absent where that is unknown
+ * @param {MemberId} [input.successor] a returned fact's alone, and required there: the member that takes the
+ *   place of the retired recipient
  * @returns {Fact}
- * @throws {BoardRefusal} `bad-member` for a `by` that is not a `MemberId`; `bad-fact` for text
- *   that names no kind in `FACT_KINDS`; `bad-record` for an `about` that is not a `BoardId`, a `state`
- *   or `since` given to a kind that carries neither, or any other malformed field, a missing or
+ * @throws {BoardRefusal} `bad-member` for a `by` or `successor` that is not a `MemberId`; `bad-fact` for text
+ *   that names no kind in `FACT_KINDS`; `bad-record` for an `about` that is not a `BoardId`, a `state`,
+ *   `since` or `successor` given to a kind that does not carry it, a returned fact without a `successor`, or any other malformed field, a missing or
  *   non-text `fact` included
  */
-export function newFact({ fact, about, by, at, state, since }) {
+export function newFact({ fact, about, by, at, state, since, successor }) {
   const subject = requireBoardId(about);
   refuseOtherKinds(fact, FACT_KINDS);
-  return checkedRecord({ kind: 'fact', id: typeof fact === 'string' ? subject.factId(fact) : undefined, fact, about: subject.toString(), by: memberIdAsText(by), at, state, since });
+  return checkedRecord({ kind: 'fact', id: typeof fact === 'string' ? subject.factId(fact) : undefined, fact, about: subject.toString(), by: memberIdAsText(by), at, state, since, successor: whereGiven(successor, memberIdAsText) });
 }
 
 /**
@@ -225,59 +229,29 @@ export function isFactKey(key) {
 
 /**
  * What the board answers for a fact it holds, as `facts` gives it beside the others: the fact's time,
- * or, for a kind its sender must act on, its time and the fields its kind carries, with what it means
- * (`means`).
+ * or, for a kind its sender must act on, its time and the fields its kind carries, and what it means
+ * (`means`) where it is its message's outcome, so a sender is told what to do by one fact alone.
  *
  * @param {Fact} fact
- * @returns {string | { at: string, state: string, since?: string, means: string }}
+ * @param {{ isOutcome: boolean }} held whether it is the outcome among the facts held of its message (`outcomeOf`)
+ * @returns {string | { at: string, state?: string, since?: string, successor?: MemberId, means?: string }}
  */
-export function factAnswer(fact) {
+export function factAnswer(fact, { isOutcome }) {
   const { means } = FACTS[fact.fact];
   if (means === undefined) return fact.at;
   const carried = Object.fromEntries(carriedFields(fact.fact).filter((name) => fact[name] !== undefined).map((name) => [name, fact[name]]));
-  return { at: fact.at, ...carried, means: means(fact) };
+  return { at: fact.at, ...carried, ...(isOutcome ? { means: means(fact) } : {}) };
 }
 
 /**
  * The fields a fact of `kind` carries beside those every fact of its sort carries, by name, as its
- * kind's row says: none for most kinds, `state` and `since` for an undeliverable fact.
+ * kind's row says: none for most kinds, `state` and `since` for an undeliverable fact, `successor` for a returned one.
  *
  * @param {string} kind one of `FACT_KINDS`, or a key of `RECURRING_FACTS`
  * @returns {string[]}
  */
 export function carriedFields(kind) {
   return Object.keys(isRecurring(kind) ? RECURRING_FACTS[kind] : FACTS[kind].fields);
-}
-
-/**
- * The kinds of fact that are a post's outcome, the one that wins first: a read after an undeliverable
- * fact is the outcome, as the message was read after all. Every store finds a post's outcome by
- * these kinds and leaves the choice among them to `outcomeOf`.
- */
-export const OUTCOME_KINDS = Object.freeze(['read', 'undeliverable']);
-
-/**
- * A post's outcome, from the facts held of it as `facts` answers them: the first of `OUTCOME_KINDS`
- * held, and otherwise none yet.
- *
- * @param {Record<string, unknown>} facts
- * @returns {'read' | 'undeliverable' | undefined}
- */
-export function outcomeOf(facts) {
-  return OUTCOME_KINDS.find((kind) => kind in facts);
-}
-
-/**
- * The outcome kinds that win over `kind`: a fact of `kind` is written only where none of them is held.
- *
- * @param {string} kind one of `OUTCOME_KINDS`
- * @returns {string[]}
- * @throws {RangeError} for a kind that is no outcome
- */
-export function outcomesOutranking(kind) {
-  const rank = OUTCOME_KINDS.indexOf(kind);
-  if (rank === -1) throw new RangeError(`${kind} is not one of the outcome kinds, ${OUTCOME_KINDS.join(', ')}`);
-  return OUTCOME_KINDS.slice(0, rank);
 }
 
 /**
@@ -302,22 +276,6 @@ export function meaningOfState(state) {
  */
 export function meaningOfQueued(asked, queued) {
   return `${QUEUED_MEANINGS[queued]} ${QUEUED_REQUESTS[asked]}`;
-}
-
-/**
- * What an undeliverable fact means, in one sentence naming the state its member was in, for a sender
- * that learns of it from an answer: no session of the member was in reach to read the message for the
- * board's bound, whether none was there to be handed it, the one handed it did not read it, or the
- * member may no longer read it; it stays on the board unread, a session it was handed may still hold
- * it to read later, as one whose user took back the turn it came in does, and it reaches the
- * member's next session that may read it unsent; a plain post again is a second message, and one with the same `--id` is the
- * same message; and a later read means it was read after all.
- *
- * @param {'working' | 'listening' | 'deaf' | 'offline'} state
- * @returns {string}
- */
-export function meaningOfUndeliverable(state) {
-  return `No session of the member was in reach to read this message for the board's bound while the member was ${state}: it stays on the board unread, a session it was handed may still hold it and read it later, and it reaches the member's next session or run that may read it, without being sent again; posting it again makes a second message the member will read as well, while posting it with the same --id is the same message and changes nothing; and a read recorded later means it was read after all.`;
 }
 
 /**

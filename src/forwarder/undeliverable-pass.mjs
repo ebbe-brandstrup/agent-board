@@ -1,6 +1,6 @@
 import { isDefined } from '../grants.mjs';
 import { harnessLives } from '../harness-process.mjs';
-import { outcomeOf } from '../records.mjs';
+import { outcomeOf } from '../outcomes.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { followedKey, mayBeDue, stillFollowed, undeliverableFacts } from './undeliverable.mjs';
 
@@ -23,8 +23,10 @@ import { followedKey, mayBeDue, stillFollowed, undeliverableFacts } from './unde
  * @property {(member: import('../member-id.mjs').MemberId) => Promise<RecordAsRead>} memberRecordOf
  * @property {(member: import('../member-id.mjs').MemberId) => Promise<RecordAsRead>} wakeRecordOf
  * @property {(decided: { fact: import('../records.mjs').Fact, message: FollowedMessage }[], progressed: () => Promise<void>) => Promise<number>} append
- *   appends each fact at the board's commit boundary only where its message still has no outcome there,
- *   calling `progressed` after each commit, and answers how many it wrote
+ *   appends each fact at the board's commit boundary only where its message holds neither a read nor an
+ *   undeliverable fact there, calling `progressed` after each commit, and answers how many it wrote. A
+ *   return recorded since the fact was decided may leave it unwritten or stand beside it, as the board's
+ *   commit allows, and is the outcome either way (`outcomeOf`)
  */
 
 /**
@@ -41,6 +43,11 @@ import { followedKey, mayBeDue, stillFollowed, undeliverableFacts } from './unde
  * Each look calls `progressed` after each message it reads of the store, so a look's length between
  * two calls does not grow with the number of messages followed.
  *
+ * @param {{ posted: (to: import('../member-id.mjs').MemberId) => void, isPartWay: (to: import('../member-id.mjs').MemberId) => boolean }} retirements
+ *   the run's `settledRetirements`: `posted` is told the recipient of each message the store gives as posted,
+ *   once, as the look that finds it does, since a message posted to a retired member after it was settled is
+ *   returned only once that is told; and no message to a member `isPartWay` names is due, as the next pass
+ *   goes on returning those
  * @returns {{ due: (store: UndeliverableStore, at: { now: number, bound: number, sayFault: import('./faults-said.mjs').SayFault, progressed: () => Promise<void> }) => Promise<(FollowedMessage & { at: string, facts: Record<string, unknown> })[]>,
  *   settled: (message: FollowedMessage) => void, followedNow: (store: UndeliverableStore, progressed: () => Promise<void>) => Promise<(FollowedMessage & { at: string | undefined, facts: Record<string, unknown> })[]> }}
  *   `due` gives the messages followed that have no outcome and may be due their fact now, each with
@@ -49,12 +56,13 @@ import { followedKey, mayBeDue, stillFollowed, undeliverableFacts } from './unde
  *   outcome facts the store holds of it now. Both stop following each message whose facts they read
  *   holds its outcome.
  */
-export function awaitedMessages() {
+export function awaitedMessages({ posted: toldOf, isPartWay }) {
   let followed = new Map();
   let cursor;
   return {
     due: async (store, { now, bound, sayFault, progressed }) => {
       const posted = await store.postedSince(cursor, progressed);
+      for (const { to } of posted.messages) toldOf(to);
       for (const message of posted.messages) if (!followed.has(followedKey(message))) followed.set(followedKey(message), { ...message });
       cursor = posted.cursor;
       for (const message of followed.values()) {
@@ -62,7 +70,7 @@ export function awaitedMessages() {
         message.at = deliveredAt(await store.deliveryOf(message), message, sayFault);
         await progressed();
       }
-      const mayBeDueNow = [...followed.values()].filter(({ at }) => at !== undefined && mayBeDue(at, now, bound));
+      const mayBeDueNow = [...followed.values()].filter(({ at, to }) => at !== undefined && !isPartWay(to) && mayBeDue(at, now, bound));
       const read = await factsReadStoppingThoseSettled(store, mayBeDueNow, progressed);
       return read.filter(({ facts }) => outcomeOf(facts) === undefined);
     },

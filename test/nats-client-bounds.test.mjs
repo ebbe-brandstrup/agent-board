@@ -12,6 +12,7 @@ import { answeringWhatIsPublished, connectionFailing } from './support/values/na
 const READS = {
   'a get by subject': (client) => client.get('BOARD', 'board.post.x'),
   'a get of the first on a filter': (client) => client.first('REQUESTS', 'req.x.*'),
+  'a get of the last on a filter': (client) => client.last('REQUESTS', 'req.>'),
   "a lookup of a filter's last messages": (client) => client.lastMessages('KV_forwarders', '$KV.forwarders.*'),
   'a listing': (client) => client.list('BOARD', 'board.post.x'),
 };

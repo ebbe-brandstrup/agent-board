@@ -3,6 +3,7 @@ import { mintUser } from '../../../../src/nats/credential.mjs';
 import { forwarderPermissions } from '../../../../src/nats/permissions.mjs';
 import { memberRecordAsTheForwarderReadsIt } from '../../../../src/nats/member-records.mjs';
 import { append } from '../../../../src/nats/record.mjs';
+import { natsReturnStore } from '../../../../src/nats/returning.mjs';
 import { appendUndeliverable, wakeRecordAsRead } from '../../../../src/nats/undeliverable.mjs';
 import { systemTiming } from '../../values/clock.mjs';
 
@@ -17,17 +18,19 @@ import { systemTiming } from '../../values/clock.mjs';
  * @param {{ from: import('../../../../src/member-id.mjs').MemberId, to: import('../../../../src/member-id.mjs').MemberId }} between
  *   whom the message the facts are about is between
  */
-export async function recordedAsDecided(server, records, between) {
-  const { credential } = await mintUser({ account: server.account, signingSeed: server.signingSeed, name: 'forwarder', permissions: forwarderPermissions() });
-  const client = await connectWith({ server: server.url, ca: server.ca }, credential, systemTiming);
+export function recordedAsDecided(server, records, between) {
+  return asAForwarder(server, (client) => appendedAsDecided(client, records, between));
+}
+
+/**
+ * Records `records` as `recordedAsDecided` does, with a forwarder's client, for a case that records many
+ * decisions over one connection.
+ */
+export function appendedAsDecided(client, records, between) {
   const sayFault = (subject, error) => {
     throw new Error(`${subject}: ${error.message}`);
   };
-  try {
-    await append(client, { addressed: () => between }, { outcome: 'recorded', records }, sayFault);
-  } finally {
-    await client.close();
-  }
+  return append(client, { addressed: () => between }, { outcome: 'recorded', records }, sayFault);
 }
 
 /** Runs `work` with a client of a user minted with a forwarder's permissions on the board's server, closing it after. */
@@ -52,6 +55,20 @@ export async function asAForwarder(server, work) {
  */
 export function undeliverableAppended(server, facts, between) {
   return asAForwarder(server, (client) => appendUndeliverable(client, facts.map((fact) => ({ fact, address: { ...between, id: fact.about } }))));
+}
+
+/**
+ * Appends returned facts about one message or several between the same two members on a NATS board as its
+ * forwarder's pass appends those it decided (`natsReturnStore`), under a user minted with a forwarder's
+ * permissions.
+ *
+ * @param {{ url: string, ca?: string, account: string, signingSeed: string }} server as `newNatsBoard` gives it
+ * @param {import('../../../../src/records.mjs').Fact[]} facts
+ * @param {{ from: import('../../../../src/member-id.mjs').MemberId, to: import('../../../../src/member-id.mjs').MemberId }} between
+ */
+export function returnedAppended(server, facts, between) {
+  const decided = facts.map((fact) => ({ fact, message: { id: fact.about, to: between.to, address: { ...between, id: fact.about } } }));
+  return asAForwarder(server, (client) => natsReturnStore(client, () => {}).append(decided, async () => {}));
 }
 
 /**

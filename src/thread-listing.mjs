@@ -53,9 +53,9 @@ const FILINGS = Object.fromEntries(FILED_BY.map((mark) => [mark, 'count']));
  *
  * @param {BoardId} id
  * @param {{ place: number, address?: { from?: MemberId, to?: MemberId }, record?: import('./records.mjs').Post | import('./records.mjs').Fact | import('./records.mjs').RecurringFact }[]} held
- *   every post that was ever in the thread, each read of one and every fact in their logs, each with
- *   its place in the board's order; for a post, whom it is between; and no `record` where it cannot be
- *   read, which leaves it out of the thread
+ *   every post that was ever in the thread, each fact of one that ends its being unread and every fact
+ *   in their logs, each with its place in the board's order; for a post, whom it is between; and no
+ *   `record` where it cannot be read, which leaves it out of the thread
  * @returns {{ member: MemberId, label: string, text: string }[]}
  */
 export function entriesOf(id, held) {
@@ -157,7 +157,12 @@ export function pageOf(labels, asked) {
   return { given, next: given.length > 0 && following.length > given.length ? String(given.at(-1).place) : undefined };
 }
 
-/** @param {ThreadLabel[]} labels as `pageOf` takes them @param {ListingAsked} asked @returns {{ threads: number, unread: number }} how many threads match, on every page together, and how many of them hold a post the reader has not read */
+/**
+ * @param {ThreadLabel[]} labels as `pageOf` takes them
+ * @param {ListingAsked} asked
+ * @returns {{ threads: number, unread: number }} how many threads match, on every page together, and how
+ *   many of them hold a post to the reader that is unread (`isUnread`)
+ */
 export function totalOf(labels, asked) {
   const matching = labels.filter((label) => isListed(label, asked));
   return { threads: matching.length, unread: matching.filter(({ unread }) => unread).length };

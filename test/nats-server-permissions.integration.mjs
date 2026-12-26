@@ -42,8 +42,8 @@ async function connected(credential, member) {
   });
 }
 
-async function asMember(t, member) {
-  const { credential } = await mintCredential({ account: server.account, signingSeed: server.signingSeed, grants, member });
+async function asMember(t, member, under = grants) {
+  const { credential } = await mintCredential({ account: server.account, signingSeed: server.signingSeed, grants: under, member });
   const nc = await connected(credential, member);
   t.after(() => nc.close());
   return nc;
@@ -75,6 +75,20 @@ test("A2 a member's credential reads no record of a message it is neither party 
   const outsiders = await jetstreamManager(await asMember(t, outsider), { checkAPI: false });
   await assert.rejects(outsiders.direct.getMessage(STREAM, { last_by_subj: SUBJECTS.post(address) }));
   await assert.rejects(outsiders.consumers.add(STREAM, { filter_subject: SUBJECTS.postsTo(critic), deliver_subject: `${SUBJECTS.inboxPrefix(outsider)}.listing` }));
+});
+
+test('A58 the server lets a member list the posts and the unread entries of an inbox it is granted, and refuses it those of one it is not', async (t) => {
+  const inboxOf = { members: { ...GRANTS.members, [MEMBERS.outsider]: { address: [MEMBERS.critic], inbox: [MEMBERS.critic] } } };
+  const outsiders = await jetstreamManager(await asMember(t, outsider, grantsFrom(inboxOf)), { checkAPI: false });
+  const listed = async (stream, filter) => {
+    const name = SUBJECTS.views(outsider)[0];
+    const { config } = await outsiders.consumers.add(stream, { name, filter_subject: filter, deliver_subject: `${SUBJECTS.inboxPrefix(outsider)}.listing`, ack_policy: 'none' });
+    await outsiders.consumers.delete(stream, name);
+    return config.filter_subject;
+  };
+  const inbox = (member) => [[STREAM, SUBJECTS.postsTo(member)], ['KV_unread', `$KV.unread.${SUBJECTS.unreadOf(member)}`]];
+  for (const [stream, filter] of inbox(critic)) assert.equal(await listed(stream, filter), filter);
+  for (const [stream, filter] of inbox(builder)) await assert.rejects(listed(stream, filter), filter);
 });
 
 test("a member's credential makes no consumer under another member's listener or view name, on any filter it may read", async (t) => {

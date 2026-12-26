@@ -1,32 +1,25 @@
+import { DESCRIPTION, GRANT_LISTS, PREFIXED_LIST, readTable } from './grants-table.mjs';
 import { MemberId, MemberPrefix, requireMemberId } from './member-id.mjs';
 import { BoardRefusal } from './refusal.mjs';
-import { shaped } from './shape.mjs';
-
-const TABLE = { members: 'object' };
-/** The grant lists a member entry may carry, and the permission each one becomes. */
-const GRANT_LISTS = { address: 'mayAddress', read: 'mayRead', record: 'mayRecord' };
-/** The grant list that takes a prefix beside member ids. */
-const PREFIXED_LIST = 'address';
-/** What a member entry says of the member once, so tables that say it differently contradict each other. */
-const DESCRIPTION = { user: 'text?', project: 'line?', effort: 'line?', role: 'line?', files: 'object?' };
-const ENTRY = { ...Object.fromEntries(Object.keys(GRANT_LISTS).map((list) => [list, 'list?'])), ...DESCRIPTION };
-const FILES = { at: 'path', seen: 'path?' };
+import { retirementsOf } from './retirement.mjs';
 
 /**
  * @typedef {Readonly<{ at: string, seen: string }>} FilesFolder the folder files for a member are put
  *   in: where its senders reach it, and where the member sees it
- * @typedef {{ mayAddress: Set<string>, mayRead: Set<string>, mayRecord: Set<string>, isPoster: boolean, user?: string,
- *   project?: string, effort?: string, role?: string, files?: FilesFolder }} Permissions member
- *   ids as text, a prefix taken as each defined member it covers; whether it is granted to address
- *   anyone, a prefix that covers no member yet included; and, where the member's entry gives
- *   them, the operating-system user it runs as, its project, effort and role, and its files folder
+ * @typedef {{ mayAddress: Set<string>, mayRead: Set<string>, mayRecord: Set<string>, mayReadInbox: Set<string>,
+ *   isPoster: boolean, user?: string, project?: string, effort?: string, role?: string,
+ *   files?: FilesFolder }} Permissions member ids as text, a prefix taken as each defined member it
+ *   covers; whether it is granted to address anyone, a prefix that covers no member yet included; and,
+ *   where the member's entry gives them, the operating-system user it runs as, its project, effort and
+ *   role, and its files folder
  * @typedef {{ table: string, why: string, members: string[] | undefined }} GrantsFault what the board
  *   left out of the grants and why: a table it refused whole, a member two tables describe
- *   differently, or a grant naming a member no table defines. `members` are the ids, as text, it leaves
- *   without the grants it would have given, none for a grant left out; undefined where they cannot
- *   be read, as from a table that is not JSON.
- * @typedef {Readonly<{ members: Map<string, Permissions>, faults: GrantsFault[] }>} Grants each defined
- *   member's permissions keyed by its id's text, and what was left out of them
+ *   differently, a grant naming a member no table defines, or a retirement it could not
+ *   follow. `members` are the ids, as text, it leaves without the grants it would have given, none for a
+ *   grant or a retirement left out; undefined where they cannot be read, as from a table that is not JSON.
+ * @typedef {Readonly<{ members: Map<string, Permissions>, retired: Map<string, MemberId>, faults: GrantsFault[] }>}
+ *   Grants each defined member's permissions and each retired member's last successor, keyed by the
+ *   member id's text, and what was left out of them
  */
 
 /**
@@ -50,6 +43,8 @@ export function grantsFrom(table, name = 'the grants table') {
  *   defined member under it;
  * - `read` and `record`, the ids of the members whose traffic it may read, and whose messages to
  *   itself it may record for them;
+ * - `inbox`, the ids of the members whose inbox, what is sent to them, it may read;
+ * - `retiredTo`, the id of its successor, which retires it (`retirementsOf`);
  * - `user`, the operating-system user it runs as;
  * - `project`, `effort` and `role`, who it is, each a short line the board never interprets;
  * - `files`, `{ "at": "<path>", "seen": "<path>" }`, the folder files for it are put in as its senders
@@ -59,7 +54,9 @@ export function grantsFrom(table, name = 'the grants table') {
  * - a table that is not JSON of that shape, with valid member ids, grants nothing;
  * - a member two tables give a different user, project, effort, role or files folder is defined by neither;
  * - a grant naming a member no table defines grants nothing, and the rest of its table stands. A prefix that
- *   covers no defined member is no fault, since a member may be defined under it later.
+ *   covers no defined member is no fault, since a member may be defined under it later;
+ * - a retirement that cannot be followed to its last successor retires nobody whose chain meets it, and their
+ *   other grants stand.
  *
  * @param {{ name: string, text: string }[]} tables each table's name and its text
  * @returns {Grants}
@@ -77,7 +74,10 @@ export function grantsFromTables(tables) {
   const defined = new Set(merged.keys());
   for (const { name, members } of accepted) faults.push(...danglingGrants(name, members, defined));
   const members = new Map([...merged].map(([id, entry]) => [id, permissionsFromEntry(entry, defined)]));
-  return Object.freeze({ members, faults: Object.freeze(faults.map(Object.freeze)) });
+  const { successors, faults: unfollowed } = retirementsOf(statedRetirements(accepted), defined);
+  faults.push(...unfollowed);
+  const retired = new Map([...successors].map(([id, successor]) => [id, MemberId.parse(successor)]));
+  return Object.freeze({ members, retired, faults: Object.freeze(faults.map(Object.freeze)) });
 }
 
 /**
@@ -112,10 +112,45 @@ export function mayPostAny(grants, member) {
  * @throws {BoardRefusal} `bad-member` for an argument that is not a `MemberId`
  */
 export function mayRead(grants, reader, whose) {
+  return isOwnOrGranted(grants, reader, whose, 'mayRead');
+}
+
+/**
+ * @param {Grants} grants
+ * @param {MemberId} reader
+ * @param {MemberId} whose
+ * @returns {boolean} whether `reader` is defined and may read what is sent to `whose`: to itself, and
+ *   otherwise to whom the table grants it
+ * @throws {BoardRefusal} `bad-member` for an argument that is not a `MemberId`
+ */
+export function mayReadInbox(grants, reader, whose) {
+  return isOwnOrGranted(grants, reader, whose, 'mayReadInbox');
+}
+
+/** Whether `reader` is defined, and `whose` is itself or among those its `permission` names. */
+function isOwnOrGranted(grants, reader, whose, permission) {
   const target = requireMemberId(whose);
   const permissions = permissionsOfMember(grants, reader);
   if (permissions === undefined) return false;
-  return target.equals(reader) || permissions.mayRead.has(target.toString());
+  return target.equals(reader) || permissions[permission].has(target.toString());
+}
+
+/**
+ * @param {Grants} grants
+ * @param {MemberId} member
+ * @returns {MemberId | undefined} the last successor of a retired member, and undefined for any other
+ * @throws {BoardRefusal} `bad-member` for an argument that is not a `MemberId`
+ */
+export function successorOf(grants, member) {
+  return grants.retired.get(requireMemberId(member).toString());
+}
+
+/**
+ * @param {Grants} grants
+ * @returns {{ member: MemberId, successor: MemberId }[]} each retired member with its last successor
+ */
+export function retiredMembers(grants) {
+  return [...grants.retired].map(([id, successor]) => ({ member: MemberId.parse(id), successor }));
 }
 
 /**
@@ -234,59 +269,6 @@ function permissionsOfMember(grants, member) {
 }
 
 /**
- * One table read whole: its entries, each checked as `grantsFromTables` describes it, or the fault that refuses it, naming the members it names where they can be read.
- */
-function readTable({ name, text }) {
-  let table;
-  try {
-    table = JSON.parse(text);
-  } catch (error) {
-    return { fault: refusedTable(name, `it is not JSON: ${error.message}`, undefined) };
-  }
-  try {
-    const { members } = shaped(table, TABLE, { code: 'bad-grants', what: 'a grants table' });
-    const entries = Object.entries(members).map(([id, entry]) => [parsedMemberText(id), checkedEntry(id, entry)]);
-    return { name, members: new Map(entries) };
-  } catch (error) {
-    if (!(error instanceof BoardRefusal)) throw error;
-    return { fault: refusedTable(name, error.message, namedMembers(table)) };
-  }
-}
-
-function checkedEntry(id, entry) {
-  const checked = shaped(entry, ENTRY, { code: 'bad-grants', what: `the grants of ${id}` });
-  for (const list of Object.keys(GRANT_LISTS)) checked[list] = (checked[list] ?? []).map((granted) => parsedGrant(list, granted));
-  if (checked.files !== undefined) checked.files = checkedFiles(id, checked.files);
-  return checked;
-}
-
-function parsedGrant(list, granted) {
-  return list === PREFIXED_LIST && MemberPrefix.isWritten(granted) ? parsedText(MemberPrefix, granted) : parsedMemberText(granted);
-}
-
-function checkedFiles(id, files) {
-  const { at, seen = at } = shaped(files, FILES, { code: 'bad-grants', what: `the files folder of ${id}` });
-  return Object.freeze({ at, seen });
-}
-
-function refusedTable(name, why, members) {
-  return { table: name, why: `the board refused the grants table ${name}, so it grants nothing: ${why}`, members };
-}
-
-/** The member ids a table names, as far as they can be read: undefined where its members are not a JSON object. */
-function namedMembers(table) {
-  const members = table?.members;
-  if (members === null || typeof members !== 'object' || Array.isArray(members)) return undefined;
-  return Object.keys(members).flatMap((id) => {
-    try {
-      return [parsedMemberText(id)];
-    } catch {
-      return [];
-    }
-  });
-}
-
-/**
  * The entries of the accepted tables united by member: each list the union of the member's lists, and
  * its description what any of them says. A member two tables describe differently is left out, and
  * reported once for each field they differ in.
@@ -309,6 +291,11 @@ function mergedEntries(accepted) {
 function unitedEntry(entries) {
   const lists = Object.keys(GRANT_LISTS).map((list) => [list, [...new Set(entries.flatMap((entry) => entry[list]))]]);
   return Object.assign({}, ...entries, Object.fromEntries(lists));
+}
+
+/** Each successor an accepted table names, as `retirementsOf` takes them. */
+function statedRetirements(accepted) {
+  return accepted.flatMap(({ name, members }) => [...members].filter(([, { retiredTo }]) => retiredTo !== undefined).map(([member, { retiredTo }]) => ({ table: name, member, successor: retiredTo })));
 }
 
 /** The fault of entries that give `id` more than one value for `field`, or none. */
@@ -340,20 +327,9 @@ function definedBy(granted, defined) {
   return [...defined].filter((id) => prefix.covers(MemberId.parse(id)));
 }
 
-function parsedMemberText(text) {
-  return parsedText(MemberId, text);
-}
-
-function parsedText(kind, text) {
-  try {
-    return kind.parse(text).toString();
-  } catch (error) {
-    throw new BoardRefusal('bad-grants', `the grants table names an invalid member id: ${error.message}`);
-  }
-}
-
 /**
- * The rule for who may be shown one message whole: its recipient, and whoever may read its sender's traffic.
+ * The rule for who may be shown one message whole: its recipient and its sender, whoever may read its
+ * recipient's inbox, and whoever may read its sender's traffic.
  *
  * @param {Grants} grants
  * @param {MemberId} reader
@@ -361,7 +337,6 @@ function parsedText(kind, text) {
  * @returns {boolean}
  */
 export function mayShow(grants, reader, message) {
-  if (permissionsOfMember(grants, reader) === undefined) return false;
   const { from, to } = message;
-  return (to !== undefined && requireMemberId(to).equals(reader)) || (from !== undefined && mayRead(grants, reader, from));
+  return (to !== undefined && mayReadInbox(grants, reader, to)) || (from !== undefined && mayRead(grants, reader, from));
 }

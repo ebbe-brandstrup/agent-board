@@ -25,10 +25,11 @@ import { natsServerPerFile } from './server.mjs';
  * Once the case ends, what the installation started is stopped in the reverse of the order it was
  * started, each step whatever the steps before it did, and its folder is removed last.
  *
+ * @param {{ line?: number }} [serverOptions] the file's server's own, as `natsServerPerFile` takes them
  * @returns {(t: { after: Function }, options?: { provisioned?: boolean }) => Promise<object>}
  */
-export function natsInstallations() {
-  const natsServer = natsServerPerFile();
+export function natsInstallations(serverOptions) {
+  const natsServer = natsServerPerFile(serverOptions);
   return async (t, options) => {
     const server = await natsServer.account(options);
     const home = await mkdtemp(path.join(tmpdir(), 'board-nats-installation-'));

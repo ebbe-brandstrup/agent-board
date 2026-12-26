@@ -1,6 +1,6 @@
-import { outcomeOf } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { memberRecordAsTheForwarderReadsIt } from './member-records.mjs';
+import { appendInCommits } from './outcome-commits.mjs';
 import { wakeRecordAsRead } from './wake-records.mjs';
 
 /**
@@ -28,38 +28,9 @@ export function localUndeliverableStore({ folder, record, sayFault }) {
     outcomeFactsOf: async ({ id }) => record.facts(id),
     memberRecordOf: (member) => readOrWhy(() => memberRecordAsTheForwarderReadsIt(folder, member)),
     wakeRecordOf: (member) => readOrWhy(() => wakeRecordAsRead(folder, member)),
-    append: (decided) => appendUndeliverable(record, decided.map(({ fact }) => fact), sayFault),
+    append: (decided, progressed) => appendInCommits(record, decided.map(({ fact }) => fact), { sayFault, progressed }),
   };
 }
-
-/**
- * Appends undeliverable facts the forwarder decided, in one transaction of the record, each only
- * where its message still has no outcome as the transaction reads it (`outcomeOf`): a read recorded
- * since the decision was made, or an undeliverable fact another pass wrote, leaves it unwritten. So
- * the record's commit boundary, not the moment the decision was made, settles which outcome a message
- * gets.
- *
- * A fact the record does not take, as one whose message's rows are damaged, is said to `sayFault`
- * and left unwritten, the others written all the same.
- *
- * @param {import('./record-writes.mjs').RecordWriter & import('./record-reads.mjs').RecordStore} record
- *   the record, open for writing
- * @param {import('../records.mjs').Fact[]} facts each an undeliverable fact
- * @param {import('../forwarder/faults-said.mjs').SayFault} sayFault
- * @returns {Promise<number>} how many it wrote
- */
-export async function appendUndeliverable(record, facts, sayFault) {
-  if (facts.length === 0) return 0;
-  const unlessDecided = (fact) => (held) => (outcomeOf(held.facts(fact.about)) === undefined ? { outcome: 'recorded', records: [fact] } : SETTLED);
-  const leftOut = (index, fault) => {
-    sayFault(`the undeliverable fact of ${facts[index].about}`, fault);
-    return SETTLED;
-  };
-  const decisions = await record.decideAll(facts.map(unlessDecided), { instead: leftOut });
-  return decisions.filter(({ outcome }) => outcome === 'recorded').length;
-}
-
-const SETTLED = Object.freeze({ outcome: 'settled' });
 
 /** When the message was delivered, as its delivered fact says, or why the record holds none it can read. */
 function deliveryOf(record, id) {

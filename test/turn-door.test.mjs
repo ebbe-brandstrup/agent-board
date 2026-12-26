@@ -100,12 +100,35 @@ test('a post the board fails in deciding under its new id too stays, with those 
 test("filing reads from the board the owner's messages sent to this member alone, and the owner's latest message in a thread the agent named", async () => {
   const wake = [[A, member], [B, other]].map(([of, reader]) => framed({ id: BoardId.parse(of), thread: BoardId.parse(of), from: owner, text: 'x', verifiedBy: 'os-user' }, { reader })).join('\n\n');
   const shown = { [A]: { from: owner, to: member, text: 'an ask' }, [B]: { from: owner, to: other, text: "another's" } };
-  const port = { show: async (_member, of) => shown[of], facts: async () => ({}), thread: async () => [{ id: BoardId.parse(D), from: owner }, { id: BoardId.parse(A), from: member }] };
+  const port = { show: async (_member, of) => shown[of], posts: async () => [], thread: async () => [{ id: BoardId.parse(D), from: owner }, { id: BoardId.parse(A), from: member }] };
   const filing = (turn) => filingTurns({ port, member, owner, turns: [turn], current: 't1', begun: [], clock: virtualClock() });
   const answered = await filing({ id: 't1', prompts: [{ text: wake, typed: false }], reply: 'done', ended: 'whole' })(EMPTY_TURN_RECORD);
   assert.deepEqual(answered.posts.map(({ thread, replyTo }) => [thread, replyTo]), [[A, A]]);
   const named = await filing({ id: 't1', prompts: [{ text: 'a task ended', typed: false }], reply: 'done', ended: 'whole' })(withSaid(EMPTY_TURN_RECORD, { ask: C }));
   assert.deepEqual(named.posts.map(({ thread, replyTo }) => [thread, replyTo]), [[C, D]]);
+});
+
+/** The turn that took up the owner's ask `A`, filed on a board that holds the member's own posts `own`, each with the message it was posted after, and what it asks of them. */
+async function filedAfter(own) {
+  const wake = framed({ id: BoardId.parse(A), thread: BoardId.parse(A), from: owner, text: 'why is it slow?', verifiedBy: 'os-user' }, { reader: member });
+  const port = {
+    show: async () => ({ from: owner, to: member, text: 'why is it slow?' }),
+    facts: async () => ({ answered: '2026-12-01T10:00:00.000Z' }),
+    posts: async (reader, from, { after }) => {
+      assert.deepEqual([reader, from, String(after)], [member, member, A]);
+      return own;
+    },
+  };
+  const { posts } = await filingTurns({ port, member, owner, turns: [{ id: 't1', prompts: [{ text: wake, typed: false }], reply: 'it was the cache', ended: 'whole' }], current: 't1', begun: [], clock: virtualClock() })(EMPTY_TURN_RECORD);
+  return posts.map(({ text, thread, replyTo }) => [text, thread, replyTo]);
+}
+
+test("a turn's reply is posted to the owner's message though the board holds it answered, where the member itself replied to another message or to none", async () => {
+  for (const own of [[], [{ id: BoardId.parse(C), from: member, replyTo: BoardId.parse(D) }, { id: BoardId.parse(D), from: member }, { id: BoardId.parse(B), unreadable: 'damaged' }]]) assert.deepEqual(await filedAfter(own), [['it was the cache', A, A]]);
+});
+
+test("a turn's reply is not posted to a message the member itself replied to, whatever thread its own reply is in", async () => {
+  assert.deepEqual(await filedAfter([{ id: BoardId.parse(C), from: member, thread: BoardId.parse(D), replyTo: BoardId.parse(A) }]), []);
 });
 
 test("the owner's message is asked for as recorded by the member it was typed to, and names no thread where it starts its own; the reply is the member's own", () => {

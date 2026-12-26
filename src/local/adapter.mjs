@@ -5,14 +5,17 @@ import { ownFoldersOf } from './board-folders.mjs';
 import { afterOpening, byTheDeadline, forwarderAskedForEachSlice } from './board-waits.mjs';
 import { localMemberRecords } from './member-records.mjs';
 import { memberRecordOperations } from '../member-records.mjs';
-import { memberListOf, withStates } from '../member-list.mjs';
+import { successorOf } from '../grants.mjs';
+import { withStates } from '../member-list.mjs';
 import { readGrants } from './grants-folder.mjs';
+import { membersShownTo } from './members-shown.mjs';
 import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
 import { forwarderStarter } from './forwarder-starter.mjs';
 import { isRunSuperseded, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
 import { TURN_RECORDS } from './turn-records.mjs';
 import { changeWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
+import { inbox } from './inbox.mjs';
 import { take } from './listening.mjs';
 import { markRead, post, recordInTheLog } from './member-requests.mjs';
 import { tidyOutbox } from './outbox-requests.mjs';
@@ -30,20 +33,20 @@ import { nextUnread, unreadCount } from './unread.mjs';
  * Listening hands over the posts to the member in the order the record holds them, passing over
  * those whose acknowledgement the views show or the member's outbox has asked for, and
  * acknowledging asks for it in the member's outbox, without waiting for the forwarder. Each command run
- * as a member, `post`, `take`, `markRead`, `heartbeat` and `posts`, first removes the requests in
+ * as a member, `post`, `take`, `markRead`, `heartbeat`, `posts` and `inbox`, first removes the requests in
  * that member's outbox whose outcome the views show.
  *
  * Every operation that makes, writes or removes anything in a member's folders, or reads its wake
- * record or turn record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`,
+ * record or turn record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`, `inbox`,
  * `startRun`, `runSuperseded`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount`, `lastWake`, `turn` and `changeTurn`, first asks the board's rule for them (`ownFoldersOf`)
  * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
- * does not allow. What hands over the messages posted to a member, `take`, `nextUnread` and
- * `unreadCount`, also refuses `not-granted` for a member the grants do not define, as the forwarder
- * refuses its every request, so a member dropped from the grants is handed nothing it could not read.
+ * does not allow. What gives a member messages, `take`, `nextUnread`, `unreadCount`, `posts` and `inbox`,
+ * also refuses `not-granted` for a member the grants do not define, as the forwarder refuses its every
+ * request, so a member dropped from the grants is handed nothing it could not read.
  *
  * The unread posts to a member are those its head lists unread, less, for each session, the ones
  * the member's wake record says were handed to its current run. The wake record is committed whole,
- * a version at a time (`own-records.mjs`); each change drops the messages whose read the views show.
+ * a version at a time (`own-records.mjs`); each change drops the messages the views show no longer unread.
  *
  * A member's record is kept as `local/member-records.mjs` says, and read and written through the
  * operations `member-records.mjs` gives every board, with its harness process checked through
@@ -78,7 +81,7 @@ import { nextUnread, unreadCount } from './unread.mjs';
  *   forwarder could be had, leaving the request for the next to decide, and refuses
  *   `id-reused` for an id the record holds for a different post; `markRead` resolves `{ recorded: true }`,
  *   or `{ recorded: false, queued }` with the same reasons. A command that reads, `take`, `facts`,
- *   `show`, `posts`, `records`, `nextUnread` and `unreadCount`, answers at once from the last views,
+ *   `show`, `posts`, `inbox`, `records`, `nextUnread` and `unreadCount`, answers at once from the last views,
  *   whatever holds the record, and a board nothing has been published for answers as one that holds
  *   nothing; such a read refuses `bad-record` for a view the forwarder did not publish. A post, a
  *   read and a listen or a receiver's wait meeting such a view still write their request or wait,
@@ -104,11 +107,16 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
     memberState: members.memberState,
-    members: async (reader) => withStates(memberListOf(await readGrants(folder.grants), reader), members.memberState),
+    successorOf: async (member) => successorOf(await readGrants(folder.grants), member),
+    members: async (reader) => {
+      const { listed, lookUps } = await membersShownTo(folder, reader, members.memberState);
+      return withStates(listed, lookUps);
+    },
     facts: (reader, id) => facts(folder, reader, id),
     present: members.present,
     ownPresence: members.ownPresence,
-    posts: (reader, from) => posts(folder, reader, from, timing),
+    posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
+    inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
     nextUnread: (member, { session, holder, timeout, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout, new Set(except.map(String)), waiting),
     startRun: async (member, session, { holder, keptForItsHolder } = {}) => {
       await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session, holder, keptForItsHolder }, read), timing);

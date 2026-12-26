@@ -25,10 +25,11 @@ streams of that member's own, so a sequence counts only what the member may read
 A waiting receiver looks for its member's unread messages and checks that it is still the armed receiver once a slice,
 twice a second; each look makes, reads and removes a consumer of the member's own, so a view's name is held no longer
 than the look, and each check reads the member's record the same way, through a consumer the stream's leader answers, so
-it sees the receiver's own arming. A forwarder asks once a pass, for each member the grants define, whether its slots
-hold a request. The cost follows the number of waiting receivers and members, never the board's history. Revisit when an
-installation has enough members that this load shows on its server: a receiver would then wait on a subscription the
-server wakes, and a forwarder on one consumer of every slot.
+it sees the receiver's own arming. A forwarder asks once a pass whether any request waits, however many members there
+are, and once for each other thing it follows, such as what was posted since. The cost follows the number of waiting
+receivers and of forwarders, never the board's history. Revisit when an
+installation has enough waiting receivers that this load shows on its server: a receiver would then wait on a
+subscription the server wakes, and a forwarder on one consumer of every slot.
 
 ## Where members are distinct operating-system users, one member can claim a post id another queued
 
@@ -145,7 +146,11 @@ operator. The rest is told to fewer:
   check writes again what the record names and the record no longer names that link. Where a post's row was removed,
   asking for the message is refused `bad-record` for good, saying the record no longer holds what the view names, a read
   of it answers that the board does not hold it, and its facts answer as before. Where a fact's row was removed, asking
-  for the message's facts is refused the same way, for good. Revisit if it is seen outside a test: the check could remove the
+  for the message's facts is refused the same way, for good. A list the message belonged to is
+  then refused whole, or given without the message and without saying so, and which of the two depends on the list and on
+  the message's place in it: with three messages in one thread, `board thread` was refused wherever the message stood, while
+  `board inbox` and `board posts` were refused with the oldest post removed and gave the other two with a later one
+  removed. Revisit if it is seen outside a test: the check could remove the
   links its commit's file named before it was written again.
 - **Late:** a commit changed into a fraction, such as 2.5, is told only once the check reaches it, seconds later on a
   board of a few commits, and the message reads as delivered until then.
@@ -171,7 +176,9 @@ while no forwarder ran, makes one such commit. Its publication takes seconds to 
 does each check of it, which comes round once per round of the check, and every pass while the mark names that commit
 alone. Posts and reads made meanwhile wait for the next pass to decide them; nothing is lost, and the forwarder reports
 its progress and keeps its lease throughout. Measured: checking a commit of 10,000 posts took 6.3 s at a load of about
-40, and publishing one of 3,000 posts about 20 s at a load of about 60. Revisit if decisions are seen to wait behind a
+40, and publishing one of 3,000 posts about 20 s at a load of about 60. A member retired with a long mailbox makes such a
+commit too, as all that waited for it is returned at once: with 1,000 messages unread, a post by another member waited
+about 22 s. An agent closed as its work ends seldom leaves more than a few. Revisit if decisions are seen to wait behind a
 large commit: bounding a pass's publication and check by work, a slice of a commit at a time, rather than by commit,
 bounds the wait whatever the commit's size.
 
@@ -282,38 +289,82 @@ next message waits up to one interval for it. The commit cannot wait for that qu
 between the question and the commit would then be handed over again. The cost is one interval's delay, at most once
 per such race. Revisit if wakes are seen held back this way.
 
-## On NATS, a recorder's credential reads at most about thirty members
+## On NATS, a credential grows with each member it names, up to 1 MiB, and a long one costs the server
 
 A member's credential carries its permissions, and a listing's permission names both the consumer and its filter, so
 each filter a member lists costs one permission under each of its views. A member whose grants let it post to no one,
 as a recorder's do, lists every filter the board's records are read from: the posts of each member it may read and
-the facts about them. Its credential therefore grows by about 1.4 KiB for each member it may read, and the issuer
-refuses one longer than one protocol line takes (`too-large`), 61,440 bytes. Measured by encoding the credential the
-issuer mints for a reader of every member, each member granted to address all the others: with ids of 14 characters such as
-`team/member-07` such a reader reads at most 28 members, and with ids of 6 or 7 characters such as `run/07` or
-`a/b-007`, 31; most of each permission is the subject around the id, so shorter ids gain little. A member that may
-post lists only posts, and reads up to 54 with the 14-character ids. An installation with more members than that
-cannot record them all from one credential. Listing under one consumer name rather than
-under each view would shrink the growth, at the cost of two recorders of one member contending for that name;
-wildcarding the name would let a member take another's. Revisit with grants by prefix or group, when a reader's
-permissions can name a group of senders in one filter.
+the facts about them. Its credential therefore grows by about 1.3 KiB for each member it may read. A server refuses a
+credential over 1 MiB, which no setting changes, so the board asks an installation for a protocol line of 1 MiB
+(`max_control_line`) and the issuer refuses a credential longer than 4 KiB under it (`too-large`). Measured by encoding
+the credential the issuer mints for a reader of every other member: with ids of 14 characters such as `team/member-07` a
+recorder reads at most 763 members, and with ids of 7 characters such as `a/b-007`, about 820; most of each permission is
+the subject around the id, so shortening an id that is already short gains little. A member that may post lists fewer filters, and reads up to about
+1,380 with the 14-character ids. Reading a member's inbox as well costs more than reading its posts: with the inbox and the
+posts of every other member granted, a recorder with those ids holds 314 members.
+
+A coordinator that may post to its agents and is granted their inboxes, measured the same way, holds at most:
+
+| Ids of the coordinator and its agents | Agents, inbox and posts read | Agents, inbox alone read |
+| --- | --- | --- |
+| 28 and 47 characters | 369 | 579 |
+| 9 and 15 characters | 490 | 765 |
+
+Which of its agents the coordinator may post to adds nothing.
+
+What is owed is what a long line and a long credential cost, measured on nats-server 2.15.3:
+
+- Before login, whoever can reach the server can make it hold an unfinished line until its time to log in is up: 200 such
+  clients took it from 20 MiB to about 500 MiB of memory with a line of 1 MiB, and to about 70 MiB with one of 64 KiB.
+- Each connection costs the server about nine times its credential's length in memory, and each command makes one.
+- Each listing costs the server time that grows with the credential: to make, ask about and remove one, 0.6 ms with a
+  credential under 1 KiB, 4 ms with one of about 340 KiB and 10 ms with one of about 850 KiB. A recorder makes a listing
+  for each filter in every pass, so one that reads hundreds of members takes seconds a pass: 763 is what fits, not what
+  serves.
+
+Listing under one consumer name rather than under each view would shrink the growth, at the cost of two recorders of one
+member contending for that name; wildcarding the name would let a member take another's. Revisit with grants by prefix or
+group, when a reader's permissions can name a group of senders in one filter: the credential shortens, and the line can
+come down with it.
 
 ## On NATS, a watching recorder makes and removes consumers every interval, even when nothing changed
 
 Each pass of a recorder lists every filter of its grants from where its view got to, and on NATS each listing is a
 consumer made, read and removed: about 2(N+1) consumers a pass for a recorder reading N members, every `--watch`
-interval, whether or not the board changed. The member limit above bounds N. Revisit if a server's load from
-recorders is seen, or when recording more members than one credential reads; following the filters with one
-long-lived consumer each, as the listener does, would make an idle pass free.
+interval, whether or not the board changed. Each listing also brings the last record it gave again, whole, by which the
+board knows it still holds what was read, so an idle pass fetches one record a filter, whatever its size: with the inboxes of 36 members
+granted and last messages of about 100 KiB, 3.6 MiB a pass. The length of a credential, above, bounds N at hundreds of members, which
+bounds little: each of those consumers costs the server milliseconds with a credential that long, so such a recorder
+takes seconds a pass. Revisit if a server's load from recorders is seen, or when recording hundreds of members;
+following the filters with one long-lived consumer each, as the listener does, would make an idle pass free.
 
-## On NATS, counting a member's waiting messages costs one request per unread entry
+## On NATS, counting a member's waiting messages costs two requests per unread entry
 
 When a receiver wakes a session it says how many more messages wait, and on NATS that count asks the server about
-each of the member's unread entries not handed to the run, with no time bound. Entries whose read the board holds
+each of the member's unread entries not handed to the run, whether its message was read and whether it was returned,
+the two asked together, with no time bound. Entries whose read or return the board holds
 are counted out but not removed, so until looks drain them the count's cost grows with that backlog. A look itself is
 bounded by its deadline and removes what it passes, so the backlog shrinks with each wait, and the count runs once
 per wake. Revisit if a wake is seen to lag on a member with a large backlog; the count could stop at the frame's
 bound, or be given by the same walk that finds the messages.
+
+## On NATS, many messages undeliverable at once hold up the next decisions
+
+A pass writes the undeliverable fact of every message that is due, one after another, each costing several round trips and
+the publishing of its thread. Posts and reads made meanwhile wait for the next pass; nothing is lost, and the forwarder
+reports its progress and keeps its lease throughout. Measured: 100 due at once with 10 ms each way held a post for 11.5 s.
+They come due together only where many were posted together to members nobody runs, or after no forwarder ran for longer
+than the bound. A forwarder that starts reads the unread entries one by one as well: with 300 and the same link, a post
+waited about 16 s once. Revisit if posts are seen to wait behind either: returning a retired member's messages is bounded a
+pass, and writes them side by side, and this step could do the same.
+
+## On NATS, a listener made again as the server removes it can be refused by the server
+
+A member's listener that is removed from the server is made again under the same name by the member's next ask. On
+nats-server 2.15.3 the server can still be removing the old one's folder then, and refuses with `board-failed`, naming a file
+of its own that is not there. It was seen once in a loaded run and not in ten runs after it. Nothing of the board's removes a
+listener while its member waits, so a member is unlikely to meet it, and the same wait asked for again succeeds. Revisit if
+it is seen outside a test, by asking again where the server fails so, or if it makes the gate unreliable.
 
 ## On NATS, waiting for a follow to catch up has no overall deadline
 
@@ -459,7 +510,9 @@ accounts and not seen. A turn can also pass too early there: a run takes the one
 server does not answer, and a server cut off from the others does not answer while it still runs. This too was
 reasoned and not seen. A tool other than `board revoke` that replaces the account takes no turn and can undo a
 revocation in the same way. Revisit when a board runs on a cluster: a run could pass on the issue time of the account
-it wrote, and the next wait until the account it reads is no older.
+it wrote, and the next wait until the account it reads is no older. A recorder has a like want there, reasoned and not
+seen: asked by a server more than a second behind the one that gave its position, the board refuses its view as read
+before an older copy was put back, though the view is sound.
 
 ## On a host that gives no process start times, a harness's late end is taken for its successor's
 
@@ -468,18 +521,21 @@ end that names none. A late end of the old process that arrives after the same s
 cannot be told from the new one's, so the member reads offline until its receiver arms again. Revisit when a member
 is seen reading offline after such a resume, or when every supported platform reads a process's start time.
 
-## Where a path watcher starts the forwarder, a request written in its last instant waits for the next one
+## Where a path watcher starts the forwarder, a request or a grants change written in its last instant waits for the next one
 
 On a board whose members run as several operating-system users, the README starts the owner's forwarder with a
 watcher on each member's outbox, a systemd path unit or a launchd job. A watcher does not start a job that is running,
 and launchd drops an event that arrives while its job runs: seen on macOS, a file written 2 seconds into a
 6-second run of a watching job started nothing when the run ended, and only a file written after it did. A forwarder that ends its idle spell therefore releases its
-lease and looks at the outboxes once more, claiming again where it finds a request. A request written between that last
+lease and looks at the outboxes and the grants tables once more, claiming again where it finds a request or a member
+retired whose messages it has not returned. A request written between that last
 look and the process's exit is not seen: the member's post is answered `queued: "no-forwarder"` and waits for the next
-request written to a watched outbox. The window is the time between a look and an exit, not measured but expected to be short, once per
-idle spell of a forwarder, and only where a member posts in it. Revisit if a post is seen waiting for it, or if a watcher
+request written to a watched outbox. A table changed in that window to retire a
+member is not seen either: the member's unread messages are returned once a forwarder next runs. The window is the time
+between a look and an exit, not measured but expected to be short, once per idle spell of a forwarder, and only where a
+member posts or a table is changed in it. Revisit if a post or a return is seen waiting for it, or if a watcher
 that checks again once its job has ended becomes available on either platform: the job would then be started again for
-the request it missed.
+the change it missed.
 
 ## A launchd watcher does not see a member's outbox made after it was loaded
 
@@ -730,6 +786,26 @@ prompt no later event shows again, is one whose step fails before it reads what 
 cannot be read. The session's user is told, but for agy's. Revisit when something that outlives a member's sessions on a
 machine, such as the local forwarder or a door of its own, can carry a kept read to the board.
 
+## A user is told a read was lost where the board recorded it and only its copy could not be kept
+
+A read a model was shown is kept on its machine before the board is asked for it. Where keeping it fails, as with a full
+disk or a state folder the user may not write, and the board then records the read, the user is still told that the read
+"was not written and could not be kept on this machine". Seen by running a Codex read with a file in the state folder's
+place. The read is held, so nothing is lost but the user's trust in the sentence, each time a message is shown while the
+folder cannot be written. Likely only on such a machine. What would close it: the read step says which of the shown reads
+were neither answered nor kept, and a loss is told for those alone. To be closed before or with the entry below, whose
+fix hides it.
+
+## No flow of a real harness shows a read being kept
+
+The flows that run a real harness confine it to its own folder and the board's, and the state folder is neither, so every
+read a door there tries to keep fails, in runs that pass. The flows wait for what the board records, which it does
+without the copy. That a read is kept, and asked for again after the board was out of reach, is held by unit cases and by
+the doors' own files, but not against a real session, which `CLAUDE.md` asks of every guarantee. The note of a turn begun
+is kept in the same folder and is not shown there either. A door that could no longer keep a read would pass every flow.
+What would close it: the flows give the harness the state folder, which was tried with pi and Claude Code and passes, and
+assert that no door told its user of a read it could not keep.
+
 ## pi can both run a wake and put it back into the editor
 
 Where pi's model answers just as Escape is pressed, pi 1.11.0 both enters a queued wake into the conversation and puts
@@ -881,3 +957,21 @@ grows large: the sender would then remove what a refused message left.
 No test runs an owner and their agents as separate operating-system users on one local board, since a test runs as one user.
 A fault that only such a setup shows, such as a file one of them cannot read, would be found in use. Revisit before an
 installation is set up so.
+
+## What a listen gave is known to the listener alone
+
+`board listen` settles a message by an acknowledgement of its own, which only the listener's own place among its messages
+tells. It records no read, since being handed a message and having dealt with it are different facts. So a member that listens
+and marks nothing read has all it handled counted unread: its inbox lists it so, and its retirement returns it to its senders.
+What a returned fact means says that the message may have been handled, and `listen` says to mark what it gave with
+`board read`. Revisit where `listen` records a read of its own: what it gave would then be unread nowhere.
+
+## On NATS, a listing of whole messages over 64 MiB can be cut off
+
+`board posts` and a recorder's `records` ask the server for whole messages in one listing, which the server sends as fast
+as it can. It closes a connection it has more than 64 MiB waiting for, by its default, so a member that sent more than that
+may not have its posts listed, and a recorder that has more than that to catch up on from one filter may not get past it,
+where the reader is slower than the server. A member's look that asked for 80 unread messages of the largest size, 1 MiB,
+in this way was cut off about every other time. An inbox is read in groups of bounded size instead, first where its
+messages are and how large, and then the messages (`inboxGroups`). Revisit when such a listing is seen to fail, or when
+either is next changed: both would read in groups as an inbox does.

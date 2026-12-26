@@ -1,5 +1,5 @@
 import { entryName, placedName } from './thread-views.mjs';
-import { linkName, PAGE_SIZE } from './views.mjs';
+import { commitLine, linkName, PAGE_SIZE } from './views.mjs';
 
 /**
  * What the forwarder publishes of one commit of the local record, as the text of each view, in the
@@ -13,13 +13,13 @@ export function pointerText({ commit, at, length, from = '', to = '' }) {
 
 /**
  * The views a publication of one commit writes, in the order it writes them: what a reference
- * names is written before the reference, and the mark last.
+ * names is written before the reference.
  *
  * @param {import('./record-reads.mjs').PublishedCommit} rows what the commit changed, as the record's
  *   `publication` reads it
  * @returns {{ commit: { number: number, text: string }, links: { name: string, target: string }[],
  *   pointers: Map<string, { commit: number, at: number, length: number }>, pages: { source: object, page: number }[],
- *   heads: { member: object, text: string }[], threads: { member: object, name: string, text: string }[], joined: { thread: object, name: string }[], refusals: { owner: object, request: string, text: string }[], mark: string }}
+ *   heads: { member: object, text: string }[], threads: { member: object, name: string, text: string }[], joined: { thread: object, name: string }[], refusals: { owner: object, request: string, text: string }[] }}
  *   `pointers` says where each record sits in the commit's file, by its link's name; `pages`, the pages
  *   of the sources that hold the commit's records, which `pageOf` makes from the record
  */
@@ -34,7 +34,6 @@ export function publicationOf(rows) {
     threads: rows.threads.map(({ member, label, text: entry }) => ({ member, name: entryName(rows.commit, label), text: entry })),
     joined: rows.joined.map((post) => ({ thread: post.thread, name: placedName(post) })),
     refusals: refusalsOf(rows),
-    mark: markText(rows.commit, rows.token),
   };
 }
 
@@ -52,14 +51,15 @@ export function pageOf(entries) {
 }
 
 /**
- * The commit file's text, a line for each post and then each fact, and each record with where its
+ * The commit file's text, the line that says the commit (`commitLine`), then a line for each post and then each fact, and each record with where its
  * line sits, counted in bytes. A record's text goes in as the record holds it, which is JSON. A
  * record without a text, as one that cannot be read, has no line and sits nowhere.
  */
 function placedRecords(rows) {
-  const lines = [];
+  const first = commitLine(rows);
+  const lines = [first];
   const placed = [];
-  let at = 0;
+  let at = Buffer.byteLength(first) + 1;
   for (const row of [...rows.posts, ...rows.facts]) {
     if (row.text === undefined) {
       placed.push({ ...row, where: { commit: row.commit, at: 0, length: 0 } });
@@ -75,14 +75,13 @@ function placedRecords(rows) {
 }
 
 /**
- * @param {number} commit
- * @param {string} token the record's token for the commit (`commitToken`)
- * @param {{ commit: number, token: string }} [next] the commit whose views are being written past
- *   it, with its token, where the mark says one is
- * @returns {string} the text of a publication mark naming `commit` of the record's history
+ * @param {{ commit: number, token: string, board: string, next?: { commit: number, token: string } }} mark a commit of the
+ *   record's history with the record's token for it (`commitToken`), the token the record was made with,
+ *   and the commit whose views are being written past it, with its token, where one is
+ * @returns {string} the text of the publication mark saying so
  */
-export function markText(commit, token, next) {
-  return viewText({ commit, token, ...(next === undefined ? {} : { next }) });
+export function markText({ commit, token, board, next }) {
+  return viewText({ commit, token, board, ...(next === undefined ? {} : { next }) });
 }
 
 /** A page's pointer to a record, its fields in the one order every page is written in. */

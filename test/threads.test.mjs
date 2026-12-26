@@ -30,6 +30,12 @@ test('a thread is counted for the member it is asked for: what it sent is not un
   assert.deepEqual([thread(A, records).unread, thread(A, records, agent).unread, thread(A, [...records, read(A, agent)], agent).unread], [1, 1, 0]);
 });
 
+test('A54 a returned message is not counted among a thread’s unread', () => {
+  const returned = newFact({ fact: 'returned', about: B, by: owner, at: AT, successor: other });
+  const undeliverable = newFact({ fact: 'undeliverable', about: C, by: owner, at: AT, state: 'offline' });
+  assert.equal(thread(A, [asks(A), answers(B, A), answers(C, A), returned, undeliverable]).unread, 1);
+});
+
 test('records are taken in the order the board gives them, whatever their times say', () => {
   const late = '2026-12-19T12:00:00.000Z';
   const records = [asks(A, A, { at: late }), answers(B, A), fact('finished', A, { at: late }), filed(B, C, { at: late }), filed(B, A)];

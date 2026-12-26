@@ -1,7 +1,7 @@
 import { mayRead } from '../grants.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { factsAnswered } from '../unreadable.mjs';
-import { ownFoldersOf } from './board-folders.mjs';
+import { definedMembersFolders } from './board-folders.mjs';
 import { isShownTo, messageShownTo } from './forwarder.mjs';
 import { readGrants } from './grants-folder.mjs';
 import { tidyOutbox } from './outbox-requests.mjs';
@@ -26,15 +26,24 @@ export async function facts(folder, reader, id) {
 
 /** @returns {Promise<object>} the message, refused as `messageShownTo` says, and `bad-record` where the reader may read it and it cannot be read */
 export async function show(folder, reader, id) {
-  const message = await readMessage(folder, id, reader);
-  messageShownTo(await readGrants(folder.grants), reader, message.address, id);
-  return message.post();
+  return (await messageShown(folder, reader, id)).post();
 }
 
-/** @returns {Promise<object[]>} the posts `from` sent, in record order, one that cannot be read as its stand-in, refused as `refuseUnlessMayListPosts` says */
-export async function posts(folder, reader, from, timing) {
-  await tidyOutbox(folder, await ownFoldersOf(folder, reader), timing);
+/** The message as `readMessage` gives it, refused as `messageShownTo` says. */
+async function messageShown(folder, reader, id) {
+  const message = await readMessage(folder, id, reader);
+  messageShownTo(await readGrants(folder.grants), reader, message.address, id);
+  return message;
+}
+
+/**
+ * @returns {Promise<object[]>} the posts `from` sent, or those of them recorded after the message `after`, in record order, one
+ *   that cannot be read as its stand-in, refused as `definedMembersFolders` and `refuseUnlessMayListPosts` say, and as `show` for `after`
+ */
+export async function posts(folder, reader, from, { after } = {}, timing) {
+  await tidyOutbox(folder, await definedMembersFolders(folder, reader), timing);
   refuseUnlessMayListPosts(reader, from, mayRead(await readGrants(folder.grants), reader, from));
-  const sent = await readViews(folder, (views) => views.recordsAfter({ records: 'posts', of: 'sender', member: from }, 0, Infinity));
+  const place = after === undefined ? 0 : (await messageShown(folder, reader, after)).place();
+  const sent = await readViews(folder, (views) => views.recordsAfter({ records: 'posts', of: 'sender', member: from }, place, Infinity));
   return sent.map(({ record }) => record);
 }

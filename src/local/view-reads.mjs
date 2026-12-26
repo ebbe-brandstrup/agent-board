@@ -1,13 +1,14 @@
 import { constants } from 'node:fs';
 import { open, readdir, readlink } from 'node:fs/promises';
 import path from 'node:path';
+import { BoardId } from '../ids.mjs';
 import { parseThread } from '../thread-listing.mjs';
 import { isStandIn, unreadableMessage } from '../unreadable.mjs';
 import { holdsBytes, regularTextIfPresent } from './files.mjs';
 import { readWholeOwnedRecord } from './owned-record.mjs';
 import { entriesAt, hasEntryOnlyPast, placedPosts } from './thread-views.mjs';
 import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from './view-answers.mjs';
-import { asView, badView, headAt, isHeldUnread, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS, standInNamed, unreadableView, ViewNotRead } from './views.mjs';
+import { asView, badView, commitLine, headAt, isHeldUnread, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS, standInNamed, tokenInLine, unreadableView, ViewNotRead } from './views.mjs';
 
 /**
  * Every read of the local board's views (`views.mjs`), by a member and by the forwarder's
@@ -17,8 +18,8 @@ import { asView, badView, headAt, isHeldUnread, linkName, NO_HEAD, parseHead, pa
  * page says it sits. A view the forwarder did not publish is refused `bad-record`, and a board
  * nothing has been published for reads as a board that holds nothing. A view lost below the mark is
  * refused too, where the views show it was there: a mark lost while the record is there, a member's
- * head lost while its pages hold a post to it, and a message whose post is not linked while the
- * reader's head lists it (`messageAsSeenBy`). The forwarder publishes each again from the record. A
+ * head lost while its pages hold a post to it, and a message whose post is not linked while a view
+ * the read goes by lists it (`messageListed`). The forwarder publishes each again from the record. A
  * record the forwarder itself could not read is none of these: its message's stand-in is published in
  * its place and read as it.
  *
@@ -76,14 +77,19 @@ export async function unlessTheViewsCannotBeRead(read, otherwise) {
 
 /**
  * @typedef {object} ViewsAtMark the views as of one mark
- * @property {{ commit: number }} mark
+ * @property {{ commit: number, token?: string, board?: string }} mark the commit they are of, its token and the board, both undefined
+ *   where nothing is published
+ * @property {(through: { commit: number, token: string }) => Promise<boolean>} isOfThisHistory whether the mark covers the
+ *   commit, and the record made it with that token
  * @property {(member: object) => Promise<typeof NO_HEAD>} head the member's head as of the mark
  * @property {(id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} message
  *   the message as `publishedMessage` gives it, of its records of `kinds` alone, every record of it where not given
+ * @property {(id: object) => Promise<ReturnType<typeof publishedMessage>>} messageListed the message as `message`
+ *   gives it whole, for one a view of the mark lists: refused `bad-record` where its post's link is lost,
+ *   rather than answered as a message the board does not hold
  * @property {(member: object, id: object, kinds?: readonly string[]) => Promise<ReturnType<typeof publishedMessage>>} messageAsSeenBy
- *   the message as `message` gives it, read for `member`: where it has no post while the member's
- *   head lists it as one of its own, its link is lost, and the read is refused `bad-record` rather
- *   than answered as a message the board does not hold
+ *   the message as `messageListed` gives it where the member's head lists it, and as `message` does otherwise
+ * @property {(member: object) => Promise<object[]>} idsReceivedBy the ids of every post to the member, in record order
  * @property {(member: object) => Promise<{ name: string, label: import('../thread-listing.mjs').ThreadLabel }[]>} threadEntries the
  *   member's entry of each thread as of the mark, by its name alone
  * @property {(member: object, name: string) => Promise<import('../threads.mjs').Thread>} thread what the entry of that name holds
@@ -98,15 +104,20 @@ export async function unlessTheViewsCannotBeRead(read, otherwise) {
 function viewsAt(folder, mark, afterListing) {
   const head = (member) => headAtMark(folder, member, mark, afterListing);
   const message = async (id, kinds) => publishedMessage(await messageFiles(folder, id.toString(), kinds), mark);
+  /** The message as `message` gives it, refused where it has no post while a view lists it: the forwarder writes no such view, so the post's link is lost. */
+  const messageUnlessLost = async (id, { kinds, isListed }) => {
+    const read = await message(id, kinds);
+    if (read.address === undefined && await isListed()) throw badView(`a view lists ${id}, whose post is not linked`);
+    return read;
+  };
   return {
     mark,
+    isOfThisHistory: async (through) => through.commit <= mark.commit && await tokenOfCommit(folder, through) === through.token,
     head,
     message,
-    messageAsSeenBy: async (member, id, kinds) => {
-      const read = await message(id, kinds);
-      if (read.address === undefined && listsAsItsOwn(await head(member), id.toString())) throw badView(`${member}'s head lists ${id}, whose post is not linked`);
-      return read;
-    },
+    messageAsSeenBy: (member, id, kinds) => messageUnlessLost(id, { kinds, isListed: async () => listsAsItsOwn(await head(member), id.toString()) }),
+    messageListed: (id) => messageUnlessLost(id, { isListed: () => true }),
+    idsReceivedBy: async (member) => (await pointersAfter(folder, { records: 'posts', of: 'recipient', member }, { after: 0, limit: Infinity, mark })).map(({ id }) => asView(() => BoardId.parse(id), 'a page names a message by its id')),
     refusal: async (member, name) => refusalIn(await refusalView(folder, member, name), mark),
     threadEntries: (member) => threadEntriesAtMark(folder, member, mark, afterListing),
     thread: (member, name) => threadOfEntry(folder, member, name, mark),
@@ -280,27 +291,37 @@ async function fileLinked(folder, target, { id, kind }) {
     pointer = parsePointer(target);
   } catch (error) {
     if (!(error instanceof ViewNotRead)) throw error;
-    return { kind, commit: 0, address: undefined, record: () => { throw error; } };
+    return { kind, commit: 0, address: undefined, ...refusedAs(error) };
   }
   const { from, to, ...where } = pointer;
-  return { kind, commit: where.commit, address: { from, to }, record: await recordAsHeld(folder, where, { id, kind }) };
+  return { kind, commit: where.commit, address: { from, to }, ...await recordAsHeld(folder, where, { id, kind }) };
 }
 
-/** What gives the record a link names, or throws why it cannot be read, so whoever reads it first judges whom it may be told to. */
+/** What gives the record a link names and its place in the record, or throws why it cannot be read, so whoever reads it first judges whom it may be told to. */
 async function recordAsHeld(folder, where, { id, kind }) {
   try {
-    const { record } = await recordAt(folder, where, { id, kind });
-    return () => {
-      if (isStandIn(record)) throw unreadableMessage(id);
-      return record;
-    };
+    const { seq, record } = await recordAt(folder, where, { id, kind });
+    return isStandIn(record) ? refusedAs(unreadableMessage(id)) : { record: () => record, place: () => seq };
   } catch (error) {
-    return () => { throw error; };
+    return refusedAs(error);
   }
+}
+
+/** A record that cannot be read, by why. */
+function refusedAs(error) {
+  const refuse = () => { throw error; };
+  return { record: refuse, place: refuse };
+}
+
+/** Reads each record of the source that `pointersAfter` finds. */
+async function recordsAfter(folder, source, range) {
+  const read = [];
+  for (const { seq, id, kind, commit, at, length } of await pointersAfter(folder, source, range)) read.push({ seq, record: (await recordAt(folder, { commit, at, length }, { id, kind })).record });
+  return read;
 }
 
 /** Reads the source's pages from the one that can hold a record after `after`, until `limit` pointers are found. */
-async function recordsAfter(folder, source, { after, limit, mark }) {
+async function pointersAfter(folder, source, { after, limit, mark }) {
   const place = folder.views.source(source);
   const entries = [];
   for (const first of pagesFrom(await namesIn(place), after)) {
@@ -308,9 +329,7 @@ async function recordsAfter(folder, source, { after, limit, mark }) {
     const text = await ownedText(path.join(place, String(first)));
     if (text !== undefined) entries.push(...entriesAfter([parsePage(text)], { after, mark, limit: limit - entries.length }));
   }
-  const read = [];
-  for (const { seq, id, kind, commit, at, length } of entries) read.push({ seq, record: (await recordAt(folder, { commit, at, length }, { id, kind })).record });
-  return read;
+  return entries;
 }
 
 /** @returns {Promise<string | undefined>} what the link says, nothing where what is there is no link, or undefined where there is none */
@@ -328,6 +347,12 @@ async function linkTarget(link) {
 async function recordAt(folder, where, named) {
   if (isHeldUnread(where)) return { record: standInNamed(named) };
   return recordInLine(await bytesAt(folder.views.commit(where.commit), where), named);
+}
+
+/** The record's token for `commit`, as the first line of the commit's file says it, every token being as long as `token`. */
+async function tokenOfCommit(folder, { commit, token }) {
+  const length = Buffer.byteLength(commitLine({ commit, token }));
+  return tokenInLine(await bytesAt(folder.views.commit(commit), { commit, at: 0, length }));
 }
 
 /** The bytes of a commit file a pointer names, the file opened without waiting, as `regularTextIfPresent` opens one, and the pointer checked against it before it is read. */

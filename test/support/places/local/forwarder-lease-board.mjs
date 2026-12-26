@@ -25,7 +25,7 @@ export const WATCH_MS = 20;
  * of the forwarder's looks. It outlasts the longest pass a case stretches, 1.2 times the forwarder
  * lease, so a post's outcome lands in a pass after the one that records it.
  */
-const UNDELIVERABLE_MS = 2 * LEASE_MS;
+export const UNDELIVERABLE_MS = 2 * LEASE_MS;
 export const builder = MemberId.parse('run/builder');
 export const critic = MemberId.parse('run/critic');
 

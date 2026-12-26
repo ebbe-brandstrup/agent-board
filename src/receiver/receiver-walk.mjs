@@ -1,3 +1,4 @@
+import { isUnread } from '../outcomes.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { fitsWake, framed, RENEWAL_NOTE, wakeRoom, wakeText } from './frame.mjs';
@@ -42,8 +43,8 @@ const keptReadsUntil = (until) => ({ ask: ASKS.keptReads, until });
  * this one knows of, records nothing, and the receiver looks again once the interval since the
  * member's last wake has passed. Where the board still holds the last wake the refused commit
  * followed, the refused commit's own time counts as the last wake, so the receiver looks again an
- * interval after it. A message whose read the board holds once the wake is committed is left out of
- * it.
+ * interval after it. A message no longer unread, as one read or returned to its sender, once the wake is
+ * committed is left out of it.
  *
  * **A receiver settles nothing**: a message stays unread until a session's own prompt-side event
  * marks it read. A run of a session is handed each message at most once, whether or not its read is
@@ -293,16 +294,16 @@ function* gatheredWake({ member, harness, session, holder, first }) {
 }
 
 /**
- * The wake as it is made once committed: the gathered messages whose read the board does not hold,
+ * The wake as it is made once committed: the gathered messages the board holds as still unread,
  * and how many more wait for the run, as counted before the commit. A board's refusal here does not
- * stop a committed wake being made: a message whose read the board refuses to tell is taken as
+ * stop a committed wake being made: a message whose facts the board refuses to tell is taken as
  * unread.
  *
  * @returns {Generator<object, { ids: string[], text: string }, unknown>}
  */
 function* committedWake({ member, gathered, waitingAfter }) {
   const unread = [];
-  for (const each of gathered) if (!(yield* isReadAsFarAsKnown(member, each.id))) unread.push(each);
+  for (const each of gathered) if (yield* isUnreadAsFarAsKnown(member, each.id)) unread.push(each);
   if (unread.length === 0) return { ids: [], text: '' };
   return { ids: unread.map(({ id }) => id.toString()), text: wakeText(unread.map(({ frame }) => frame), waitingAfter) };
 }
@@ -364,21 +365,24 @@ function* whyItMustEnd(receiver, session, holder) {
 }
 
 /**
- * Whether the board holds the message's read, as the member, its recipient, is shown it. A receiver
- * asks once its wake is committed: a read is never undone, and a message leaves what a run was
- * handed only once its read is held, so a message seen unread whose hand-over went before this
- * receiver committed is seen read here. That keeps a run from being handed a message it has read,
- * whatever order the board's own reads come in, which is why the question cannot move before the
- * commit. Where the board refuses to answer, the message is taken as unread, since handing a read
- * message again is a second read, which changes nothing, while leaving a committed message out
- * would strand it until the session's next run. Any other error is not the board's answer, such as
- * a fault in the code, and is thrown.
+ * Whether the message is unread (`isUnread`), as the member, its recipient, is shown its facts. A receiver
+ * asks once its wake is committed: a message that is no longer unread never is again, and it leaves
+ * what a run was handed only then, so a message seen unread whose hand-over went before this
+ * receiver committed is seen no longer unread here. That keeps a run from being handed a message it has
+ * read, or one returned to its sender, whatever order the board's own reads come in, which is why the
+ * question cannot move before the commit.
+ *
+ * Where the board refuses to answer, the message is taken as unread, since leaving a committed message
+ * out would strand it until the session's next run. Handing over one that is no longer unread costs
+ * less: one already read is read a second time, which changes nothing, and one returned may be read for
+ * the first time, a read that stands beside the return and is then the message's outcome. Any other
+ * error is not the board's answer, such as a fault in the code, and is thrown.
  */
-function* isReadAsFarAsKnown(member, id) {
+function* isUnreadAsFarAsKnown(member, id) {
   try {
-    return (yield { ask: ASKS.facts, reader: member, id }).read !== undefined;
+    return isUnread(yield { ask: ASKS.facts, reader: member, id });
   } catch (error) {
-    if (error instanceof BoardRefusal) return false;
+    if (error instanceof BoardRefusal) return true;
     throw error;
   }
 }

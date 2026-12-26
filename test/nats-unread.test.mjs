@@ -23,14 +23,14 @@ const at = '2026-12-08T10:00:00.000Z';
 const idsOf = (count) => Array.from({ length: count }, (_, index) => BoardId.parse(`01JDQ000000000000000${String(index).padStart(6, '0')}`));
 const addressOf = (id) => ({ to: critic, id, from: builder });
 /** A message's key in the critic's entries of the `unread` bucket. */
-const keyOf = (id) => SUBJECTS.post(addressOf(id)).slice('board.post.'.length);
+const keyOf = (id) => SUBJECTS.address(addressOf(id));
 
 /**
  * The board a walk is answered from: the critic's entries, each key with its sequence in the bucket,
- * by default the order `keys` gives; the ids whose read it holds; and the ids whose post it holds.
+ * by default the order `keys` gives; the ids it holds no longer unread; and the ids whose post it holds.
  * A settled entry leaves the entries.
  */
-const boardHolding = ({ keys, seqs = keys.map((_, index) => index + 1), read = [], posts = [] }) => ({ entries: new Map(keys.map((key, index) => [key, seqs[index]])), read: new Set(read.map(String)), posts: new Set(posts.map(String)) });
+const boardHolding = ({ keys, seqs = keys.map((_, index) => index + 1), noLongerUnread = [], posts = [] }) => ({ entries: new Map(keys.map((key, index) => [key, seqs[index]])), noLongerUnread: new Set(noLongerUnread.map(String)), posts: new Set(posts.map(String)) });
 
 /**
  * One look's walk over `board`, its asks answered from it: time is left for the walk's first
@@ -45,54 +45,54 @@ async function look(board, { passing = [], timeLeft = Infinity } = {}) {
   };
   const found = await answeredWalk(lookWalk(board.entries, new Set(passing.map(String))), {
     [ASKS.timeLeft]: () => (left -= 1) >= 0,
-    [ASKS.read]: asked(({ address }) => board.read.has(address.id.toString())),
+    [ASKS.noLongerUnread]: asked(({ address }) => board.noLongerUnread.has(address.id.toString())),
     [ASKS.settle]: asked(({ key }) => void board.entries.delete(key)),
     [ASKS.post]: asked(({ address }) => (board.posts.has(address.id.toString()) ? { id: address.id.toString() } : undefined)),
   }, LOOK_WALK);
   return { found: found?.id, requests };
 }
 
-test("a look hands over the oldest entry's message whose read the board does not hold, passing over the messages it is told to pass without a request", async () => {
+test("a look hands over the oldest entry's message still unread, passing over the messages it is told to pass without a request", async () => {
   const [first, second, third] = idsOf(3);
   const board = boardHolding({ keys: [first, second, third].map(keyOf), posts: [first, second, third] });
-  assert.deepEqual(await look(board, { passing: [first] }), { found: second.toString(), requests: [`read ${second}`, `post ${second}`] });
+  assert.deepEqual(await look(board, { passing: [first] }), { found: second.toString(), requests: [`no-longer-unread ${second}`, `post ${second}`] });
 });
 
 test('a look walks the entries in the order of their sequence in the bucket, not the order they are held in, as for an entry written again with a newer sequence', async () => {
   const [rewritten, older] = idsOf(2);
   const board = boardHolding({ keys: [keyOf(rewritten), keyOf(older)], seqs: [7, 3], posts: [rewritten, older] });
-  assert.deepEqual(await look(board), { found: older.toString(), requests: [`read ${older}`, `post ${older}`] });
+  assert.deepEqual(await look(board), { found: older.toString(), requests: [`no-longer-unread ${older}`, `post ${older}`] });
 });
 
-test('a look that finds a message to hand over has removed every read message it passed over', async () => {
+test('a look that finds a message to hand over has removed every message no longer unread it passed over', async () => {
   const ids = idsOf(5);
   const ready = ids.at(-1);
-  const board = boardHolding({ keys: ids.map(keyOf), read: ids.slice(0, -1), posts: ids });
+  const board = boardHolding({ keys: ids.map(keyOf), noLongerUnread: ids.slice(0, -1), posts: ids });
   const { found, requests } = await look(board);
   assert.equal(found, ready.toString());
-  assert.deepEqual(requests, [...ids.slice(0, -1).flatMap((id) => [`read ${id}`, `settle ${keyOf(id)}`]), `read ${ready}`, `post ${ready}`]);
+  assert.deepEqual(requests, [...ids.slice(0, -1).flatMap((id) => [`no-longer-unread ${id}`, `settle ${keyOf(id)}`]), `no-longer-unread ${ready}`, `post ${ready}`]);
   assert.deepEqual([...board.entries.keys()], [keyOf(ready)]);
 });
 
 test('a look removes an entry whose key names no message, and leaves one whose post the board does not hold', async () => {
   const [missing, held] = idsOf(2);
   const board = boardHolding({ keys: ['not.a.message', keyOf(missing), keyOf(held)], posts: [held] });
-  assert.deepEqual(await look(board), { found: held.toString(), requests: ['settle not.a.message', `read ${missing}`, `post ${missing}`, `read ${held}`, `post ${held}`] });
+  assert.deepEqual(await look(board), { found: held.toString(), requests: ['settle not.a.message', `no-longer-unread ${missing}`, `post ${missing}`, `no-longer-unread ${held}`, `post ${held}`] });
   assert.deepEqual([...board.entries.keys()], [keyOf(missing), keyOf(held)]);
 });
 
-test("a look past a backlog of messages read and not yet settled overruns its timeout by an entry's work, not by the backlog's", async () => {
+test("a look past a backlog of messages no longer unread and not yet settled overruns its timeout by an entry's work, not by the backlog's", async () => {
   const ids = idsOf(200);
-  const outOfTime = await look(boardHolding({ keys: ids.map(keyOf), read: ids }), { timeLeft: 0 });
-  assert.deepEqual(outOfTime, { found: undefined, requests: [`read ${ids[0]}`, `settle ${keyOf(ids[0])}`] });
-  const timeForTwoMore = await look(boardHolding({ keys: ids.map(keyOf), read: ids }), { timeLeft: 2 });
+  const outOfTime = await look(boardHolding({ keys: ids.map(keyOf), noLongerUnread: ids }), { timeLeft: 0 });
+  assert.deepEqual(outOfTime, { found: undefined, requests: [`no-longer-unread ${ids[0]}`, `settle ${keyOf(ids[0])}`] });
+  const timeForTwoMore = await look(boardHolding({ keys: ids.map(keyOf), noLongerUnread: ids }), { timeLeft: 2 });
   assert.equal(timeForTwoMore.requests.length, 6);
 });
 
-test('looks with no time to wait each remove what they pass of a backlog of messages read and not yet settled, so one reaches the message behind it', async () => {
+test('looks with no time to wait each remove what they pass of a backlog of messages no longer unread and not yet settled, so one reaches the message behind it', async () => {
   const ids = idsOf(41);
   const ready = ids.at(-1);
-  const board = boardHolding({ keys: ids.map(keyOf), read: ids.slice(0, -1), posts: [ready] });
+  const board = boardHolding({ keys: ids.map(keyOf), noLongerUnread: ids.slice(0, -1), posts: [ready] });
   const found = [];
   for (let looks = 0; looks < ids.length; looks += 1) found.push((await look(board, { timeLeft: 0 })).found);
   assert.deepEqual(found, [...ids.slice(0, -1).map(() => undefined), ready.toString()]);
@@ -173,14 +173,18 @@ test("a connection's first look, with no time to wait, finds the newest of a bac
 
 test('a walk whose ask has no answer is refused, naming the ask', async () => {
   const asking = (function* walk() { yield { ask: 'unheard' }; }());
-  await assert.rejects(answeredWalk(asking, { [ASKS.read]: () => false }, LOOK_WALK), /a look's walk asked for unheard, which nothing answers/);
+  await assert.rejects(answeredWalk(asking, { [ASKS.post]: () => undefined }, LOOK_WALK), /a look's walk asked for unheard, which nothing answers/);
 });
 
 /** A post from the builder to the critic, and its read, as the board records them. */
 const postOf = (id) => serialiseRecord(newPost({ id, from: builder, to: critic, text: 'backlog', verifiedBy: 'credential', at, threadOf: () => undefined }));
 const readOf = (id) => serialiseRecord(newFact({ fact: 'read', about: id, by: critic, at }));
-/** The board's records: the posts of `posted` and the reads of `read`, each under its subject. */
-const recordsOf = ({ posted = [], read = [] }) => new Map([...posted.map((id) => [SUBJECTS.post(addressOf(id)), postOf(id)]), ...read.map((id) => [SUBJECTS.fact('read', addressOf(id)), readOf(id)])]);
+const returnedOf = (id) => serialiseRecord(newFact({ fact: 'returned', about: id, by: critic, at, successor: builder }));
+/**
+ * The board's records: the posts of `posted`, the reads of `read` and the returns of `returned`, each under
+ * its subject.
+ */
+const recordsOf = ({ posted = [], read = [], returned = [] }) => new Map([...returned.map((id) => [SUBJECTS.fact('returned', addressOf(id)), returnedOf(id)]), ...posted.map((id) => [SUBJECTS.post(addressOf(id)), postOf(id)]), ...read.map((id) => [SUBJECTS.fact('read', addressOf(id)), readOf(id)])]);
 
 test('a look given no time past a backlog of read messages works one entry, removing it, and asks the server nothing more of the backlog', async () => {
   const ids = idsOf(20);
@@ -189,7 +193,7 @@ test('a look given no time past a backlog of read messages works one entry, remo
   const unread = await unreadOver(connection, [], clock);
   assert.equal(await unread.next({ session }, clock.now(), new Set()), undefined);
   assert.deepEqual(connection.removed, [keyOf(ids[0])]);
-  assert.deepEqual(connection.asked.filter((subject) => !subject.startsWith('$JS.API.CONSUMER.')), [`$JS.API.DIRECT.GET.BOARD.${SUBJECTS.fact('read', addressOf(ids[0]))}`, `$KV.unread.${keyOf(ids[0])}`]);
+  assert.deepEqual(connection.asked.filter((subject) => !subject.startsWith('$JS.API.CONSUMER.')), [...['read', 'returned'].map((kind) => `$JS.API.DIRECT.GET.BOARD.${SUBJECTS.fact(kind, addressOf(ids[0]))}`), `$KV.unread.${keyOf(ids[0])}`]);
 });
 
 test('a look that finds a message removes from the bucket each read message it passed over', async () => {
@@ -201,4 +205,32 @@ test('a look that finds a message removes from the bucket each read message it p
   const found = await unread.next({ session }, clock.now() + 60_000, new Set());
   assert.equal(found?.id.toString(), ready.toString());
   assert.deepEqual(connection.removed, ids.slice(0, -1).map(keyOf));
+});
+
+test("A54 a returned message's entry is settled by the walk, and handed to nobody", async () => {
+  const [returned, waiting] = idsOf(2);
+  const connection = connectionToUnreadBucket({ entries: entriesOf([returned, waiting]), stored: recordsOf({ posted: [returned, waiting], returned: [returned] }) });
+  const clock = virtualClock();
+  const unread = await unreadOver(connection, [], clock);
+  const found = await unread.next({ session }, clock.now() + 60_000, new Set());
+  assert.deepEqual([found?.id.toString(), connection.removed], [waiting.toString(), [keyOf(returned)]]);
+});
+
+test('A54 a message read or returned whose entry is left is not counted as waiting, and a wake record holds it no longer', async () => {
+  const [read, returned, waiting] = idsOf(3);
+  const connection = connectionToUnreadBucket({ entries: entriesOf([read, returned, waiting]), stored: recordsOf({ read: [read], returned: [returned] }) });
+  const unread = await unreadOver(connection, [], virtualClock());
+  assert.equal(await unread.count({ session }), 1);
+  assert.deepEqual(await unread.noLongerUnreadAmong([read, returned, waiting].map(String)), new Set([read, returned].map(String)));
+});
+
+test("A67 a look, a count and a wake record's check each ask for the member's unread entries without their messages' text", async () => {
+  const ids = idsOf(1);
+  const connection = connectionToUnreadBucket({ entries: entriesOf(ids) });
+  const clock = virtualClock();
+  const unread = await unreadOver(connection, ids, clock);
+  await unread.next({ session }, clock.now(), new Set());
+  await unread.count({ session });
+  await unread.noLongerUnreadAmong(ids.map(String));
+  assert.deepEqual(connection.made.map(({ headers_only: withoutText }) => withoutText), [true, true, true]);
 });

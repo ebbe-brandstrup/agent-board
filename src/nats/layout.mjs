@@ -1,7 +1,7 @@
 import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 
 /**
- * What a NATS installation of the board holds: three streams and seven key-value buckets.
+ * What a NATS installation of the board holds: three streams and eight key-value buckets.
  *
  * - `BOARD`, over `board.>`: the board's record, which only forwarders write (`subjects.mjs` names
  *   its subjects). It keeps every record with no age limit and takes one message per subject,
@@ -21,7 +21,9 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  *   read by any member directly, and by the member itself also through the stream's leader, so its
  *   read after a write sees that write or a later one.
  * - `unread`: one entry per post, which the server copies from `BOARD` itself, keyed by the post's
- *   address; a member's receivers remove an entry once its read is held.
+ *   address; a member's receivers and the board's forwarders remove an entry once a read or a return of its
+ *   message is held. The two are not changed in one write, so an entry may stand for a message no longer
+ *   unread, and a reader asks the record whether it is.
  * - `wakes`: each member's wake record (`wake-record.mjs`) under its key, committed whole against
  *   the revision it was changed from, so a change made on an older revision is refused; read through
  *   the stream's leader, never a replica, so a read after a commit sees it.
@@ -29,6 +31,8 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
  *   record is, and read by the member alone.
  * - `addressable`: under each member's key, whom it may address (`member-list.mjs`), which the forwarder
  *   publishes from the grants and only that member reads, as members do not hold the grants tables.
+ * - `retired`: under the key of each member the grants retire, its successor's id (`retirements.mjs`), and
+ *   nothing once they no longer do, which the forwarder publishes from the grants and any member reads.
  * - `forwarders`: each running forwarder's record, `{ holder, until }`, under its holder.
  * - `issued`: the user keys the installation issued to each member, which the installation reads and
  *   writes, and a forwarder reads to learn whom credentials were issued to; and, under a key no member
@@ -40,7 +44,7 @@ import { MAX_OUTBOX_ENTRIES, MAX_REQUEST_BYTES } from '../forwarder/requests.mjs
 export const STREAM = 'BOARD';
 export const REQUESTS = 'REQUESTS';
 export const THREADS = 'THREADS';
-export const BUCKETS = Object.freeze({ presence: 'presence', unread: 'unread', wakes: 'wakes', turns: 'turns', addressable: 'addressable', forwarders: 'forwarders', issued: 'issued' });
+export const BUCKETS = Object.freeze({ presence: 'presence', unread: 'unread', wakes: 'wakes', turns: 'turns', addressable: 'addressable', retired: 'retired', forwarders: 'forwarders', issued: 'issued' });
 export const MARKER_TTL = '1s';
 /** The header a request's message carries its name in, as the local board names a request's file. */
 export const REQUEST_NAME_HEADER = 'Board-Request';
@@ -53,12 +57,19 @@ export const MAX_REQUEST_MESSAGE_BYTES = MAX_REQUEST_BYTES + HEADER_ROOM_BYTES;
 /** The most a NATS installation must take in one message: a request of the largest text, or the post it becomes. */
 export const MAX_PAYLOAD_BYTES = 8 * 1024 * 1024;
 /**
- * The longest protocol line a NATS installation must take (its `max_control_line`). A member's
- * connection sends its credential's JWT on one line, and the JWT carries the member's grants.
+ * The longest protocol line the board asks a NATS installation to take (its `max_control_line`). A member's
+ * connection sends its credential's JWT on one line, and the JWT carries the member's grants. An
+ * installation may set a shorter one where every credential it issues fits in it.
  */
-export const MAX_CONTROL_LINE_BYTES = 64 * 1024;
-/** The longest credential JWT the issuer mints: the protocol line, less room for the rest of a connection's first line. */
-export const MAX_CREDENTIAL_BYTES = MAX_CONTROL_LINE_BYTES - 4 * 1024;
+export const MAX_CONTROL_LINE_BYTES = 1024 * 1024;
+/** The room a connection's first line has for what it says beside its credential's JWT. */
+export const CONTROL_LINE_ROOM_BYTES = 4 * 1024;
+/**
+ * The longest credential JWT the issuer mints: the protocol line, less the room for the rest of a
+ * connection's first line. A server refuses a JWT over 1 MiB whatever its line, so a longer line
+ * would admit no longer credential.
+ */
+export const MAX_CREDENTIAL_BYTES = MAX_CONTROL_LINE_BYTES - CONTROL_LINE_ROOM_BYTES;
 
 /** @returns {object[]} the configuration of the three streams, as JetStream takes it */
 export function streams() {
@@ -82,6 +93,7 @@ export function bucketOptions() {
     [BUCKETS.wakes]: { history: 1, allow_direct: false },
     [BUCKETS.turns]: { history: 1, allow_direct: false },
     [BUCKETS.addressable]: { history: 1, allow_direct: true },
+    [BUCKETS.retired]: { history: 1, allow_direct: true },
     [BUCKETS.forwarders]: { history: 1, allow_direct: true, markerTTL: 1000 },
     [BUCKETS.issued]: { history: 1, allow_direct: true },
   };

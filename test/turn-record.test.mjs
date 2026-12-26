@@ -85,7 +85,7 @@ test('a prompt the turn did not take stays for a later turn, and one it took tha
   assert.deepEqual(made(ended), [[M1, M1], [R1, M1]]);
 });
 
-test('a message handed over that the board holds an answer to is not answered again', () => {
+test("a message handed over that the board holds the member's own reply to is not answered again", () => {
   assert.deepEqual(made(end(EMPTY_TURN_RECORD, { asked: [{ ...handed, answered: true }] })), []);
   assert.deepEqual(made(end(EMPTY_TURN_RECORD, { asked: [handed] })), [[R1, A]]);
 });

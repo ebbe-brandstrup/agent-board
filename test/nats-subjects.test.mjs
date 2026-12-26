@@ -15,6 +15,7 @@ test("a message's post and facts live at its address", () => {
   assert.equal(SUBJECTS.post(address), 'board.post.studio/agent-board/critic.01ARYZ6S41TSV4RRFFQ69G5FAV.run.critic');
   assert.equal(SUBJECTS.fact('read', address), 'board.fact.read.studio/agent-board/critic.01ARYZ6S41TSV4RRFFQ69G5FAV.run.critic');
   assert.equal(SUBJECTS.id(id), `board.id.${id}`);
+  assert.equal(SUBJECTS.address(address), 'studio/agent-board/critic.01ARYZ6S41TSV4RRFFQ69G5FAV.run.critic');
 });
 
 test('a post subject reads back to its address, the longest member ids included', () => {
@@ -35,6 +36,7 @@ test('a subject that is not an address of the board is refused as bad-record', (
 test("a member's requests go to slots named for the member by a fixed-length digest, whatever the length of its id", () => {
   const digestOf = (member) => createHash('sha256').update(member).digest('hex').slice(0, 40);
   assert.equal(SUBJECTS.request(critic, 7), `req.${digestOf('run/critic')}.7`);
+  assert.equal(SUBJECTS.requestOwner(SUBJECTS.request(critic, 7)), digestOf('run/critic'));
   assert.equal(SUBJECTS.requestsOf(critic), `req.${digestOf('run/critic')}.*`);
   assert.equal(SUBJECTS.request(longestMemberId(), 127).length, SUBJECTS.request(critic, 127).length);
 });

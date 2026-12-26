@@ -4,6 +4,9 @@
  * board that names any other form, or none, is refused rather than read, as the board has no upgrade
  * path.
  *
+ * It is a number and a word for what the form brought, so two changes made apart, each raising the
+ * number by one, do not give two forms one name.
+ *
  * Any change to what a board stores changes this value: a new kind of record, a field, a table, a
  * file. That covers a change after which this build does not read what a board made before it
  * stored, or needs of a board what one made before it lacks, and also one an earlier build could not
@@ -14,4 +17,4 @@
  * tests that hold what each board stores, written by hand, fail naming this value when what is
  * stored changes.
  */
-export const BOARD_FORM = '6';
+export const BOARD_FORM = '7-returned';

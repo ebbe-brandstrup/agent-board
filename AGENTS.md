@@ -1,7 +1,8 @@
 # Working on agent-board
 
 agent-board is one board that agents post to, listen on and read from, across harnesses, operating-system users and
-machines. Every message ends in a fact the sender can read: it was read, or it could not be delivered.
+machines. Every message ends in a fact the sender can read: it was read, it was returned because its recipient was
+retired, or it could not be delivered.
 
 ## Every supported harness has the same guarantees
 
@@ -39,7 +40,13 @@ A new command meets this from its first version.
 
 ## Changing the board
 
-- A rule lives in a pure core. A command or a harness's door translates and holds none.
+- A rule lives in a pure core. A command, a harness's door and a board's adapter translate and hold none. Where a
+  decision falls between calls to a board or a server, write it as a walk (`src/walk.mjs`), so unit cases can hold it. A
+  plan names the core that holds each new rule.
+- The grants decide who may see or reply to a message, so it can have more parties than its sender and recipient. Code
+  never infers who acted from a message's state: `answered` does not say that its recipient answered. A design that adds
+  a grant or another party lists the existing flows that assumed the old ones, and a review reads those flows, not only
+  the diff.
 - A behaviour a harness's door needs is built in the part every door shares. Before a change to one harness's
   behaviour is done, check what each other harness does in the same case.
 - The board has no upgrade path. A change to anything it stores changes `BOARD_FORM` in `src/board-form.mjs`.

@@ -31,10 +31,10 @@ import { leaseSlice } from './liveness.mjs';
  *
  * With `idle`, the run ends once its passes have been quiet for that long (`quiet` passes, as the
  * store judges them, measured from the last pass that was not, or the start): it lets its record go,
- * has the store look at where requests are made once more (`look()`), and where that look takes a
- * request takes its record again and carries on, ending where the take is refused because another
- * forwarder's is live. So a request written as the forwarder ends is decided by it or by the
- * forwarder that holds the record, not left unseen. Without `idle` the run ends only as `signal`
+ * has the store look for work once more (`look()`), and where that look finds any
+ * takes its record again and carries on, ending where the take is refused because another
+ * forwarder's is live. So a request written as the forwarder ends, or a member retired then, is met by
+ * it or by the forwarder that holds the record, not left unseen. Without `idle` the run ends only as `signal`
  * aborts.
  *
  * A run with `idle` says no line for a pass: one that ends by itself is one nobody watches, such
@@ -56,8 +56,8 @@ import { leaseSlice } from './liveness.mjs';
  *   (`isTheRunsAbort`); any other error is thrown on, whenever it is thrown. And `quiet`
  *   where it looked everywhere and left the forwarder nothing to do: it took no request for a
  *   decision, and no message the run follows waits for an outcome the forwarder writes (`isQuietPass`).
- * - `look()`: only for a run with `idle`: whether requests are waiting to be taken, looked at
- *   without deciding any.
+ * - `look()`: only for a run with `idle`: whether a pass would find work, looked for without doing
+ *   any: a request waiting to be taken, or a member retired whose messages the run has not returned.
  * - `renew()`, `release(failure)`: renews and removes the record, `failure` being what ended the run,
  *   where a failure did and not the run's own stop, for a store that tells it to whoever waits on the
  *   board. A renewal that fails ends the run, with
@@ -139,11 +139,11 @@ async function passOutlived(door, { watch, renewal, signal }) {
 }
 
 /**
- * Lets the record go and looks once more for requests, as a forwarder that has been idle ends: a
+ * Lets the record go and looks once more for work, as a forwarder that has been idle ends: a
  * request written while it ended is then seen, and the record is taken again to decide it.
  *
- * @returns {Promise<boolean>} whether the run carries on: a request is waiting and the record was
- *   taken again; false where none is, or another forwarder's record is live and decides it
+ * @returns {Promise<boolean>} whether the run carries on: there is work and the record was
+ *   taken again; false where there is none, or another forwarder's record is live and meets it
  */
 async function carriedOnAfterLastLook(door) {
   await door.release();

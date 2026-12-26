@@ -1,4 +1,5 @@
-import { OUTCOME_KINDS, outcomesOutranking, parseFactOf, serialiseRecord } from '../records.mjs';
+import { OUTCOME_KINDS, RECIPIENTS_OUTCOME } from '../outcomes.mjs';
+import { parseFactOf, serialiseRecord } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { EMPTY_WAKE_RECORD, parseWakeRecord } from '../wake-record.mjs';
 import { BUCKETS } from './layout.mjs';
@@ -9,18 +10,7 @@ import { textOf } from './stored-messages.mjs';
 import { isLive } from './stream-views.mjs';
 import { isWrongLastSequence } from './stream-writes.mjs';
 import { SUBJECTS } from './subjects.mjs';
-import { addressOrUndefined } from './unread-walk.mjs';
-
-const UNREAD_PREFIX = `$KV.${BUCKETS.unread}.`;
-
-/**
- * The one outcome that wins over an undeliverable fact (`outcomesOutranking`), whose subject the
- * append expects empty. A write to the stream can expect one subject empty, so an order with more
- * outranking kinds needs another commit boundary on this board. Until it has one, this module throws
- * as it loads, so no command or hook of a build with such an order runs at all, on a local board as
- * on a NATS one, rather than a forwarder appending past one of them.
- */
-const OUTRANKS_UNDELIVERABLE = onlyOne(outcomesOutranking('undeliverable'));
+import { messageOfEntry, UNREAD_PREFIX } from './unread-entries.mjs';
 
 /**
  * What the NATS board answers of the messages its forwarder follows until each has an outcome, and
@@ -56,9 +46,8 @@ async function unreadSince(client, next, { sayFault, progressed }) {
     await progressed();
     next = entry.seq + 1;
     if (!isLive(entry)) continue;
-    const address = addressOrUndefined(entry.subject.slice(UNREAD_PREFIX.length));
-    if (address === undefined) sayFault(entry.subject, new BoardRefusal('bad-record', 'its key names no message'));
-    else messages.push({ id: address.id, to: address.to, address });
+    const message = messageOfEntry(entry, sayFault);
+    if (message !== undefined) messages.push(message);
   }
 }
 
@@ -78,18 +67,9 @@ async function outcomeFactsAt(client, address) {
   return facts;
 }
 
-function onlyOne(kinds) {
-  if (kinds.length !== 1) throw new RangeError(`an undeliverable fact is appended expecting one subject empty, and ${kinds.length} outcome kinds outrank it: ${kinds.join(', ')}`);
-  return kinds[0];
-}
-
 /**
- * Appends undeliverable facts the forwarder decided, each at the subject its identity gives it and
- * only where the board holds no read of its message by the moment the stream takes it: the write
- * expects no message on the subject of the outcome that outranks it (`OUTRANKS_UNDELIVERABLE`), so a
- * read recorded since the decision was made leaves it unwritten, and the stream takes one message
- * per subject, so a fact another pass wrote leaves it unwritten too. So the stream's commit boundary, not the moment the decision was made, settles which
- * outcome a message gets.
+ * Appends undeliverable facts the forwarder decided, each as `appendOutcome` does. A return recorded since
+ * the decision leaves both held, and `outcomeOf` gives the return.
  *
  * @param {object} client a forwarder's client
  * @param {{ fact: import('../records.mjs').Fact, address: { to: object, id: object, from: object } }[]} decided
@@ -101,16 +81,31 @@ function onlyOne(kinds) {
 export async function appendUndeliverable(client, decided, progressed = async () => {}) {
   let written = 0;
   for (const { fact, address } of decided) {
-    if (await writtenUnlessRead(client, fact, address)) written += 1;
+    if (await appendOutcome(client, { fact, address })) written += 1;
     await progressed();
   }
   return written;
 }
 
-async function writtenUnlessRead(client, fact, address) {
-  const unlessRead = { expect: { lastSubjectSequence: 0, lastSubjectSequenceSubject: SUBJECTS.fact(OUTRANKS_UNDELIVERABLE, address) } };
+/**
+ * Appends an outcome the forwarder decided, at the subject its identity gives it and
+ * only where the board holds no read of its message by the moment the stream takes it: the write
+ * expects no message on the subject of the outcome the recipient records (`RECIPIENTS_OUTCOME`), so a
+ * read recorded since the decision was made leaves it unwritten, and the stream takes one message
+ * per subject, so a fact another pass wrote leaves it unwritten too. So the stream's commit boundary, not
+ * the moment the decision was made, settles whether a message read is given one. A write can expect one
+ * subject empty, so another of the forwarder's outcomes held of the message does not stop it.
+ *
+ * @param {object} client a forwarder's client
+ * @param {{ fact: import('../records.mjs').Fact, address: { to: object, id: object, from: object } }} decided
+ *   a fact of a kind in `OUTCOME_KINDS`, with the address of its message
+ * @returns {Promise<boolean>} whether it wrote it
+ * @throws what the server or the connection raised
+ */
+export async function appendOutcome(client, { fact, address }) {
+  const unlessRead = { expect: { lastSubjectSequence: 0, lastSubjectSequenceSubject: SUBJECTS.fact(RECIPIENTS_OUTCOME, address) } };
   try {
-    return await client.writeOnce(SUBJECTS.fact('undeliverable', address), serialiseRecord(fact), unlessRead) !== undefined;
+    return await client.writeOnce(SUBJECTS.fact(fact.fact, address), serialiseRecord(fact), unlessRead) !== undefined;
   } catch (error) {
     if (isWrongLastSequence(error)) return false;
     throw error;

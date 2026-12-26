@@ -1,6 +1,6 @@
-import { refuseUnlessMayAddress } from '../addressing.mjs';
+import { refuseUnlessTaken } from '../addressing.mjs';
 import { refuseUnlessAttached } from '../attachments.mjs';
-import { filesOf, mayPost, mayRecord, refuseUnlessDefined, stampFor } from '../grants.mjs';
+import { filesOf, mayPost, mayRecord, refuseUnlessDefined, stampFor, successorOf } from '../grants.mjs';
 import { newFact, newPost } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { currentThread } from '../threads.mjs';
@@ -107,8 +107,8 @@ function readOrNone(read) {
  * Decides one outbox request against the board's record. A request whose outcome the record holds,
  * what it asks for or a refusal of this attempt, is settled. A request from a member the grants do
  * not define is refused with `refuseUnlessDefined`'s reason, which names the grants table that left
- * it out. A post is recorded with its delivered fact when its outbox's owner may address its
- * recipient, with what the adapter verified its sender by, and a reply with its parent's answered
+ * it out. A post is recorded with its delivered fact when its outbox's owner may address its recipient, which is not
+ * retired, with what the adapter verified its sender by, and a reply with its parent's answered
  * fact where the parent holds none, and its parent's read where its sender is the parent's recipient
  * and the parent holds none; a post its writer records for another member, one the grants let it
  * record, is from that member to the writer, delivered and read as it is recorded; a read is recorded, and an
@@ -323,9 +323,9 @@ export function kindAsking(asks) {
 
 function checkPost({ record, grants, owner, id, request }) {
   const given = givenPost(id, owner, request);
-  if (request.recordFrom === undefined) refuseUnlessMayAddress(owner, request.to, mayPost(grants, owner, request.to));
-  else refuseUnlessMayRecord(grants, owner, request);
   const held = record.addressed(id);
+  if (request.recordFrom !== undefined) refuseUnlessMayRecord(grants, owner, request);
+  else refuseUnlessTaken({ from: owner, to: request.to, mayAddress: mayPost(grants, owner, request.to), successor: successorOf(grants, request.to), isHeld: held !== undefined });
   if (held === undefined) {
     if (request.attachments !== undefined) refuseUnlessAttached({ post: id, files: filesOf(grants, request.to), attachments: request.attachments });
     if (request.thread !== undefined) refuseUnlessMayJoin(record, request.thread, { id, ...given });

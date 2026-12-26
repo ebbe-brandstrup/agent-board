@@ -32,9 +32,9 @@ const CHANGE_THE_FORM = "the form of what a local board keeps in its folder chan
 
 const newScratch = scratchFolders('board-form-');
 
-/** The tables, indexes and trigger of a local board's record, as a board of the form `6` holds them: written by hand, so no change to what makes them changes these. */
+/** The tables, indexes and trigger of a local board's record, as a board of the form `7-returned` holds them: written by hand, so no change to what makes them changes these. */
 const HELD_RECORD = {
-  form: '6',
+  form: '7-returned',
   statements: [
     'CREATE INDEX acknowledged ON posts (acknowledged_in, recipient) WHERE acknowledged_in IS NOT NULL',
     'CREATE INDEX acknowledged_by ON posts (recipient, acknowledged_in)',
@@ -42,22 +42,22 @@ const HELD_RECORD = {
     'CREATE INDEX facts_received ON facts (recipient, recipient_ordinal)',
     'CREATE INDEX facts_sent ON facts (sender, sender_ordinal)',
     'CREATE INDEX filed_in ON facts (thread) WHERE thread IS NOT NULL',
+    'CREATE INDEX left_unread ON posts (left_unread_in, recipient) WHERE left_unread_in IS NOT NULL',
+    'CREATE INDEX left_unread_by ON posts (recipient, left_unread_in)',
     'CREATE INDEX posted_in ON posts (thread)',
     'CREATE INDEX posts_by_commit ON posts (recorded_in)',
-    'CREATE INDEX read ON posts (read_in, recipient) WHERE read_in IS NOT NULL',
-    'CREATE INDEX read_by ON posts (recipient, read_in)',
     'CREATE INDEX received ON posts (recipient, received_ordinal)',
     'CREATE INDEX received_in ON posts (recipient, recorded_in)',
     'CREATE INDEX refusals_by_commit ON refusals (recorded_in)',
     'CREATE INDEX sent ON posts (sender, sent_ordinal)',
     'CREATE INDEX unacknowledged ON posts (recipient, seq) WHERE acknowledged_in IS NULL',
-    'CREATE INDEX unread ON posts (recipient, seq) WHERE read_in IS NULL',
+    'CREATE INDEX unread ON posts (recipient, seq) WHERE left_unread_in IS NULL',
     'CREATE TABLE commits (only INTEGER PRIMARY KEY CHECK (only = 1), number INTEGER NOT NULL)',
     'CREATE TABLE facts (seq INTEGER PRIMARY KEY, about TEXT NOT NULL, kind TEXT NOT NULL, thread TEXT, record TEXT NOT NULL, recorded_in INTEGER NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, sender_ordinal INTEGER NOT NULL, recipient_ordinal INTEGER NOT NULL, UNIQUE (about, kind))',
-    'CREATE TABLE posts (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, sender TEXT NOT NULL, recipient TEXT NOT NULL, reply_to TEXT, thread TEXT NOT NULL, record TEXT NOT NULL, recorded_in INTEGER NOT NULL, acknowledged_in INTEGER, read_in INTEGER, sent_ordinal INTEGER NOT NULL, received_ordinal INTEGER NOT NULL)',
+    'CREATE TABLE posts (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, sender TEXT NOT NULL, recipient TEXT NOT NULL, reply_to TEXT, thread TEXT NOT NULL, record TEXT NOT NULL, recorded_in INTEGER NOT NULL, acknowledged_in INTEGER, left_unread_in INTEGER, sent_ordinal INTEGER NOT NULL, received_ordinal INTEGER NOT NULL)',
     'CREATE TABLE refusals (owner TEXT NOT NULL, request TEXT NOT NULL, code TEXT NOT NULL, why TEXT NOT NULL, of_one_message INTEGER NOT NULL, recorded_in INTEGER NOT NULL, PRIMARY KEY (owner, request)) WITHOUT ROWID',
     'CREATE TABLE tokens (number INTEGER PRIMARY KEY, token TEXT NOT NULL)',
-    "CREATE TRIGGER a_read_settles_its_post AFTER INSERT ON facts WHEN NEW.kind = 'read' BEGIN UPDATE posts SET read_in = NEW.recorded_in WHERE id = NEW.about AND read_in IS NULL; END",
+    "CREATE TRIGGER a_post_leaves_the_unread AFTER INSERT ON facts WHEN NEW.kind IN ('read', 'returned') BEGIN UPDATE posts SET left_unread_in = NEW.recorded_in WHERE id = NEW.about AND left_unread_in IS NULL; END",
   ],
 };
 
@@ -79,25 +79,26 @@ const REFUSED_ID = '01JDQ0000000000000000000P2';
 const AT = '2026-12-08T10:00:00.000Z';
 const ENTRY = (kind, at, length, seq = 1) => `{"seq":${seq},"id":"${POST_ID}","kind":"${kind}","commit":1,"at":${at},"length":${length}}`;
 const PAGE = (...entries) => `{"commit":1,"entries":[${entries.join(',')}]}`;
+const COMMIT_LINE = '{"commit":1,"token":"<32 hex digits>"}\n';
 const POST_LINE = `{"seq":1,"record":{"kind":"post","id":"${POST_ID}","from":"run/builder","to":"run/critic","text":"a question","verifiedBy":"grants-alone","thread":"${POST_ID}","at":"${AT}"}}\n`;
 const FACT_LINE = `{"seq":2,"record":{"kind":"fact","id":"${POST_ID}.delivered","fact":"delivered","about":"${POST_ID}","by":"run/builder","at":"${AT}"}}\n`;
 const UNDELIVERABLE_LINE = `{"seq":3,"record":{"kind":"fact","id":"${POST_ID}.undeliverable","fact":"undeliverable","about":"${POST_ID}","by":"run/critic","at":"${AT}","state":"deaf"}}\n`;
-const FACTS_PAGE = PAGE(ENTRY('delivered', 226, 185, 2), ENTRY('undeliverable', 412, 207, 3));
+const FACTS_PAGE = PAGE(ENTRY('delivered', 282, 185, 2), ENTRY('undeliverable', 468, 207, 3));
 
 const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","first":"${POST_ID}","last":"${POST_ID}","lastFrom":"run/builder","unread":${unread},"finished":false,"filings":{"agent":0,"default":0,"unfiled":0,"aside":0},"kind":"conversation","participants":["run/builder","run/critic"]}`;
 
 /**
- * Every file a local board of the form `6` holds once a forwarder claims its lease, a post from the
+ * Every file a local board of the form `7-returned` holds once a forwarder claims its lease, a post from the
  * builder to the critic is requested, recorded with its delivered and undeliverable facts and
  * published with a refusal of another of the builder's requests, and the critic has beaten its heart and been woken with the post: its name,
  * and its text, a link's target, or `folder`. Written by hand, so no change to what writes them
- * changes these. The record is held by the case above; the publication mark's token is made at
- * random, so it is held as its shape.
+ * changes these. The record is held by the case above; the tokens of the commit file and the publication mark are made at
+ * random, so each is held as its shape.
  */
 const HELD_FOLDER = {
-  form: '6',
+  form: '7-returned',
   files: {
-    'form': '6',
+    'form': '7-returned',
     'forwarders': 'folder',
     'forwarders/lease': 'folder',
     'forwarders/lease/0': 'folder',
@@ -123,7 +124,7 @@ const HELD_FOLDER = {
     'views': 'folder',
     'views/.staging': 'folder',
     'views/commits': 'folder',
-    'views/commits/1': POST_LINE + FACT_LINE + UNDELIVERABLE_LINE,
+    'views/commits/1': COMMIT_LINE + POST_LINE + FACT_LINE + UNDELIVERABLE_LINE,
     'views/members': 'folder',
     'views/members/run': 'folder',
     'views/members/run/builder': 'folder',
@@ -134,7 +135,7 @@ const HELD_FOLDER = {
     'views/members/run/builder/.posts-sender': 'folder',
     'views/members/run/builder/.posts-sender/1': 'folder',
     'views/members/run/builder/.posts-sender/1/0': 'folder',
-    'views/members/run/builder/.posts-sender/1/0/0.json': PAGE(ENTRY('post', 0, 225)),
+    'views/members/run/builder/.posts-sender/1/0/0.json': PAGE(ENTRY('post', 56, 225)),
     'views/members/run/builder/.refusals': 'folder',
     [`views/members/run/builder/.refusals/${REFUSED_ID}.json`]: '{"commit":1,"code":"not-granted","why":"run/builder may not post to run/other","ofOneMessage":true}',
     'views/members/run/builder/.threads': 'folder',
@@ -149,23 +150,23 @@ const HELD_FOLDER = {
     'views/members/run/critic/.posts-recipient': 'folder',
     'views/members/run/critic/.posts-recipient/1': 'folder',
     'views/members/run/critic/.posts-recipient/1/0': 'folder',
-    'views/members/run/critic/.posts-recipient/1/0/0.json': PAGE(ENTRY('post', 0, 225)),
+    'views/members/run/critic/.posts-recipient/1/0/0.json': PAGE(ENTRY('post', 56, 225)),
     'views/members/run/critic/.threads': 'folder',
     [`views/members/run/critic/.threads/1.open.unread.conversation.=.=.1.${POST_ID}`]: THREAD_ENTRY(1),
     'views/messages': 'folder',
-    [`views/messages/${POST_ID}.delivered`]: '-> 1.226.185:run/builder:run/critic',
-    [`views/messages/${POST_ID}.post`]: '-> 1.0.225:run/builder:run/critic',
-    [`views/messages/${POST_ID}.undeliverable`]: '-> 1.412.207:run/builder:run/critic',
+    [`views/messages/${POST_ID}.delivered`]: '-> 1.282.185:run/builder:run/critic',
+    [`views/messages/${POST_ID}.post`]: '-> 1.56.225:run/builder:run/critic',
+    [`views/messages/${POST_ID}.undeliverable`]: '-> 1.468.207:run/builder:run/critic',
     'views/published': 'folder',
     'views/published/0': 'folder',
-    'views/published/0/0.json': '{"commit":1,"token":"<32 hex digits>"}',
+    'views/published/0/0.json': '{"commit":1,"token":"<32 hex digits>","board":"<32 hex digits>"}',
     'views/threads': 'folder',
     [`views/threads/${POST_ID}`]: 'folder',
     [`views/threads/${POST_ID}/1.${POST_ID}`]: '',
   },
 };
 
-/** Each entry under `root` by its path inside it: a file's text, a link's target after `-> `, or `folder`; the record and a random token named for what they are. */
+/** Each entry under `root` by its path inside it: a file's text, a link's target after `-> `, or `folder`; the record and each random token named for what they are. */
 async function heldUnder(root) {
   const held = {};
   for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
@@ -174,7 +175,7 @@ async function heldUnder(root) {
     if (entry.isDirectory()) held[name] = 'folder';
     else if (entry.isSymbolicLink()) held[name] = `-> ${await readlink(file)}`;
     else if (name === 'record.sqlite') held[name] = 'the record';
-    else held[name] = (await readFile(file, 'utf8')).replace(/"token":"[0-9a-f]{32}"/, '"token":"<32 hex digits>"');
+    else held[name] = (await readFile(file, 'utf8')).replace(/"(token|board)":"[0-9a-f]{32}"/g, '"$1":"<32 hex digits>"');
   }
   return held;
 }

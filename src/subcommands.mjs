@@ -1,11 +1,11 @@
-import { listenOnce, postMessage } from './adapter.mjs';
-import { refuseUnlessMayAddress } from './addressing.mjs';
-import { attachmentPlan } from './attachments.mjs';
+import { listenOnce, postMessage, saidOfMember } from './adapter.mjs';
+import { attachmentsTaken } from './attachments.mjs';
 import { memberBrief } from './agy/member-brief.mjs';
 import { agyLaunchRecipe, agyPermissionRules, agySettings } from './agy/permissions.mjs';
 import { commandTable, contractStated } from './contract.mjs';
 import { fileRequest, finishRequest, placeRequest, reopenRequest } from './forwarder/requests.mjs';
 import { answerOfFact, answerOfRead } from './forwarder/submission.mjs';
+import { A_GRANT_TAKES_A_NEW_CREDENTIAL } from './listing.mjs';
 import { statesSaid } from './member-list.mjs';
 import { answerOfPresence } from './member-state.mjs';
 import { fieldsGiven } from './post-fields.mjs';
@@ -55,17 +55,18 @@ export const BOARD = contractStated({
 });
 
 /**
- * Copies the files a post is sent with to where its recipient reads them.
+ * Copies the files a post is sent with to where its recipient reads them, and none for a post refused before that
+ * (`attachmentsTaken`).
  *
  * @returns {Promise<{ id: BoardId, attachments: string[] }>} the id to post under, which the copies are
  *   filed under, and each file as the recipient sees it
  */
 async function attached(port, { from, to, id, files }, io) {
   const post = id ?? BoardId.fresh(io.clock);
-  const recipient = (await port.members(from)).find((member) => member.id.equals(to));
-  refuseUnlessMayAddress(from, to, recipient !== undefined);
-  const plan = attachmentPlan({ post, files: recipient.files, paths: files.map(io.absolutePath) });
-  await io.copyFiles(recipient.files.at, plan.map(({ copy }) => copy));
+  const listed = await port.members(from);
+  const [lookUp] = await Promise.allSettled(id === undefined ? [] : [port.show(from, id)]);
+  const { folder, plan } = attachmentsTaken({ from, to, post, listed, lookUp, paths: files.map(io.absolutePath) });
+  await io.copyFiles(folder, plan.map(({ copy }) => copy));
   return { id: post, attachments: plan.map(({ seen }) => seen) };
 }
 
@@ -79,7 +80,7 @@ export const SUBCOMMANDS = commandTable({
     form: '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... <text>',
     does: 'Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --attach <file>, as often as needed, sends a file with it: the file is first copied into the folder the recipient has for files, under the id of the message, where the recipient reads it by the path the message names; the copy stays there whatever becomes of the post. --id is the id to post under: posting again under it with the same sender, recipient, parent, thread, fields, attachments and text is the same post, never a second one.',
     prints: "{ id, thread } once delivered. { id, queued, means } where the request waits on the board: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.",
-    refuses: { ...REQUEST_REFUSALS, 'too-large': "the text is over the board's limit; `why` gives it", 'unknown-parent': '--reply-to names a message the board does not hold or the sender may not read', 'unknown-thread': "--thread names a thread the board does not hold, or whose first message is neither to nor from the post's sender or recipient", 'bad-field': 'a field is malformed, given twice, or `project` or `effort`, which the grants give; `why` says which', 'no-attachments': "--attach: the recipient's grants entry names no folder for files, or the folder is not there on this machine or cannot be written, so the recipient could not read them; nothing is posted", 'id-reused': 'the board holds a different post under --id, or another file was sent under it by the same name', unconfirmed: 'the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries' },
+    refuses: { ...REQUEST_REFUSALS, 'too-large': "the text is over the board's limit; `why` gives it", retired: "the recipient is retired and takes no new posts; `why` names its successor, to write to instead, and not under an --id this refusal was given for", 'unknown-parent': '--reply-to names a message the board does not hold or the sender may not read', 'unknown-thread': "--thread names a thread the board does not hold, or whose first message is neither to nor from the post's sender or recipient", 'bad-field': 'a field is malformed, given twice, or `project` or `effort`, which the grants give; `why` says which', 'no-attachments': "--attach: the recipient's grants entry names no folder for files, or the folder is not there on this machine or cannot be written, so the recipient could not read them; nothing is posted", 'id-reused': 'the board holds a different post under --id, or another file was sent under it by the same name', unconfirmed: 'the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries' },
     run: async ({ from, to, id, replyTo, thread, field, question, attach, text }, io) => {
       const message = { from, to, id, replyTo, thread, fields: fieldsGiven(field, question), text: text === '-' ? await io.readStdin() : text };
       const port = await io.port();
@@ -88,7 +89,7 @@ export const SUBCOMMANDS = commandTable({
   },
   listen: {
     form: '--as <id> [--timeout <ms>]',
-    does: 'Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. On a NATS board the wait may run up to 10.25 seconds past --timeout, and the time to reach the server is not counted in it.',
+    does: 'Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. It gives a message whatever became of it, one already read or returned to its sender included, and a message it gave stays unread until its caller marks it read with `board read`, so one that is not marked is returned if <id> is retired; `board facts` says what became of a message. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. On a NATS board the wait may run up to 10.25 seconds past --timeout, and the time to reach the server is not counted in it.',
     prints: '{ id, from, thread, text, verifiedBy }, with the `project` and `effort` the grants place it under, the `fields` its sender gave it and, as `attachments`, the path of each file sent with it, where it has them; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.',
     refuses: MEMBER_REFUSALS,
     run: async ({ as, timeout }, io) => listenOnce(await io.port({ timeout }), as, { timeout }),
@@ -164,7 +165,7 @@ export const SUBCOMMANDS = commandTable({
   threads: {
     form: '--as <id> [--open] [--kind <kind>]... [--project <line>] [--effort <line>] [--after <text>] [--limit <count>]',
     does: `Lists the threads the member <id> has a message in, sent or received, the one with the latest message first. Every limit given applies together: --open, those not finished for <id>; --kind, as often as needed, those of a kind, \`conversation\`, \`unfiled\` (replies nobody has filed yet) or \`aside\` (replies an agent marked as no part of a conversation), the first two without it; --project and --effort, those of the project and effort they were placed in, or started from. --limit is how many to give, ${DEFAULT_THREADS} without it and ${MAX_THREADS} at most; 0 with --open gives the total alone. --after takes the \`next\` of the page before.`,
-    prints: '{ threads, next, total, means }: each thread { id, project, effort, first, last, lastFrom, unread, finished, filings, kind, participants }, `unread` being how many of its messages to <id> were not read, `finished` whether it is for <id>, `filings` how many of its messages were filed which way, and `participants` the others in it, each as `board members` lists one, with { id, unreadable } in the place of a thread the listing cannot be read of; `next` where more follow; `total`, { threads, unread }, on the first page with --open: how many threads match, and how many hold a message <id> has not read; `means` as `board members` gives it. On a NATS board what was just recorded shows a moment later.',
+    prints: '{ threads, next, total, means }: each thread { id, project, effort, first, last, lastFrom, unread, finished, filings, kind, participants }, `unread` being how many of its messages to <id> are unread, neither read nor returned to their sender, `finished` whether it is for <id>, `filings` how many of its messages were filed which way, and `participants` the others in it, each as `board members` lists one, with { id, unreadable } in the place of a thread the listing cannot be read of; `next` where more follow; `total`, { threads, unread }, on the first page with --open: how many threads match, and how many hold a message to <id> that is unread; `means` as `board members` gives it. On a NATS board what was just recorded shows a moment later.',
     refuses: { ...BOARD_REFUSALS, 'not-granted': 'the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential', 'bad-position': '--after is not the `next` of a page' },
     run: async ({ as, open, kind: kinds, project, effort, after, limit }, io) => {
       const page = await (await io.port()).threads(as, { open, kinds, project, effort, after, limit });
@@ -181,41 +182,45 @@ export const SUBCOMMANDS = commandTable({
   heartbeat: {
     form: '--as <id> [--ttl <ms>]',
     does: "Keeps a member that no harness runs listening for --ttl milliseconds, or for the board's presence lease without it. A member whose receiver is listening or whose session is working is left as it is.",
-    prints: '{ present: true, until }, or { present: false, means } where the member is not present after it, as with a --ttl of 0; `means` says what to do.',
+    prints: '{ present: true, until }, or { present: false, means } where the member is not present after it, as with a --ttl of 0; `means` says what to do. Either with `retiredTo`, the successor, where the member is retired, and `means` then says that it is and to write to the successor.',
     refuses: MEMBER_REFUSALS,
     run: async ({ as, ttl }, io) => {
       const { port, timing } = await io.board();
-      return answerOfPresence(await port.heartbeat(as, ttl ?? timing.leases.presence));
+      return saidOfMember(port, as, answerOfPresence(await port.heartbeat(as, ttl ?? timing.leases.presence)));
     },
   },
   facts: {
     form: '<msg> --as <id>',
-    does: "Shows what became of the message <msg>, to its recipient or to a member that may read its sender's posts.",
-    prints: 'Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it: `means` says what to do. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.',
+    does: "Shows what became of the message <msg>, to its sender or its recipient, or to a member that may read its sender's posts or its recipient's inbox.",
+    prints: 'Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do. It is given with `returned`, or with `undeliverable` where the message is not returned, and with neither once the message is read. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.',
     refuses: { ...BOARD_REFUSALS, 'bad-record': 'a fact of the message is held and cannot be read, or the board was made by another build' },
     run: async ({ msg, as }, io) => (await io.port()).facts(as, msg),
   },
   present: {
     form: '<id>',
     does: 'Looks whether the member <id> is present: in a turn, or listening.',
-    prints: '{ present: true }, or { present: false, means }, `means` saying what that means for a message posted to the member and what to do.',
+    prints: '{ present: true }, or { present: false, means }, `means` saying what that means for a message posted to the member and what to do. Either with `retiredTo`, the successor, where the member is retired, and `means` then says that it is and to write to the successor.',
     refuses: BOARD_REFUSALS,
     run: async ({ id }, io) => {
-      const { present } = await (await io.port()).present(id);
-      return answerOfPresence({ present });
+      const port = await io.port();
+      const { present } = await port.present(id);
+      return saidOfMember(port, id, answerOfPresence({ present }));
     },
   },
   state: {
     form: '<id>',
     does: 'Looks up what the member <id> is doing, to judge what becomes of a message posted to it.',
-    prints: '{ state, since, means }: `working` in a turn, `listening` for messages, `deaf` with neither, or `offline` once its harness has ended; `since` is left out where it is unknown; `means` says what the state means for a message posted now, and what to do.',
+    prints: '{ state, since, means }: `working` in a turn, `listening` for messages, `deaf` with neither, or `offline` once its harness has ended; `since` is left out where it is unknown; `means` says what the state means for a message posted now, and what to do. With `retiredTo`, the successor, where the member is retired, whatever its session is doing, and `means` then says that it is and to write to the successor.',
     refuses: BOARD_REFUSALS,
-    run: async ({ id }, io) => (await io.port()).memberState(id),
+    run: async ({ id }, io) => {
+      const port = await io.port();
+      return saidOfMember(port, id, await port.memberState(id));
+    },
   },
   members: {
     form: '--as <id>',
     does: 'Lists the members that <id> may post to, to choose a recipient by who it is and by whether it is there to read. A grant of a prefix covers every member under it, one defined later and <id> itself included.',
-    prints: '{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, recorded, state, since }, where a field its grants entry does not give is left out, as is `since` where it is unknown; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `recorded` is true where the grants let you record its messages, as a session does what its owner types; `state` is as `board state` gives it, and `means` says once, for each state among them, what it means for a message posted now, and what to do.',
+    prints: '{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, recorded, state, since, retiredTo }, where a field its grants entry does not give is left out, as is `since` where it is unknown and `retiredTo` where the member is not retired; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `recorded` is true where the grants let you record its messages, as a session does what its owner types; `state` is as `board state` gives it; `retiredTo` is the successor of a retired member; and `means` says once, for each state among those not retired, what it means for a message posted now, and what to do, and under `retired`, where any is, what being retired means.',
     refuses: { ...BOARD_REFUSALS, 'not-granted': 'the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential' },
     run: async ({ as }, io) => {
       const members = await (await io.port()).members(as);
@@ -229,9 +234,16 @@ export const SUBCOMMANDS = commandTable({
     refuses: MEMBER_REFUSALS,
     run: async ({ as, from }, io) => ({ posts: await (await io.port()).posts(as, from) }),
   },
+  inbox: {
+    form: '--as <id> [--of <id>] [--unread]',
+    does: "Lists the messages sent to the member --of, or to --as itself without it, to see what waits for the member and what became of the rest. --as reads its own inbox without a grant, and another's where the grants let it. --unread lists only those neither read nor returned to their sender, one that could not be delivered among them. It changes nothing: a message listed stays unread, and still reaches the member's session or its listen.",
+    prints: '{ inbox }, oldest first, each as `board show` gives it with its `facts` as `board facts` gives them, and { id, unreadable } in the place of one whose text or facts the board holds and cannot read.',
+    refuses: { ...MEMBER_REFUSALS, 'not-granted': `the grants do not let --as read the inbox of --of, this operating-system user is not the one they name for --as, or the NATS server refuses the credential; ${A_GRANT_TAKES_A_NEW_CREDENTIAL}` },
+    run: async ({ as, of = as, unread }, io) => ({ inbox: await (await io.port()).inbox(as, of, { unread }) }),
+  },
   show: {
     form: '<msg> --as <id>',
-    does: "Shows the message <msg> whole, to its recipient or to a member that may read its sender's posts.",
+    does: "Shows the message <msg> whole, to its sender or its recipient, or to a member that may read its sender's posts or its recipient's inbox.",
     prints: 'The post, as `board posts` lists it.',
     refuses: { ...BOARD_REFUSALS, 'unknown-message': 'the board holds no such message, or <id> may not read it', 'bad-record': 'the message is held and cannot be read: ask its sender to post it again, under another id; or the board was made by another build' },
     run: async ({ msg, as }, io) => (await io.port()).show(as, msg),
@@ -274,9 +286,9 @@ export const SUBCOMMANDS = commandTable({
   },
   issue: {
     form: '--as <id> --grants <name>',
-    does: 'Makes a credential for the member --as, under the grants tables in the folder --grants (NATS board only). It reads the account signing key from standard input.',
+    does: 'Makes a credential for the member --as, under the grants tables in the folder --grants (NATS board only). It reads the account signing key from standard input, and connects once with the credential, so one it gives is one the server took as it was then set.',
     prints: '{ member, credential }, a secret: give it to `board keep` on standard input.',
-    refuses: { ...INSTALLATION_REFUSALS, 'not-granted': 'the grants tables do not define the member', 'bad-grants': 'a grants table cannot be read as one', 'too-large': "the member's grants make a credential longer than a server takes; grant it fewer members" },
+    refuses: { ...INSTALLATION_REFUSALS, 'no-board': 'the server cannot be reached, or a connection with the new credential did not come about, and the credential is then not given; `why` says which, with its length and the server settings to look at', 'not-granted': 'the grants tables do not define the member, or the server refuses the signing key or the credential', 'bad-grants': 'a grants table cannot be read as one', 'too-large': "the member's grants make a credential longer than a server can be set to take; grant it fewer members" },
     run: async ({ as, grants }, io) => (await installationOf(io)).issue({ member: as, grants, input: await io.readStdin() }),
   },
   revoke: {

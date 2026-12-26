@@ -18,7 +18,7 @@ export const RECORD = new Command({
   refuses: {
     ...BOARD_REFUSALS,
     'may-post': 'the grants let the member post, and a recorder is a member that only reads',
-    'bad-view': "the file is no recorder's view, is another board's, or was made by another build; `why` says what to do",
+    'bad-view': "the file is no recorder's view, is another board's, was read from this board before an older copy of it was put back, or was made by another build; `why` says what to do",
     'bad-invocation': 'an argument is missing, malformed or not one the command takes, or a NATS board is given no --view',
   },
   run: async ({ as, view, watch }, io) => {

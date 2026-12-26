@@ -1,7 +1,8 @@
 import { boardFolder } from '../../../../src/local/board-folder.mjs';
 import { readOwnedRecord } from '../../../../src/local/owned-record.mjs';
 import { openRecordForWriting } from '../../../../src/local/record-store.mjs';
-import { appendUndeliverable } from '../../../../src/local/undeliverable.mjs';
+import { localReturnStore } from '../../../../src/local/returning.mjs';
+import { localUndeliverableStore } from '../../../../src/local/undeliverable.mjs';
 import { memberRecordAsTheForwarderReadsIt } from '../../../../src/local/member-records.mjs';
 import { wakeRecordAsRead } from '../../../../src/local/wake-records.mjs';
 import { systemTiming } from '../../values/clock.mjs';
@@ -16,44 +17,50 @@ import { eventually, NO_CASE } from '../../values/watchdog.mjs';
  * @param {object} board as `newLocalBoard` makes it
  * @param {(import('../../../../src/records.mjs').Post | import('../../../../src/records.mjs').Fact)[]} records
  */
-export async function recordedAsDecided(board, records) {
-  const folder = boardFolder(board.folder);
-  await board.stop();
-  const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
-  let commit;
-  try {
-    await record.decide(() => ({ outcome: 'recorded', records }));
-    commit = record.commitNumber();
-  } finally {
-    record.close();
-  }
-  await board.start();
-  await eventually(NO_CASE, () => readOwnedRecord(folder.views.mark), ({ text }) => text !== undefined && JSON.parse(text).commit >= commit, 'the decided records are published');
+export function recordedAsDecided(board, records) {
+  return writtenAsTheForwarder(board, (record) => record.decide(() => ({ outcome: 'recorded', records })));
 }
 
 /**
  * Appends undeliverable facts on a local board as its forwarder's pass appends those it decided
- * (`appendUndeliverable`), with the board's forwarders stopped meanwhile, and resolves once the
- * forwarder started again has published the record as it then is.
+ * (`localUndeliverableStore`), the same way.
  *
  * @param {object} board as `newLocalBoard` makes it
  * @param {import('../../../../src/records.mjs').Fact[]} facts
  */
-export async function undeliverableAppended(board, facts) {
+export function undeliverableAppended(board, facts) {
+  return writtenAsTheForwarder(board, (record) => localUndeliverableStore({ folder: boardFolder(board.folder), record, sayFault: thrown }).append(facts.map((fact) => ({ fact })), async () => {}));
+}
+
+/**
+ * Appends returned facts on a local board as its forwarder's pass appends those it decided
+ * (`localReturnStore`), the same way.
+ *
+ * @param {object} board as `newLocalBoard` makes it
+ * @param {import('../../../../src/records.mjs').Fact[]} facts
+ */
+export function returnedAppended(board, facts) {
+  return writtenAsTheForwarder(board, (record) => localReturnStore({ record, sayFault: thrown }).append(facts.map((fact) => ({ fact })), async () => {}));
+}
+
+const thrown = (at, error) => {
+  throw new Error(`${at}: ${error.message}`);
+};
+
+/** Does `write` on the board's record, opened as its forwarder opens it, with the board's forwarders stopped meanwhile, and resolves once the forwarder started again has published the record as it then is. */
+async function writtenAsTheForwarder(board, write) {
   const folder = boardFolder(board.folder);
   await board.stop();
   const record = openRecordForWriting(folder.record, { clock: systemTiming.clock });
   let commit;
   try {
-    await appendUndeliverable(record, facts, (at, error) => {
-      throw new Error(`${at}: ${error.message}`);
-    });
+    await write(record);
     commit = record.commitNumber();
   } finally {
     record.close();
   }
   await board.start();
-  await eventually(NO_CASE, () => readOwnedRecord(folder.views.mark), ({ text }) => text !== undefined && JSON.parse(text).commit >= commit, 'the appended facts are published');
+  await eventually(NO_CASE, () => readOwnedRecord(folder.views.mark), ({ text }) => text !== undefined && JSON.parse(text).commit >= commit, 'what was written is published');
 }
 
 /**

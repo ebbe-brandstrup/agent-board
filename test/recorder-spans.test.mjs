@@ -66,6 +66,11 @@ test("a fact's span carries its message's id, its kind, and the fields its kind 
   assert.deepEqual(attributes(factSpans[2]), { 'board.message.id': REPLY, 'board.fact.kind': 'undeliverable', 'board.fact.state': 'offline' });
 });
 
+test("A59 a returned fact's span carries its successor", () => {
+  const [span] = spansOf([fact('returned', { successor: 'run/builder' })]).resourceSpans[0].scopeSpans[0].spans;
+  assert.deepEqual([span.name, attribute(span, 'board.fact.successor')], ['board returned', { stringValue: 'run/builder' }]);
+});
+
 test("a filed fact's span is on the trace its message's thread gives it, and carries the thread the message moved to as a field", () => {
   const [span] = spansOf([fact('filed', { id: '01JDQ0000000000000000000F1', number: 1, thread: REPLY, project: null, effort: null })]).resourceSpans[0].scopeSpans[0].spans;
   assert.equal(span.traceId, `${'0'.repeat(31)}1`);

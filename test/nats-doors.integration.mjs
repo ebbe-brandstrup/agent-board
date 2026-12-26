@@ -31,6 +31,8 @@ import { runCommand } from './support/places/run-board.mjs';
 
 const { builder, critic, orchestrator } = MEMBERS;
 const installation = natsInstallations();
+/** An installation whose server takes a line of 64 KiB, shorter than the board asks for. */
+const installationOfAShorterLine = natsInstallations({ line: 64 * 1024 });
 const ACCOUNT = createAccount();
 /** A listen's `--timeout` past the watchdog, which fails the case where the listen's process stays for its own timeout rather than ending with its connection. */
 const LONGER_THAN_A_CASE_WAITS = String(10 * WATCHDOG_MS);
@@ -46,6 +48,21 @@ test("an issued credential, kept by `board keep`, lets the member's commands pos
   assert.deepEqual([posted.status, Object.keys(posted.value).sort()], [0, ['id', 'thread']]);
   assert.deepEqual(await kept.stop(), { status: 0, last: { stopped: kept.first.keeper } });
   await assert.rejects(stat(path.dirname(kept.first.keeper)), { code: 'ENOENT' });
+});
+
+test("A63 issuing a credential longer than the server's line prints none, says which setting to raise and leaves it recorded for revoking, while a shorter one is issued", async (t) => {
+  const { server, run, grants } = await installationOfAShorterLine(t);
+  const others = Array.from({ length: 150 }, (_, index) => `run/member-${index}`);
+  const members = { [critic]: { address: others, read: others }, ...Object.fromEntries(others.map((id) => [id, { address: [critic] }])) };
+  await writeFile(path.join(grants, 'members.json'), JSON.stringify({ members }));
+  const tooLong = await run(['issue', '--as', critic, '--grants', grants], server.signingSeed);
+  assert.deepEqual([tooLong.status, tooLong.value.refused, tooLong.value.credential], [1, 'no-board', undefined], JSON.stringify(tooLong.value));
+  const [, bytes] = /new credential, of (\d+) bytes/.exec(tooLong.value.why) ?? [];
+  assert.ok(Number(bytes) > 64 * 1024 && tooLong.value.why.includes(`\`max_control_line\` is under ${Number(bytes) + 4 * 1024}`), tooLong.value.why);
+  const short = await run(['issue', '--as', others[0], '--grants', grants], server.signingSeed);
+  assert.deepEqual([short.status, short.value.member, typeof short.value.credential], [0, others[0], 'string'], JSON.stringify(short.value));
+  const revoked = await run(['revoke', '--as', critic], JSON.stringify({ signingKey: server.signingSeed, operatorKey: server.operatorSeed, system: server.system }));
+  assert.deepEqual([revoked.status, revoked.value.users?.length], [0, 1], JSON.stringify(revoked.value));
 });
 
 test('a forwarder stopped while the server leaves a read unanswered, over a connection that stays open, ends as stopped rather than once the server answers', async (t) => {

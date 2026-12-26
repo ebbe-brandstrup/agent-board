@@ -19,9 +19,9 @@ const WRITER_PRAGMAS = `PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;
  * The board's record, one SQLite database that only the forwarder writes: every post, keyed by the
  * id its sender gave it and kept in the order it was recorded; every fact, keyed by its message and
  * its key there (`factKey`); every refusal, keyed by the member and the name of the request it answers; and, for each
- * post, the commit that recorded its recipient's acknowledgement, and the one that recorded its read
- * fact, which recording the fact sets in the same statement. Each is stamped with the commit that
- * recorded it. A record recorded twice keeps its first form and its first commit.
+ * post, the commit that recorded its recipient's acknowledgement, and the one that recorded the first
+ * fact that ends its being unread, which recording the fact sets in the same statement. Each is stamped
+ * with the commit that recorded it. A record recorded twice keeps its first form and its first commit.
  *
  * Opens the record for the forwarder, making it and its tables where there are none, with its token
  * for commit 0 where it has none.

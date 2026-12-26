@@ -9,6 +9,7 @@ import { requireSessionId } from '../session-id.mjs';
 import { connectBoard } from './connect.mjs';
 import { reconnecting } from './reconnecting.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
+import { inbox } from './inbox.mjs';
 import { refuseUnlessMayListPosts } from '../listing.mjs';
 import { BUCKETS, STREAM } from './layout.mjs';
 import { isSettledAsRecorded } from '../records.mjs';
@@ -17,6 +18,7 @@ import { factsAnswered, handedItem } from '../unreadable.mjs';
 import { isHeldAt, itemOf, postAt, readableMessage, shownMessage } from './messages.mjs';
 import { postFilters } from './permissions.mjs';
 import { publishedListFor } from './member-lists.mjs';
+import { publishedSuccessorOf } from './retirements.mjs';
 import { withStates } from '../member-list.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { thread, threads } from './threads.mjs';
@@ -80,38 +82,47 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
   const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server);
   /** An operation that settles as a whole once the connection closes. */
   const as = (operation) => (...args) => connection.whileOpen((opened) => operation(opened, ...args));
+  /** An operation asked as its first argument, `requireCaller` asked of it first, so the operation itself never asks. */
+  const asCaller = (operation) => as((client, caller, ...asked) => {
+    requireCaller(client, caller);
+    return operation(client, caller, ...asked);
+  });
   /** A submission, whose door settles each step itself, on the connection as it is then, so it knows whether its request may be written. */
   const submitting = (operation) => async (...args) => operation(await connection.open(), ...args);
   const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives });
+  const successorOf = as((client, member) => publishedSuccessorOf(client, requireMemberId(member)));
+  const lookUps = { memberState: members.memberState, successorOf };
   const port = asPort({
     post: submitting((client, message) => post(client, connection, message, timing)),
-    take: as((client, member, options) => take(client, member, options, timing)),
+    take: asCaller((client, member, options) => take(client, member, options, timing)),
     markRead: submitting((client, id, reader) => markRead(client, connection, id, reader, timing)),
     recordInTheLog: submitting((client, member, asked) => recordInTheLog(client, connection, member, asked, timing)),
     heartbeat: members.heartbeat,
     recordBaseline: members.recordBaseline,
     recordLayer: members.recordLayer,
     memberState: members.memberState,
-    members: as(async (client, reader) => withStates(await listFor(client, reader), members.memberState)),
-    threads: as((client, reader, asked) => { requireCaller(client, reader); return threads(client, asked, members.memberState); }),
-    thread: as((client, reader, id) => { requireCaller(client, reader); return thread(client, id); }),
-    facts: as(facts),
+    successorOf,
+    members: asCaller(async (client) => withStates(await publishedListFor(client), lookUps)),
+    threads: asCaller((client, _reader, asked) => threads(client, asked, lookUps)),
+    thread: asCaller((client, _reader, id) => thread(client, id)),
+    facts: asCaller(facts),
     present: members.present,
     ownPresence: members.ownPresence,
-    posts: as(posts),
-    show: as(show),
-    nextUnread: as(nextUnread),
-    startRun: as(startRun),
-    runSuperseded: as(runSuperseded),
-    commitWake: as(commitWake),
-    releaseHandOver: as(releaseHandOver),
+    posts: asCaller(posts),
+    inbox: asCaller((client, _reader, whose, asked) => inbox(client, requireMemberId(whose), asked)),
+    show: asCaller(show),
+    nextUnread: asCaller(nextUnread),
+    startRun: asCaller(startRun),
+    runSuperseded: asCaller(runSuperseded),
+    commitWake: asCaller(commitWake),
+    releaseHandOver: asCaller(releaseHandOver),
     armedReceiver: members.armedReceiver,
-    unreadCount: as(unreadCount),
-    lastWake: as(lastWake),
-    turn: as(turn),
-    changeTurn: as(changeTurn),
-    records: as(records),
-    mayPost: as(mayPost),
+    unreadCount: asCaller(unreadCount),
+    lastWake: asCaller(lastWake),
+    turn: asCaller(turn),
+    changeTurn: asCaller(changeTurn),
+    records: asCaller((client, _reader, { after } = {}) => readRecords(client, after)),
+    mayPost: asCaller((client) => grantedToPost(client)),
   });
   return { port, close: connection.close };
 }
@@ -119,7 +130,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
 /** A connection's client, with the member's unread messages, wake record and turn record kept over it. */
 function withReceiversParts(made) {
   const unreadRef = {};
-  const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.readAmong(ids));
+  const wakes = wakeRecordsOf(made, made.member, (ids) => unreadRef.unread.noLongerUnreadAmong(ids));
   unreadRef.unread = unreadOf(made, made.member, wakes);
   const turns = ownRecordOf(made, made.member, { bucket: BUCKETS.turns, empty: EMPTY_TURN_RECORD, parse: parseTurnRecord, serialise: serialiseTurnRecord });
   return { ...made, unread: unreadRef.unread, wakes, turns };
@@ -164,13 +175,7 @@ async function recordInTheLog(client, connection, member, { about, request }, ti
   return submitRead(door, asked, request, { timing, reachWithin: timing.leases.connection });
 }
 
-async function listFor(client, reader) {
-  requireCaller(client, reader);
-  return publishedListFor(client);
-}
-
 async function facts(client, reader, id) {
-  requireCaller(client, reader);
   const found = await readableMessage(client, BoardId.parse(String(id)));
   if (found === undefined) return {};
   const { facts: held, log } = await found.facts();
@@ -178,15 +183,14 @@ async function facts(client, reader, id) {
 }
 
 async function show(client, reader, id) {
-  requireCaller(client, reader);
   return (await shownMessage(client, BoardId.parse(String(id)))).post();
 }
 
-async function posts(client, reader, from) {
-  requireCaller(client, reader);
+async function posts(client, reader, from, { after } = {}) {
   const filter = SUBJECTS.postsFrom(requireMemberId(from));
   refuseUnlessMayListPosts(reader, from, postFilters(client.permissions).includes(filter));
-  return (await client.list(STREAM, filter)).map(itemOf).filter((item) => item !== undefined);
+  const place = after === undefined ? undefined : (await shownMessage(client, after)).place;
+  return (await client.list(STREAM, filter, { after: place })).map(itemOf).filter((item) => item !== undefined);
 }
 
 /**
@@ -207,14 +211,13 @@ async function posts(client, reader, from) {
  * is looked for at once, whatever is left of the wait, so it holds back none of the member's messages.
  *
  * @param {object} client a member's client
- * @param {import('../member-id.mjs').MemberId} member
+ * @param {import('../member-id.mjs').MemberId} member the member it is the client of
  * @param {{ timeout?: number }} [wait]
  * @param {{ leases: { redelivery: number } }} timing
  * @returns {Promise<{ message: object, ack: () => Promise<void> } | undefined>} undefined where the
  *   wait ends with no message
  */
 export async function take(client, member, { timeout } = {}, { leases }) {
-  requireCaller(client, member);
   const { clock } = client;
   const deadline = timeout === undefined ? Infinity : clock.now() + timeout;
   for (;;) {
@@ -260,57 +263,38 @@ function listenerOf(member, redelivery) {
 }
 
 async function nextUnread(client, member, { session, holder, timeout, except = [] } = {}) {
-  requireCaller(client, member);
   requireSessionId(session);
   return client.unread.next({ session, holder }, timeout === undefined ? Infinity : client.clock.now() + timeout, except.map(String));
 }
 
 async function unreadCount(client, member, session, holder) {
-  requireCaller(client, member);
   return client.unread.count({ session: requireSessionId(session), holder });
 }
 
 async function commitWake(client, member, { session, ids, at, follows, holder }) {
-  requireCaller(client, member);
-  return client.wakes.change((record, read) => withWake(record, { session, ids, at, follows, holder }, read));
+  return client.wakes.change((record, noLongerUnread) => withWake(record, { session, ids, at, follows, holder }, noLongerUnread));
 }
 
 async function releaseHandOver(client, member, { session, ids, holder }) {
-  requireCaller(client, member);
-  await client.wakes.change((record, read) => withHandOverReleased(record, { session, ids, holder }, read));
+  await client.wakes.change((record, noLongerUnread) => withHandOverReleased(record, { session, ids, holder }, noLongerUnread));
 }
 
-async function lastWake(client, member) {
-  requireCaller(client, member);
+async function lastWake(client) {
   return lastWakeOf((await client.wakes.read()).record);
 }
 
-async function turn(client, member) {
-  requireCaller(client, member);
+async function turn(client) {
   return (await client.turns.read()).record;
 }
 
 async function changeTurn(client, member, change) {
-  requireCaller(client, member);
   return client.turns.change(change);
 }
 
 async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
-  requireCaller(client, member);
-  await client.wakes.change((record, read) => withRunStarted(record, { session, holder, keptForItsHolder }, read));
+  await client.wakes.change((record, noLongerUnread) => withRunStarted(record, { session, holder, keptForItsHolder }, noLongerUnread));
 }
 
 async function runSuperseded(client, member, session, holder) {
-  requireCaller(client, member);
   return isRunSuperseded((await client.wakes.read()).record, requireSessionId(session), holder);
-}
-
-async function records(client, reader, { after } = {}) {
-  requireCaller(client, reader);
-  return readRecords(client, after);
-}
-
-async function mayPost(client, member) {
-  requireCaller(client, member);
-  return grantedToPost(client);
 }

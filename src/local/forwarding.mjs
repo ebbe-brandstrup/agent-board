@@ -23,8 +23,11 @@ import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 import { holderDecision, leaseSlice, stillCarried } from '../forwarder/liveness.mjs';
 import { THIS_HOST } from '../harness-process.mjs';
 import { isSameHost } from '../host-identity.mjs';
+import { retiredMembers } from '../grants.mjs';
+import { returnedToSenders, settledRetirements } from '../forwarder/returning.mjs';
 import { awaitedMessages, undeliverableDecided } from '../forwarder/undeliverable-pass.mjs';
 import { isQuietPass } from '../forwarder/quiet.mjs';
+import { localReturnStore } from './returning.mjs';
 import { localUndeliverableStore } from './undeliverable.mjs';
 
 /**
@@ -53,9 +56,11 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  * transaction, waiting for the record while another connection holds it, however long, until
  * `signal` aborts, recording each post and its delivered fact, read, acknowledgement or refusal
  * (`decideRequest`). A request deferred, or met by a record that is not available, waits in its
- * outbox for a later pass. Each pass then writes the undeliverable fact of each message no session of
- * its recipient was in reach to read for the board's bound (`undeliverableDecided`). It looks up the user id of each user the grants name once per run, so a
- * user added to the machine later is found after a restart.
+ * outbox for a later pass. Each pass then returns the unread messages of each retired member it has not
+ * settled (`returnedToSenders`), and writes the undeliverable fact of each message no session of
+ * its recipient was in reach to read for the board's bound (`undeliverableDecided`). It looks up the
+ * user id of each user the grants name once per run, so a user added to the machine later is found
+ * after a restart.
  *
  * Records are keyed by the ids they were given and two forwarders' transactions are serialised by
  * the record, so a forwarder stopped at any point and started again, or two forwarders running at
@@ -93,10 +98,11 @@ const otherWorkFirst = () => new Promise((resolve) => setImmediate(resolve));
  * such a row reaches only the members and the requests it concerns.
  *
  * With `idle`, it ends idle as `runForwarding` says, counting a pass quiet only where it took no
- * request and no message on the board waits on it for a read or undeliverable fact (`isQuietPass`),
+ * request and no message on the board waits on it for an outcome (`isQuietPass`),
  * whichever forwarder delivered it, so it stays until each has one. Its last look takes the
- * requests a pass would take, and decides none. A pass that found the record held took nothing and
- * looked at nothing, so it does not count toward the idle length.
+ * requests a pass would take, and decides none, and looks for a retirement it has not settled. A pass
+ * that found the record held took nothing and looked at nothing, so it does not count toward the idle
+ * length.
  *
  * @param {string} root the board folder
  * @param {{ watch?: number, idle?: number, emit: (value: unknown) => void, timing: import('../timing.mjs').Timing,
@@ -118,7 +124,7 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
   const folder = boardFolder(root);
   const lease = { holder: randomBytes(8).toString('hex'), length: timing.leases.forwarder, pid: String(process.pid) };
   const { clock, leases } = timing;
-  const run = { record: undefined, awaited: undefined, userIds: userIdCache(), clock, timing, here, lease, sayFault: sayingOnce(emit), endEarlierHolders: () => earlierHoldersEnded(lease, here) };
+  const run = { record: undefined, awaited: undefined, settled: undefined, userIds: userIdCache(), clock, timing, here, lease, sayFault: sayingOnce(emit), endEarlierHolders: () => earlierHoldersEnded(lease, here) };
   let held;
   return runForwarding({
     where: root,
@@ -137,10 +143,11 @@ export async function runForwarder(root, { watch, idle, emit, timing, signal, op
       await readiedBeforeItHoldsTheRecord(lease, held, here);
       await clearStaleTemporaries([folder.root, folder.forwarders, folder.views.staging], clock.now(), leases.staleWrite);
       run.record = await recordOnceAvailable(folder, watch ?? 0, openRecord, { progressed, clock: waitingOnTheRecord(clock, { progressed, run }), signal, lease: lease.length, sayFault: run.sayFault });
-      run.awaited = awaitedMessages();
+      run.settled = settledRetirements();
+      run.awaited = awaitedMessages(run.settled);
     },
     pass: (progressed, stopped) => forwardOnce(folder, run, { progressed, stopped }),
-    look: () => lookForRequests(folder, run),
+    look: () => lookForWork(folder, run),
     renew: async () => {
       await held.renew();
       await namedWhereItCanBe(lease, here);
@@ -256,30 +263,37 @@ async function recordOnceAvailable(folder, watch, openRecord, { progressed, cloc
 }
 
 /**
- * One pass: decides the undecided requests, publishes the record's views where a commit is not yet
- * published (`publish`), then writes the undeliverable facts that are due (`undeliverableDecided`),
- * counted among what it recorded, and publishes those too, so a forwarder that ends after the pass
- * leaves them readable;
- * ending without any of these where the record is not available now, and
- * says what the grants it decided by left out, and whether it was quiet (`isQuietPass`): it took no
- * request and no message the run follows waits on the forwarder. A pass that could not look is not
- * quiet. It reports its progress after each member's outbox it reads, after the decision and after
- * each write of the publication, so a long pass keeps its forwarder's record renewed; a pass
- * stopped at one of those ends there, saying what it decided (`stopped`).
+ * One pass: decides the undecided requests and publishes the record's views where a commit is not yet
+ * published (`publish`). It then returns the unread messages of the members retired since
+ * (`returnedToSenders`), before it writes the undeliverable facts that are due (`undeliverableDecided`),
+ * as a message returned waits for none. What either writes is counted among what the pass recorded, and
+ * is published in the same pass, so a forwarder that ends after it leaves the outcomes readable.
+ *
+ * It ends without any of these where the record is not available now. It says what the grants it decided
+ * by left out, and whether it was quiet (`isQuietPass`): it took no request and no message the run
+ * follows waits on the forwarder. A pass that could not look is not quiet. It reports its progress after
+ * each member's outbox it reads, after the decision and after each write of the publication, so a long
+ * pass keeps its forwarder's record renewed; a pass stopped at one of those ends there, saying what it
+ * decided (`stopped`).
  */
 async function forwardOnce(folder, run, { progressed, stopped }) {
+  const { sayFault, record } = run;
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
   const judged = await grantsAndUsers(folder, run.userIds);
   try {
     const taken = await decideRequests(folder, run, judged, pass, progressed);
     await progressed();
-    await publish(folder, run.record, { now: run.clock.now, progressed });
-    const outcomes = localUndeliverableStore({ folder, record: run.record, sayFault: run.sayFault });
-    const undeliverable = await undeliverableDecided(outcomes, run.awaited, { grants: judged.grants, timing: run.timing, here: run.here, sayFault: run.sayFault, progressed });
-    pass.recorded += undeliverable;
+    await publish(folder, record, { now: run.clock.now, progressed });
+    const outcomes = localUndeliverableStore({ folder, record, sayFault });
+    const appendsOutcomes = [
+      () => returnedToSenders(localReturnStore({ record, sayFault }), { grants: judged.grants, settled: run.settled, now: timeText(run.clock.now()), progressed }),
+      () => undeliverableDecided(outcomes, run.awaited, { grants: judged.grants, timing: run.timing, here: run.here, sayFault, progressed }),
+    ];
+    const recordedForRequests = pass.recorded;
+    for (const append of appendsOutcomes) pass.recorded += await append();
     await progressed();
-    if (undeliverable > 0) await publish(folder, run.record, { now: run.clock.now, progressed });
-    run.lease.checked = await checkNext(folder, run.record, run.lease.checked, { now: run.clock.now, progressed });
+    if (pass.recorded > recordedForRequests) await publish(folder, record, { now: run.clock.now, progressed });
+    run.lease.checked = await checkNext(folder, record, run.lease.checked, { now: run.clock.now, progressed });
     return { pass, faults: judged.grants.faults, quiet: isQuietPass({ taken, followed: await run.awaited.followedNow(outcomes, progressed) }) };
   } catch (error) {
     if (stopped(error)) return { pass, faults: judged.grants.faults, stopped: true };
@@ -290,16 +304,17 @@ async function forwardOnce(folder, run, { progressed, stopped }) {
 }
 
 /**
- * Whether a request waits to be taken, looked for as a pass does and decided by none: a forwarder
- * ending idle asks after it let its record go. A record that is held cannot be looked in, so
+ * Whether a pass would find work: a request that waits to be taken, looked for as a pass does and
+ * decided by none, or a member the grants retire that the run has not settled (`settledRetirements`). A
+ * forwarder ending idle asks after it let its record go. A record that is held cannot be looked in, so
  * that answers as though one waits.
  */
-async function lookForRequests(folder, run) {
+async function lookForWork(folder, run) {
   try {
     await run.record.available();
     const judged = await grantsAndUsers(folder, run.userIds);
     const taken = await answeredWalk(requestsTaken({ ...judged, record: run.record, sayFault: run.sayFault }), answersOf(folder, run, async () => {}), "a forwarder's last look");
-    return taken.length > 0;
+    return taken.length > 0 || run.settled.toLookAt(retiredMembers(judged.grants)).length > 0;
   } catch (error) {
     if (!(error instanceof RecordUnavailable)) throw error;
     await run.endEarlierHolders();

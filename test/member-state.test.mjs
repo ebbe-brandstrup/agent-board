@@ -1,7 +1,8 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { armedReceiverOf } from '../src/member-record.mjs';
-import { answerOfPresence, presenceOf, stateOf } from '../src/member-state.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { answerOfPresence, presenceOf, stateOf, withRetirement } from '../src/member-state.mjs';
 import { waiter, harness, text, at, record, attached, alive } from './support/values/member-records.mjs';
 
 test('a harness that ended is offline from its end', () => {
@@ -107,4 +108,20 @@ test('a presence is answered as it is, and an absence with what it means for a m
   const { present: absent, means } = answerOfPresence({ present: false });
   assert.equal(absent, false);
   for (const part of [/neither in a turn nor listening/, /waits on the board unread/, /need not be posted again/, /`board heartbeat`/, /`board state`/]) assert.match(means ?? '', part);
+});
+
+test("A55 a retired member's state, presence and heartbeat name its successor and say to write to it, whatever its session is doing", () => {
+  const [member, successor] = ['run/critic', 'run/lead'].map((id) => MemberId.parse(id));
+  const working = attached({ turn: 'in', turnSince: text(2), turnUntil: text(12) });
+  for (const held of [working, attached({ until: text(5) }), undefined]) {
+    const { state, since } = stateOf(held, alive(10));
+    const presence = presenceOf(held, alive(10));
+    for (const answer of [{ state, since, means: 'of the state' }, answerOfPresence({ present: presence.present }), answerOfPresence(presence)]) {
+      const { retiredTo, means, ...rest } = withRetirement(answer, { member, successor });
+      const { means: _, ...doing } = answer;
+      assert.deepEqual([retiredTo, rest], [successor, doing]);
+      assert.match(means, /^run\/critic is retired: a message posted to it is refused, and what it had not read is returned to its senders; run\/lead takes the place of run\/critic: any other member writes to run\/lead instead/);
+      assert.deepEqual(withRetirement(answer, { member, successor: undefined }), answer);
+    }
+  }
 });

@@ -15,7 +15,7 @@ import { credentialFrom, mintCredential, mintUser } from '../src/nats/credential
 import { runNatsForwarder } from '../src/nats/forwarding.mjs';
 import { revoke } from '../src/nats/installation.mjs';
 import { keep } from '../src/nats/keeper.mjs';
-import { STREAM } from '../src/nats/layout.mjs';
+import { MAX_CREDENTIAL_BYTES, STREAM } from '../src/nats/layout.mjs';
 import { settling } from '../src/nats/settled-requests.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -61,6 +61,24 @@ test("a member's wait whose connection is reset settles as no-board, as does one
   assert.deepEqual([proxy.cuts(), proxy.connectsReset()], [1, 1]);
   const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'after the resets']);
   assert.equal((await port.take(critic, {})).message.id.toString(), posted.value.id);
+});
+
+/** A credential of the account whose JWT is within 1 KiB of the longest the issuer mints, for a user that may publish to as many subjects as that takes. */
+async function longestCredential({ account, signingSeed }) {
+  const NEAR = 1024;
+  const mintedWith = (subjects) => mintUser({ account, signingSeed, name: 'longest', permissions: { pub: { allow: Array.from({ length: subjects }, (_, index) => `a.subject.of.its.own.${String(index).padStart(6, '0')}`) } } });
+  const none = (await mintedWith(0)).bytes;
+  const each = ((await mintedWith(1000)).bytes - none) / 1000;
+  const longest = await mintedWith(Math.floor((MAX_CREDENTIAL_BYTES - NEAR / 2 - none) / each));
+  assert.ok(longest.bytes > MAX_CREDENTIAL_BYTES - NEAR, `${longest.bytes} bytes`);
+  return longest.credential;
+}
+
+test('A62 the server takes a credential as long as the issuer mints', async () => {
+  const server = await natsServer.account();
+  const client = await connectWith({ server: server.url }, await longestCredential(server), systemTiming);
+  assert.equal(client.isClosed(), false);
+  await client.close();
 });
 
 /** A keeper that gives a credential's JWT, and holds every request to sign a server's nonce unanswered. */

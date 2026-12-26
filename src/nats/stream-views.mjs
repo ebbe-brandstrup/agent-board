@@ -1,5 +1,6 @@
 import { createInbox, nanos } from '@nats-io/nats-core';
 import { dateAt } from '../time-forms.mjs';
+import { MAX_PAYLOAD_BYTES } from './layout.mjs';
 import { headerOf, storedMessage } from './stored-messages.mjs';
 
 /** How long a consumer made for one listing is kept once no one listens on it, before the server removes it. */
@@ -10,11 +11,13 @@ const CONSUMER_EXISTS = 10148;
 const CATCH_UP_POLL_MS = 10;
 /** How long a view waits before trying its names again while every one is held. */
 const VIEW_RETRY_MS = 50;
+/** The header a message delivered without its text says its text's size in. */
+const SIZE = 'Nats-Msg-Size';
 
 /**
  * A consumer delivering to an inbox of the connection's own, so its permissions need name only the
- * filter it may read: from the start, or each subject's last, and on from there. Its name is one of
- * the member's few (`views`), held from when it is made until `stop()` resolves, so it is held no
+ * filter it may read (`filteredBy`): from the start, or each subject's last, and on from there. Its name
+ * is one of the member's few (`views`), held from when it is made until `stop()` resolves, so it is held no
  * longer than the operation that made it; one whose maker went away without stopping it lapses on
  * the server after `LAPSE_MS`.
  *
@@ -33,7 +36,7 @@ async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter
   });
   let name;
   try {
-    name = await createdOnAFreeName(jsm, stream, views(), { filter_subject: filter, deliver_subject: inbox, ack_policy: 'none', deliver_policy: deliverPolicy, ...(startSeq === undefined ? {} : { opt_start_seq: startSeq }), ...(headersOnly ? { headers_only: true } : {}), inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline });
+    name = await createdOnAFreeName(jsm, stream, views(), { ...filteredBy(filter), deliver_subject: inbox, ack_policy: 'none', deliver_policy: deliverPolicy, ...(startSeq === undefined ? {} : { opt_start_seq: startSeq }), ...(headersOnly ? { headers_only: true } : {}), inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline });
   } finally {
     if (name === undefined) subscription.unsubscribe();
   }
@@ -45,6 +48,15 @@ async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter
       await jsm.consumers.delete(stream, name).catch(() => {});
     },
   };
+}
+
+/**
+ * What a consumer is on: one filter, or the messages of any of several, no two of which match the same
+ * subject. A consumer of several is made on a subject that names neither it nor its filters, which a
+ * forwarder's permissions admit and a member's do not.
+ */
+function filteredBy(filter) {
+  return Array.isArray(filter) ? { filter_subjects: filter } : { filter_subject: filter };
 }
 
 /**
@@ -94,20 +106,24 @@ function isHeld(error) {
 }
 
 /**
- * Every message on `filter` in `stream`, oldest first; with `lastPerSubject`, only each subject's
- * last, as a bucket's current entries; with `after`, only those after that sequence, and with
- * `most`, the oldest `most` of them; with `headersOnly`, each without its data. It waits for a view as long as every one of the member's is
- * held, since a view is held no longer than the operation that made it, or until the server lapses
- * the one a gone maker left.
+ * Every message on `filter` in `stream`, or on any of several (`filteredBy`), oldest first; with
+ * `lastPerSubject`, only each subject's last, as a bucket's current entries; with `after`, only those after
+ * that sequence, and with `most`, the oldest `most` of them; with `headersOnly`, each without its text and
+ * with its `size`. It waits for a view as long as every one of the member's is held, since a view is held no
+ * longer than the operation that made it, or until the server lapses the one a gone maker left.
  *
+ * @param {object} connection
+ * @param {string} stream
+ * @param {string | string[]} filter
+ * @param {{ lastPerSubject?: boolean, after?: number, most?: number, headersOnly?: boolean }} [options]
  * @returns {Promise<Readonly<import('./stored-messages.mjs').StoredMessage>[]>}
  */
-export async function listing(connection, stream, filter, { lastPerSubject = false, after, most = Infinity, headersOnly } = {}) {
+export async function listing(connection, stream, filter, { lastPerSubject = false, after, most = Infinity, headersOnly = false } = {}) {
   const messages = [];
   const view = await delivering(connection, stream, filter, {
     ...deliveryFrom({ lastPerSubject, after }),
     headersOnly,
-    onMessage: (message) => messages.push(stored(message)),
+    onMessage: (message) => messages.push(stored(message, { headersOnly })),
     deadline: Infinity,
   });
   try {
@@ -125,26 +141,37 @@ function deliveryFrom({ lastPerSubject, after }) {
 
 /**
  * Follows `filter` in `stream` until it is stopped, through one consumer: each subject's last
- * message first, then each one written after, each handed to `onEntry` as it arrives. The caller
- * stops it when the operation that needs it ends.
+ * message first, then each one written after, each handed to `onEntry` as it arrives, with
+ * `headersOnly` as `listing` gives it. The caller stops it when the operation that needs it ends.
  *
  * @returns {Promise<{ caughtUp: () => Promise<void>, stop: () => Promise<void> } | undefined>}
  *   `caughtUp` resolves once `onEntry` has been handed everything the filter held; undefined where
  *   no view could be made by `deadline`
  */
-export async function following(connection, stream, filter, onEntry, deadline) {
-  return delivering(connection, stream, filter, { deliverPolicy: 'last_per_subject', onMessage: (message) => onEntry(stored(message)), deadline });
+export async function following(connection, stream, filter, onEntry, deadline, { headersOnly = false } = {}) {
+  return delivering(connection, stream, filter, { deliverPolicy: 'last_per_subject', headersOnly, onMessage: (message) => onEntry(stored(message, { headersOnly })), deadline });
 }
 
 /**
  * A delivered message with its place in its stream, read from its acknowledgement subject:
  * `$JS.ACK.<stream>.<consumer>.<delivered>.<stream seq>.<consumer seq>.<time>.<pending>`, with a
- * domain and an account hash after `$JS.ACK.` in the longer form.
+ * domain and an account hash after `$JS.ACK.` in the longer form. One delivered without its text also has
+ * its `size`.
  */
-function stored(message) {
+function stored(message, { headersOnly }) {
   const tokens = message.reply.split('.');
   const at = tokens.length === 9 ? 5 : 7;
-  return storedMessage(message, { seq: Number(tokens[at]), time: dateAt(Number(BigInt(tokens[at + 2]) / 1_000_000n)) });
+  const place = { seq: Number(tokens[at]), time: dateAt(Number(BigInt(tokens[at + 2]) / 1_000_000n)) };
+  return storedMessage(message, headersOnly ? { ...place, size: sizeSaid(message) } : place);
+}
+
+/**
+ * The size of the text a message was delivered without, as its header says it, and the most a message holds
+ * where that is not there or cannot be read.
+ */
+function sizeSaid(message) {
+  const said = headerOf(storedMessage(message), SIZE);
+  return /^\d+$/.test(said ?? '') ? Number(said) : MAX_PAYLOAD_BYTES;
 }
 
 /**

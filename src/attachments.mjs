@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { isAbsolutePath, MAX_PATH_LENGTH } from './absolute-path.mjs';
+import { refuseUnlessTaken } from './addressing.mjs';
 import { BoardRefusal } from './refusal.mjs';
 
 /** The most files one post is sent with. */
@@ -37,6 +38,43 @@ export function attachmentPlan({ post, files, paths }) {
     if (!isAbsolutePath(seen)) throw new BoardRefusal('bad-invocation', `the name of ${JSON.stringify(from)} is not one line, or makes a path of over ${MAX_PATH_LENGTH} characters`);
     return { copy: { from, to: attachedPath(files.at, post, names[index]) }, seen };
   });
+}
+
+/**
+ * Where the files of a post its recipient takes (`refuseUnlessTaken`) are copied. A post the board holds already is
+ * judged alike whether or not its recipient was retired since.
+ *
+ * @param {object} sent
+ * @param {import('./member-id.mjs').MemberId} sent.from the post's sender
+ * @param {import('./member-id.mjs').MemberId} sent.to the post's recipient
+ * @param {import('./ids.mjs').BoardId} sent.post the post's id
+ * @param {(import('./member-list.mjs').ListedMember & { retiredTo?: import('./member-id.mjs').MemberId })[]} sent.listed
+ *   whom the sender may address, as the port's `members` gives them
+ * @param {PromiseSettledResult<import('./records.mjs').Post>} [sent.lookUp] what showing the sender the message under
+ *   the post's id came to, undefined where the sender gave no id
+ * @param {string[]} sent.paths as `attachmentPlan` takes them
+ * @returns {{ folder: string, plan: ReturnType<typeof attachmentPlan> }} the recipient's folder for files, as the
+ *   sender reaches it, and the plan of the copies into it
+ * @throws {BoardRefusal} what `refuseUnlessTaken` and `attachmentPlan` throw, and why the look-up failed, where that
+ *   is anything but that the sender is shown no such message
+ */
+export function attachmentsTaken({ from, to, post, listed, lookUp, paths }) {
+  const recipient = listed.find(({ id }) => id.equals(to));
+  const mayAddress = recipient !== undefined;
+  refuseUnlessTaken({ from, to, mayAddress, successor: recipient?.retiredTo, isHeld: mayAddress && isOwnPost(messageShown(lookUp), { from, to }) });
+  const plan = attachmentPlan({ post, files: recipient.files, paths });
+  return { folder: recipient.files.at, plan };
+}
+
+/** The message a look-up showed, undefined where there was none to show; throws why the look-up failed otherwise. */
+function messageShown(lookUp) {
+  if (lookUp?.status !== 'rejected') return lookUp?.value;
+  if (lookUp.reason instanceof BoardRefusal && lookUp.reason.code === 'unknown-message') return undefined;
+  throw lookUp.reason;
+}
+
+function isOwnPost(message, { from, to }) {
+  return message !== undefined && message.from.equals(from) && message.to.equals(to);
 }
 
 /**

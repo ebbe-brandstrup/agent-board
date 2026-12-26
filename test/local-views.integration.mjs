@@ -201,4 +201,17 @@ describe("a member's read of a message its head lists, whose post's link is lost
       assert.deepEqual([answer.status, answer.value.refused], [1, 'bad-record'], JSON.stringify(answer));
     });
   }
+
+  test('`board inbox` is refused bad-record, not answered without the message, and `--unread` does not look at it once it was read', async () => {
+    await board.start();
+    const { value: posted } = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'its link is lost']);
+    const read = await board.run(['read', posted.id, '--as', MEMBERS.critic]);
+    assert.deepEqual([read.status, read.value], [0, { read: posted.id }]);
+    await board.stop();
+    await rm(path.join(boardFolder(board.folder).views.links, `${posted.id}.post`));
+    const whole = await board.run(['inbox', '--as', MEMBERS.critic]);
+    assert.deepEqual([whole.status, whole.value.refused], [1, 'bad-record'], JSON.stringify(whole));
+    const unread = await board.run(['inbox', '--as', MEMBERS.critic, '--unread']);
+    assert.deepEqual([unread.status, unread.value.inbox], [0, []], JSON.stringify(unread));
+  });
 });

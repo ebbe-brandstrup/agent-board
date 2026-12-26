@@ -61,7 +61,7 @@ test('a prompt no person typed posts nothing as the owner, and goes from the rec
   assert.deepEqual([ended.posts, ended.prompts], [[], []]);
 });
 
-test("the owner's message handed over is answered in its thread, unless the board holds an answer to it, and another member's makes the reply an aside", () => {
+test("the owner's message handed over is answered in its thread, unless the board holds the member's own reply to it, and another member's makes the reply an aside", () => {
   const wake = given(`<task>${frame(H1, A, owner)}\n\n${frame(H2, B, owner)}\n\n${frame(X1, C, other)}</task>`);
   const messages = { [H1]: { text: 'bump node', answered: false }, [H2]: { text: 'why slow?', answered: true } };
   const ended = end(EMPTY_TURN_RECORD, turn('t1', [wake]), { messages });

@@ -18,8 +18,8 @@ test("a board folder that names this build's form is served, whatever it holds a
   }
 });
 
-test('a board folder that names another form, or a text that is no form, is refused bad-record, saying to start a new board folder', () => {
-  for (const form of ['0', `${BOARD_FORM}0`, `${BOARD_FORM}\n`, '', 'not a form']) {
+test('A60 a board folder that names another form, or a text that is no form, is refused bad-record, saying to start a new board folder', () => {
+  for (const form of ['0', '6', `${BOARD_FORM}0`, `${BOARD_FORM}\n`, '', 'not a form']) {
     for (const data of [NOTHING_HELD, HOLDING['a file']]) {
       assert.throws(() => decided({ form, data }), refused('bad-record', ROOT, JSON.stringify(form), JSON.stringify(BOARD_FORM), 'start a new board folder'), JSON.stringify(form));
     }
