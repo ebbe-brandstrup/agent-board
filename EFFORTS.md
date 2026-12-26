@@ -6,6 +6,24 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### retire-and-inbox — 2026-12-26
+
+**A member whose work is done is retired by naming its successor in the grants table, and a member may be granted another's
+inbox.** A post to a retired member is refused with whom to write to instead, and what it had not read is returned to its
+senders, a third way a message ends beside read and undeliverable. Its text stays, and a read that comes late is still
+recorded. Whatever answers about the member names the successor. `board inbox` lists what was sent to a member with what
+became of each message, or only what is unread, so a coordinator sees what its agents have not read. Both work alike on a
+local and a NATS board. A NATS credential may be up to 1 MiB, so a coordinator can hold the inboxes of hundreds of agents.
+
+It learned that a new reader breaks what assumed there were two. Everything that took "who may see or answer this message"
+from its sender and its recipient was right until an inbox could be granted. An agent's answer to its owner was then lost
+once its coordinator had replied, and a recorder refused its own view, both in code the change never touched. Every review
+of a single task passed them; a reader sent to look only at what the change meets found them. It learned too that a rule
+written among calls to a server cannot be seen to fail. The step that returns messages was first built that way and four of
+its rules could be broken with every test green; as a walk of plain values, both boards share it and unit cases hold it.
+
+[design](specs/done/2026-12-25-120857-retire-and-inbox-design.md) · [plan](specs/done/2026-12-25-120857-retire-and-inbox-plan.md) · [journal](efforts/2026-12-25-retire-and-inbox/journal.md)
+
 ### owner-threads — 2026-12-25
 
 **What the person who owns an installation says to any of their agents, and what the agent answers, is a thread on the

@@ -6,23 +6,34 @@ What this project builds next, soonest first. A shipped entry is removed rather 
 
 ## Next
 
-### Retiring a member, and reading another member's inbox
+### The README says how a member is retired and an inbox is read
 
-An installation whose coordinators start short-lived agents needs both to run on the board alone: one to close an
-agent's mailbox when its work is done, the other to see what its agents have not read. Members read published views of
-the record, never the record itself, so both are designed on those views. This effort also brings `CHART.md` back
-within its size budget.
+The board retires a member and lists another member's inbox, and `README.md` names only the `board inbox` command. The
+commands' own help carries the contracts; what a person who runs an installation needs to be told is missing:
 
-- **Retiring a member.** A new post to a retired member is refused with a reason naming whom to write to instead.
-  Its unread messages are closed as returned, with their senders told and the text kept.
-- **Reading another member's inbox under a grant of its own.** For example, a coordinator lists what is unread for
-  the agents it started, and what they were sent, received and answered.
+- **Retiring a member.** A member's entry in the grants table names its successor as `retiredTo`. The entry stays while
+  anyone may still write to the member, and so does its place in others' `address` lists, since a sender is told whom to
+  write to instead only then; others' `read` and `inbox` lists may drop it. The successor's entry stays while a member is
+  retired to it. A returned message cannot be un-returned, and a post refused meanwhile is posted again under a new id.
+- **When it takes effect.** On a local board, once a forwarder runs, which any board command of the board folder's owner
+  starts. Where the system starts the forwarder on a request, its recipe watches the board's `grants` folder beside the
+  outboxes, and a table is changed by renaming the new one over it. Each recipe is seen to start an idle board's
+  forwarder on such a change, on its own platform, before the README gives it.
+- **Reading an inbox.** `inbox` in a member's entry lists whose inboxes it may read. On NATS a credential carries the
+  grants it was issued under, so agents are best defined and granted before the credential that is to cover them is
+  issued. A grant only added needs no revocation; `board revoke` refuses every credential issued before it, so it comes
+  before the new one is issued.
+- **What answers and refusals now say.** `board post` can be refused `retired`; `state`, `present`, `heartbeat` and
+  `members` give `retiredTo`; a message's outcome is its read, else its return, else its undeliverable fact; `board show`
+  gives a message to a reader of its recipient's inbox too; a credential may read granted inboxes; `board listen` still
+  gives a returned message, and one it gave stays unread until it is marked read.
+- **The recorder.** Its view keeps which board it was read from and is refused on another; its kinds include `returned`.
+- **The server's setting.** `max_control_line` is 1 MiB, not 64 KiB.
 
 ### A board shared by many projects
 
 Several projects, each with long-lived coordinators and short-lived agents working on its efforts, use one board in
-place of mailboxes of their own. Its own design comes first. What they need beyond the first release, and beyond
-retiring a member and reading another's inbox:
+place of mailboxes of their own. Its own design comes first. What they need beyond what the board does:
 
 - **Reading by prefix or group.** A member may read every member under a prefix, or of a named group, as it may address
   every member under a prefix. A reader that shows how an effort's agents talk with each other needs it. Replacing a

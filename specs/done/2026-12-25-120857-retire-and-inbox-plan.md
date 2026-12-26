@@ -16,7 +16,7 @@ can be made to take, and issuing one proves that the server takes it.
 **Spec:** [`2026-12-25-120857-retire-and-inbox-design.md`](2026-12-25-120857-retire-and-inbox-design.md). Its parts
 (P-…) and criteria (A50 to A68) are named here and not restated.
 
-**Journal:** [`journal.md`](../efforts/2026-12-25-retire-and-inbox/journal.md).
+**Journal:** [`journal.md`](../../efforts/2026-12-25-retire-and-inbox/journal.md).
 
 ## Implementation handoff
 

@@ -1,6 +1,6 @@
 # Retiring a member, and reading another member's inbox
 
-**Journal:** [`journal.md`](../efforts/2026-12-25-retire-and-inbox/journal.md), which holds the reasons for each choice
+**Journal:** [`journal.md`](../../efforts/2026-12-25-retire-and-inbox/journal.md), which holds the reasons for each choice
 below and the alternatives that lost.
 
 ## 1. The problem
