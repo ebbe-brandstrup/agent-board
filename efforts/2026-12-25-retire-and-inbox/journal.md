@@ -382,3 +382,39 @@ its sender or its recipient alone, where the inbox grant adds a third party.
   said of the last records it gave, which an older copy cannot say: a local commit's token, and on NATS when the server
   stored each filter's last record. A real snapshot taken and put back showed NATS has the case too. Comparing how far the
   board had come was not taken, as it stops telling once the board is past that place.
+
+## 2026-12-26: closing entry
+
+**Shipped.** A member is retired in the grants table by naming its successor, and what it had not read is returned to its
+senders. `board inbox` reads a member's own messages and, under a grant, another's. A NATS credential may be up to 1 MiB.
+The work is `3183df2..` the branch's tip.
+
+**What went wrong getting there.**
+
+- **The design did not ask who else had relied on a message having two parties.** An inbox grant lets a third see and
+  answer it. The filing of an agent's answer and the recorder's check of its view both broke, neither in the design's table
+  of flows, and both are in it now.
+- **The first fix of the recorder's fault made another loss silent.** It was found because the fixes were reviewed as new
+  work and not only against the finding they closed.
+- **Rules were first written among calls to a board or a server** in the return step, the sending of files and the inbox on
+  NATS. Each came back from review as a hole in the proof and moved to a core. The plan named files, and not which part
+  was to hold each rule.
+- **A long mailbox was not measured until the final review.** The design said the forwarder keeps its lease through one. A
+  step further down did not, and nobody had asked what other members wait meanwhile.
+- **I committed once with a failing case, and once started a gate on files that held conflict markers.** A step now reads
+  each result before a commit. The second was caught by hand.
+- **What the documents said of a record damaged by hand was first written from one case and stated of all.**
+
+**Closing passes: three.** The first held each acceptance criterion against the tests that name it, and found what setting up
+a NATS server owes the README missing from its roadmap entry. The second found the two flows missing from the design's
+table. The third compared the forms, the recorded debts and `TESTING.md` with the branch, and found nothing more; the last
+review's note on a recorder and a lagging server went to the cluster's entry in `TECH_DEBT.md` with it.
+
+**Recorded for later.**
+
+- `ROADMAP.md`: what the README owes, held for its rewrite.
+- `TECH_DEBT.md`: a local board returns a mailbox whole; many messages undeliverable at once on NATS; what a long credential
+  costs a server; a listener made again as the server removes it; and two faults older than this effort, a read told as
+  lost that the board holds, and no real harness's flow showing a read kept.
+- For the captain: `AGENTS.md` opens by saying a message ends in one of two ways, and there are three. The review of the
+  project's agent documents is offered in the closing message and has not run.

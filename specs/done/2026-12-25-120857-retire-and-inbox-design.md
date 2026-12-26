@@ -273,6 +273,8 @@ every change of form.
 | An installation that keeps its 64 KiB line | every credential the board issues connects | those that fit still do, and a longer one is refused as it is issued |
 | `board members`, and a listing of threads | a member's state says what becomes of a post to it, and a post is unread until it is read | a retired member is given with its successor, and a returned post is not unread |
 | An owner's words, recorded by the member they were typed to | the grants let the member record them | unchanged for a retired member |
+| Filing what an agent answered its owner | a message `answered` was answered by the agent it was sent to | another may have answered it first, so the agent's own reply is looked for |
+| A recorder telling its board's view from another's | the board shows it a message of some sender the view holds | an inbox it was granted may leave its list, so the position it reads from names the board, and refuses an older copy put back |
 | The recorder | a reader's records are what it sent, was sent, and what those it reads sent | and what was sent to those whose inbox it reads |
 | Faults in the tables | a fault leaves a member without grants | a retirement's fault takes only the retirement |
 

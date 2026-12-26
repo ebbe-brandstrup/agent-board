@@ -29,7 +29,13 @@ commands' own help carries the contracts; what a person who runs an installation
   gives a returned message, and one it gave stays unread until it is marked read.
 - **The recorder.** Its view keeps which board it was read from. It is refused (`bad-view`) on another board, and on its own
   once an older copy of it was put back; its kinds include `returned`.
-- **The server's setting.** `max_control_line` is 1 MiB, not 64 KiB.
+- **Setting up a NATS server.** `max_control_line` is 1 MiB, not 64 KiB. An installation with a shorter line sets it and
+  reloads the server (`nats-server --signal reload`), which ends no connection, before it issues credentials. A shorter
+  line does while every credential is 4 KiB shorter than it, and `board issue` says when one is not. The line lets a client
+  that has not logged in hold that much of the server's memory, whichever account it is for, so `max_connections` is bounded
+  by that memory, with room for each member's receiver and commands, the forwarder, recorders and other accounts. Only
+  trusted networks reach the server, and a member on a slow link with a long credential needs a longer `authorization`
+  timeout.
 
 ### A board shared by many projects
 

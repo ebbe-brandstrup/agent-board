@@ -332,7 +332,8 @@ come down with it.
 Each pass of a recorder lists every filter of its grants from where its view got to, and on NATS each listing is a
 consumer made, read and removed: about 2(N+1) consumers a pass for a recorder reading N members, every `--watch`
 interval, whether or not the board changed. Each listing also brings the last record it gave again, whole, by which the
-board knows it still holds what was read, so an idle pass fetches one record a filter. The length of a credential, above, bounds N at hundreds of members, which
+board knows it still holds what was read, so an idle pass fetches one record a filter, whatever its size: with the inboxes of 36 members
+granted and last messages of about 100 KiB, 3.6 MiB a pass. The length of a credential, above, bounds N at hundreds of members, which
 bounds little: each of those consumers costs the server milliseconds with a credential that long, so such a recorder
 takes seconds a pass. Revisit if a server's load from recorders is seen, or when recording hundreds of members;
 following the filters with one long-lived consumer each, as the listener does, would make an idle pass free.
@@ -509,7 +510,9 @@ accounts and not seen. A turn can also pass too early there: a run takes the one
 server does not answer, and a server cut off from the others does not answer while it still runs. This too was
 reasoned and not seen. A tool other than `board revoke` that replaces the account takes no turn and can undo a
 revocation in the same way. Revisit when a board runs on a cluster: a run could pass on the issue time of the account
-it wrote, and the next wait until the account it reads is no older.
+it wrote, and the next wait until the account it reads is no older. A recorder has a like want there, reasoned and not
+seen: asked by a server more than a second behind the one that gave its position, the board refuses its view as read
+before an older copy was put back, though the view is sound.
 
 ## On a host that gives no process start times, a harness's late end is taken for its successor's
 

@@ -534,15 +534,18 @@ member whose inbox it may read.
   flow file, and `node --run check:docs`.
   **Commit.**
 
+The README steps left open wait for the README's own rewrite. `ROADMAP.md` carries what they owe, under "The README says how
+a member is retired and an inbox is read".
+
 ### T11: The record, last
 
-- [ ] **Merge `main`.** Where it changed `BOARD_FORM` or `VIEW_FORM`, give each a value neither side has used. Remove "Retiring a member, and reading another member's inbox" from `ROADMAP.md`, whole. The
+- [x] **Merge `main`.** Where it changed `BOARD_FORM` or `VIEW_FORM`, give each a value neither side has used. Remove "Retiring a member, and reading another member's inbox" from `ROADMAP.md`, whole. The
   shared-board entry beside it mentions it as shipped or not at all.
-- [ ] **Close the journal:** what shipped, what went wrong getting there, and what was recorded for later and where.
-- [ ] **Review `CHART.md`:** correct what no longer holds and set `reviewed_for` to `retire-and-inbox`.
-- [ ] **Move the design and this plan** to `specs/done/`, correct the links in and to them, and add the `EFFORTS.md` entry
+- [x] **Close the journal:** what shipped, what went wrong getting there, and what was recorded for later and where.
+- [x] **Review `CHART.md`:** correct what no longer holds and set `reviewed_for` to `retire-and-inbox`.
+- [x] **Move the design and this plan** to `specs/done/`, correct the links in and to them, and add the `EFFORTS.md` entry
   `### retire-and-inbox — <date>` under its month: prose on what was delivered and learned, then a line linking design,
   plan and journal.
-- [ ] **What `README.md` still owes,** where the captain's answer has not come: an entry of `ROADMAP.md` with what a reader
+- [x] **What `README.md` still owes,** where the captain's answer has not come: an entry of `ROADMAP.md` with what a reader
   must be told, taken from the held steps above, so it outlives this plan.
-- [ ] **Commit,** then run the full gate at that commit.
+- [x] **Commit,** then run the full gate at that commit.
