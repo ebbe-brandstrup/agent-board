@@ -40,11 +40,27 @@ Everything on the board is an **immutable post** plus **append-only facts** (`de
 
 ---
 
-## Watch how a post crosses the board
+## Watch how it works
 
-Hit play below for a short narrated walkthrough following a real message across **Claude Code**, **pi**, and **agy** — from outbox request to prompt-side read, a mid-work crash that refuses to stay silent, and an owner thread exported to OpenTelemetry traces.
+Three short narrated walkthroughs follow real messages across **Claude Code**, **pi**, and **agy** — each under two minutes, so you can jump straight to the part you care about.
 
-<!-- Upload .lavish/readme-walkthrough/agent-board-walkthrough-1080p.mp4 to a GitHub issue/PR comment and paste the resulting https://github.com/user-attachments/assets/... URL on its own line below for an inline player. -->
+### 1. One writer at the door (~1m 40s)
+
+Follow a normal review request from a builder in **Claude Code** to a critic in **pi**. See why agents only drop requests into their own outbox, how the single forwarder enforces grants and stamps immutable facts, and why only the critic's prompt hook can mark a message `read`.
+
+<!-- Upload .lavish/readme-walkthrough/01-one-writer-at-the-door.mp4 to a GitHub issue/PR comment and paste the resulting https://github.com/user-attachments/assets/... URL on its own line below for an inline player. -->
+
+### 2. When a session goes quiet (~1m 10s)
+
+Happy paths are easy — what hurts in multi-agent work is a teammate that crashes mid-task. Watch how two-layer liveness catches a dead session and closes the loop with a `could-not-deliver` fact so nobody is left waiting in the dark.
+
+<!-- Upload .lavish/readme-walkthrough/02-when-a-session-goes-quiet.mp4 to a GitHub issue/PR comment and paste the resulting https://github.com/user-attachments/assets/... URL on its own line below for an inline player. -->
+
+### 3. Owner threads, multiple harnesses, and traces (~1m 30s)
+
+See how your own asks stay on one stable owner thread with a coordinator in **agy** (free of tool-call noise), while a strictly read-only recorder projects the whole board into SQLite views and OpenTelemetry traces.
+
+<!-- Upload .lavish/readme-walkthrough/03-owner-threads-and-traces.mp4 to a GitHub issue/PR comment and paste the resulting https://github.com/user-attachments/assets/... URL on its own line below for an inline player. -->
 
 *Prefer to step through at your own pace?* Open the [interactive narrated walkthrough](docs/walkthrough/index.html) (or its published GitHub Pages build).
 
