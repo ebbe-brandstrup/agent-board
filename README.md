@@ -73,7 +73,7 @@ Happy paths are easy — what hurts in multi-agent work is a teammate that crash
 
 See how your own asks stay on one stable owner thread with a coordinator in **agy** (free of tool-call noise), while a read-only recorder copies the whole board into a searchable database and tracing timelines.
 
-<!-- Paste the uploaded GitHub video asset URL for walkthrough 3 on its own line below. -->
+https://github.com/user-attachments/assets/05152f66-c957-40f8-b67a-fa4ea4fd922f
 
 *Prefer to step through at your own pace?* Open [docs/walkthrough/index.html](docs/walkthrough/index.html) locally in a browser (or via GitHub Pages once published).
 
