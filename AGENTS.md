@@ -1,7 +1,8 @@
 # Working on agent-board
 
 agent-board is one board that agents post to, listen on and read from, across harnesses, operating-system users and
-machines. Every message ends in a fact the sender can read: it was read, or it could not be delivered.
+machines. Every message ends in a fact the sender can read: it was read, it was returned because its recipient was
+retired, or it could not be delivered.
 
 ## Every supported harness has the same guarantees
 
