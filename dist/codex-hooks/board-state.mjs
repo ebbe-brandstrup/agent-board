@@ -23048,6 +23048,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
     hook: { waits: false, output: "systemMessage" },
     turns: { kept: "claude", prompted: ["UserPromptSubmit"] },
@@ -23080,6 +23081,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: Infinity,
     hook: { waits: false, output: "value" },
     turns: { kept: "pi", prompted: ["before_agent_start", "input"] },
@@ -23112,6 +23114,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: Infinity,
     hook: { waits: true, output: "systemMessage" },
     turns: { kept: "codex", prompted: ["UserPromptSubmit"] },
@@ -23144,6 +23147,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: 9500,
     lineEndBytes: 2,
+    earliestWake: 1e3,
     longestWait: Infinity,
     hook: { waits: false, output: "value" },
     turns: { kept: "agy", prompted: ["PreInvocation"] },
@@ -23716,7 +23720,7 @@ function* served({ member, harness, session, runStart, harnessProcess, startedAt
   const handOver = HAND_OVERS[harness.handOver.by];
   const { deadline: deadline2, renews } = endOf2({ longestWait: harness.longestWait, startedAt, now: yield NOW2, timeout: timeout2 });
   let lastWake2 = yield { ask: ASKS3.lastWake };
-  let wakeFrom = nextWakeFrom(lastWake2, interval, yield NOW2);
+  let wakeFrom = Math.max(startedAt + harness.earliestWake, nextWakeFrom(lastWake2, interval, yield NOW2));
   let renewalDue = firstRenewalDue;
   for (; ; ) {
     const ended2 = yield* whyItMustEnd(receiver, session, holder);

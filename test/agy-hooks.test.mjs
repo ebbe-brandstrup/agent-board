@@ -270,6 +270,18 @@ test('Stop sends the agent back once, and again only after a receiver of the mem
   assert.equal(await decisionOf(reaching({ armed: RECEIVER_B, files: reaches.files })), sendBack, 'a prompt was typed since');
 });
 
+test('Stop sends the agent back again where its last asking reached the agent beside a message, which the agent answered in place of starting the receiver', async () => {
+  const message = messageSaying('comes as the turn ends');
+  const steps = (...added) => [{ type: 'USER_INPUT', content: 'hello' }, { type: 'PLANNER_RESPONSE' }, ...added].map((step, index) => `${JSON.stringify({ step_index: index, ...step })}\n`).join('');
+  const sendBack = JSON.stringify({ decision: 'continue', reason: stopInstruction(COMMAND) });
+  const asEnding = reaching({ armed: RECEIVER_A, files: { '/transcript': steps() } });
+  assert.equal(await decisionOf(asEnding), sendBack);
+  const besideTheMessage = steps({ type: 'SYSTEM_MESSAGE', content: stopInstruction(COMMAND) }, { type: 'SYSTEM_MESSAGE', content: framed(message, { reader: critic }) }, { type: 'PLANNER_RESPONSE' });
+  const answered = reaching({ armed: RECEIVER_A, files: { ...asEnding.files, '/transcript': besideTheMessage } });
+  assert.equal(await decisionOf(answered), sendBack);
+  assert.equal(await decisionOf(reaching({ armed: RECEIVER_A, files: answered.files })), '{}', 'and once for that message');
+});
+
 test('Stop sends the agent back nowhere it cannot remember having done so: an unwritable record, or an event without its folder, answers {} and says why', async () => {
   const unwritable = await run('stop', EVENTS.stop, reaching({ unwritable: true }));
   assert.equal(unwritable.stdout, '{}');

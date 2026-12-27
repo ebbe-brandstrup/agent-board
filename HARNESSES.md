@@ -215,7 +215,11 @@ row's map gives it, and `check:docs` fails where the two disagree.
 
 - **Hand-over:** the receiver runs as a background command and exits 0 having printed the message alone on standard
   output; agy shows the model what its background command printed, on standard output and standard error alike, so a
-  receiver that ends refused tells the agent why.
+  receiver that ends refused tells the agent why. A command agy runs on in the background is shown twice where it printed
+  within the wait its call gave (`WaitMsBeforeAsync`, 500 ms at the least) and ended after it: what it had printed by
+  then as the call's result, and all of it in the notice of its end. Seen on agy 1.6.4 with a command that prints once,
+  and with a receiver that printed 1 ms before it ended. So the agent is told to give the least wait, and the receiver
+  hands nothing over in its first second.
 - **Session and run:** the conversation id, read from `ANTIGRAVITY_SOURCE_METADATA`'s `conversationId` in the
   command's environment, so the receiver command takes no `--session` and is identical across conversations. A run is
   the agy process holding the conversation:
@@ -387,6 +391,7 @@ Each requirement fills a field of the harness's row in the harness table.
 | A session id the door can read, and a sign that a new process takes the session up | `session`, `run` |
 | A way to run a receiver beside the session as a child of the harness process, from its events or at its start | `armedByEvents` |
 | The most text one hand-over carries whole, counted with its line ends | `maxBytes`, `lineEndBytes` |
+| Whether it shows what the receiver printed before the receiver ends, and for how long after its start | `earliestWake` |
 | How long the harness lets the receiver wait | `longestWait` |
 | In which sessions it runs a receiver beside the session | `background` |
 | The event it runs as its process ends, if any, and the reasons of it measured to end the process | `ends` |
