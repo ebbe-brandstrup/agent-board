@@ -20,9 +20,10 @@ matter at each documents-only change.
 The recipe the command prints also allows `ask`, and its help leaves that out. Likely to matter to someone deciding
 from the help alone what the recipe grants.
 
-## A run of agy was handed one message twice as its session was taken up again
+## An agy session handed ten messages without a pause stops listening
 
-The full gate's real agy flow, in the case where a session's window is closed mid-turn and the session is forked, failed
-once with a message handed twice by one run, where the board promises at most once by each run. It is not known whether
-the board delivers twice or the case reads the hand-overs wrongly. A real double delivery would reach any agy user whose
-session is closed mid-turn.
+agy lets a turn-end hook send its agent back ten times before the session is next idle, and then ends the turn whatever
+the hook answers. The board starts agy's next receiver by such a send-back, so a session whose turns never pause between
+messages is left with none after the tenth, and reads `deaf` until its user's next prompt; senders get the undeliverable
+fact. Seen on agy 1.6.4 with messages posted one after another as each was read. Likely only for a member written to
+faster than it answers. The wake could ask for the next receiver itself, which spends no send-back.
