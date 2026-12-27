@@ -22948,6 +22948,8 @@ var systemClock = Object.freeze({
 });
 
 // src/agy/idle.mjs
+import { copyFile as copyFile2, mkdtemp as mkdtemp2, rm as rm8 } from "node:fs/promises";
+import { tmpdir as tmpdir2 } from "node:os";
 import path23 from "node:path";
 var IDLE = "CASCADE_RUN_STATUS_IDLE";
 function idleEntries(listed2) {
@@ -22955,20 +22957,34 @@ function idleEntries(listed2) {
 }
 function agyIdleness({ conversationId, artifactDirectoryPath }) {
   const file = path23.join(path23.dirname(path23.dirname(String(artifactDirectoryPath))), "conversation_summaries.db");
-  return async () => {
-    const { DatabaseSync: DatabaseSync2 } = await loadSqlite();
-    let list;
-    try {
-      list = new DatabaseSync2(file, { readOnly: true });
-      return idleEntries(list.prepare("SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?").get(conversationId));
-    } catch (error) {
-      if (error.code !== "ERR_SQLITE_ERROR") throw error;
-      return [];
-    } finally {
-      list?.close();
-    }
-  };
+  return () => withCopyOf(file, (copy2) => idleEntries(listedIn(copy2, conversationId)));
 }
+async function withCopyOf(file, read2) {
+  const { DatabaseSync: DatabaseSync2 } = await loadSqlite();
+  const folder = await mkdtemp2(path23.join(tmpdir2(), "board-agy-list-"));
+  const copy2 = path23.join(folder, path23.basename(file));
+  try {
+    await copyDatabase(file, copy2);
+    const list = new DatabaseSync2(copy2);
+    try {
+      return read2(list);
+    } finally {
+      list.close();
+    }
+  } catch (error) {
+    if (error.code !== "ERR_SQLITE_ERROR" && error.code !== "ENOENT") throw error;
+    return [];
+  } finally {
+    await rm8(folder, { recursive: true, force: true });
+  }
+}
+async function copyDatabase(file, copy2) {
+  await copyFile2(`${file}-wal`, `${copy2}-wal`).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  await copyFile2(file, copy2);
+}
+var listedIn = (list, conversationId) => list.prepare("SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?").get(conversationId);
 
 // src/turns/appended-entries.mjs
 import { open as open7 } from "node:fs/promises";
@@ -23733,6 +23749,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
     hook: { waits: false, output: "systemMessage" },
     turns: { kept: "claude", prompted: ["UserPromptSubmit"] },
@@ -23765,6 +23782,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: Infinity,
     hook: { waits: false, output: "value" },
     turns: { kept: "pi", prompted: ["before_agent_start", "input"] },
@@ -23797,6 +23815,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: Infinity,
     hook: { waits: true, output: "systemMessage" },
     turns: { kept: "codex", prompted: ["UserPromptSubmit"] },
@@ -23829,6 +23848,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: 9500,
     lineEndBytes: 2,
+    earliestWake: 1e3,
     longestWait: Infinity,
     hook: { waits: false, output: "value" },
     turns: { kept: "agy", prompted: ["PreInvocation"] },
@@ -24309,7 +24329,7 @@ function* served({ member, harness, session, runStart, harnessProcess, startedAt
   const handOver = HAND_OVERS[harness.handOver.by];
   const { deadline: deadline2, renews } = endOf2({ longestWait: harness.longestWait, startedAt, now: yield NOW2, timeout: timeout2 });
   let lastWake2 = yield { ask: ASKS3.lastWake };
-  let wakeFrom = nextWakeFrom(lastWake2, interval, yield NOW2);
+  let wakeFrom = Math.max(startedAt + harness.earliestWake, nextWakeFrom(lastWake2, interval, yield NOW2));
   let renewalDue = firstRenewalDue;
   for (; ; ) {
     const ended2 = yield* whyItMustEnd(receiver, session, holder);
@@ -24549,6 +24569,7 @@ var RECEIVE = harnessDoor({
   does: [
     "Hands the member's messages to its session as they come: the unread ones this run of the session was not handed yet, oldest first, no oftener than the board's wake interval.",
     `On ${harnessesWhere(({ handOver }) => handOver.by === "exit")} it ends once it has handed some over, and its harness has the next receiver started; on ${harnessesWhere(({ handOver }) => handOver.by === "command")} it goes on.`,
+    `On ${harnessesWhere(({ earliestWake }) => earliestWake > 0)} it hands nothing over in its first second, as the harness would show its agent the message twice.`,
     "It also ends when the session ends or a newer receiver replaces it, and, waking nobody, after --timeout milliseconds.",
     "It records no turn and marks nothing read that a session was shown: the harness's other doors do. As it serves, it asks the board again for each read the member keeps on this machine.",
     `On ${harnessesWhere(receiverReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ session }) => session.from === "argument")} --session names the session; on ${harnessesWhere(({ session }) => session.from === "environment")} the session comes from the environment; on ${harnessesWhere(({ eventName }) => eventName.from === "argument")} --event names the event; on ${harnessesWhere(({ run: run2 }) => run2.from === "argument")} --session-start gives the reason a session started.`,

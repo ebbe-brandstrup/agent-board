@@ -1,3 +1,5 @@
+import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadSqlite } from '../local/sqlite.mjs';
 
@@ -22,22 +24,48 @@ export function idleEntries(listed) {
  * Looks at whether agy is idle in a hook event's conversation. agy's transcript says no turn's end, and its list of
  * conversations, a database in its data folder, is the one place that does.
  *
+ * The board never opens that database, only a copy of its bytes. Opening it, even to read, takes part in the memory agy
+ * maps through the file beside it, and agy 1.6.4 was seen to end by SIGBUS in such a file while others opened its list.
+ *
  * @param {{ conversationId: string, artifactDirectoryPath: string }} event
- * @returns {() => Promise<{ idleAt: number }[]>} `idleEntries` at each call; none where the list is not there, or agy holds it at that moment
+ * @returns {() => Promise<{ idleAt: number }[]>} `idleEntries` at each call; none where the list is not there, or its copy
+ *   cannot be read, as one taken while agy wrote
  */
 export function agyIdleness({ conversationId, artifactDirectoryPath }) {
   const file = path.join(path.dirname(path.dirname(String(artifactDirectoryPath))), 'conversation_summaries.db');
-  return async () => {
-    const { DatabaseSync } = await loadSqlite();
-    let list;
-    try {
-      list = new DatabaseSync(file, { readOnly: true });
-      return idleEntries(list.prepare('SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?').get(conversationId));
-    } catch (error) {
-      if (error.code !== 'ERR_SQLITE_ERROR') throw error;
-      return [];
-    } finally {
-      list?.close();
-    }
-  };
+  return () => withCopyOf(file, (copy) => idleEntries(listedIn(copy, conversationId)));
 }
+
+/** Runs `read` on a copy of the database `file` in a folder of its own, removed after; no entries where there is no database, or `read` finds none it can read. */
+async function withCopyOf(file, read) {
+  const { DatabaseSync } = await loadSqlite();
+  const folder = await mkdtemp(path.join(tmpdir(), 'board-agy-list-'));
+  const copy = path.join(folder, path.basename(file));
+  try {
+    await copyDatabase(file, copy);
+    const list = new DatabaseSync(copy);
+    try {
+      return read(list);
+    } finally {
+      list.close();
+    }
+  } catch (error) {
+    if (error.code !== 'ERR_SQLITE_ERROR' && error.code !== 'ENOENT') throw error;
+    return [];
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Copies the database's write-ahead log, where there is one, and then the database. agy moves rows from the log into the
+ * database, so in this order a row moved between the two copies is in both, where the other order would lose it.
+ */
+async function copyDatabase(file, copy) {
+  await copyFile(`${file}-wal`, `${copy}-wal`).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  await copyFile(file, copy);
+}
+
+const listedIn = (list, conversationId) => list.prepare('SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?').get(conversationId);

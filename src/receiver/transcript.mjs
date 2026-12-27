@@ -1,4 +1,5 @@
 import { BoardRefusal } from '../refusal.mjs';
+import { framedIds } from './frame.mjs';
 import { jsonObjectOrUndefined } from './json-object.mjs';
 
 const MODEL_RESPONSE = 'PLANNER_RESPONSE';
@@ -42,13 +43,19 @@ export function shownToTheModel({ initialNumSteps }, transcript, from) {
 const lastIndex = (steps) => Math.max(-1, ...steps.map(({ index }) => index));
 
 /**
+ * How often the conversation was prompted: once for each prompt a person typed, a step of type `USER_INPUT`, and once
+ * for each message of the board its model has answered after, however often that stands there. A message no response
+ * follows is still on its way to the model and does not count, and nothing else agy injects does.
+ *
  * @param {string} transcript the transcript file's text
- * @returns {number} how many prompts a person typed into the conversation, the steps of type
- *   `USER_INPUT`; nothing agy injects, a background command's output or a hook's message, counts
+ * @returns {number}
  * @throws {BoardRefusal} `bad-invocation` for a line of the transcript that is not a step
  */
-export function typedPrompts(transcript) {
-  return stepsOf(transcript).filter(({ type }) => type === TYPED_PROMPT).length;
+export function timesPrompted(transcript) {
+  const steps = stepsOf(transcript);
+  const answered = steps.slice(0, steps.findLastIndex(({ type }) => type === MODEL_RESPONSE) + 1);
+  const messages = framedIds(answered.map(({ content }) => content).join('\n'));
+  return steps.filter(({ type }) => type === TYPED_PROMPT).length + messages.length;
 }
 
 function requireStepCount(count, what) {

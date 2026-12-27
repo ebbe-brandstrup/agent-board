@@ -4,6 +4,14 @@ import path from 'node:path';
 export const RECEIVER_FILE = 'board-receive.mjs';
 
 /**
+ * The wait, in milliseconds, the agent is told to give the receiver's command before agy runs it on in the background:
+ * the least agy's tool takes. agy shows its model what a command printed within that wait as the call's result, and all
+ * the command printed once it ends, so one that prints within the wait and ends after it is shown twice. The agy row's
+ * `earliestWake` keeps a wake past it.
+ */
+export const RECEIVER_WAIT_MS = 500;
+
+/**
  * The one command line `Stop` asks the agent to run: the plugin's own
  * receiver, as the member, for the agy harness. The receiver reads its conversation from
  * `ANTIGRAVITY_SOURCE_METADATA` in the command's environment, so the command line is identical
@@ -28,7 +36,7 @@ export function receiverCommand({ pluginRoot, member }) {
  * @returns {string}
  */
 export function stopInstruction(command) {
-  return `Start the agent board's receiver now: use run_command to run exactly this command line, in the background, and do not wait for it, so that a message posted to you wakes you. Run it nowhere else and change nothing in it:\n\n${command}\n\nThen end your turn.`;
+  return `Start the agent board's receiver now: use run_command to run exactly this command line, in the background, with WaitMsBeforeAsync ${RECEIVER_WAIT_MS}, and do not wait for it, so that a message posted to you wakes you. Run it nowhere else and change nothing in it:\n\n${command}\n\nThen end your turn.`;
 }
 
 const SAFE_WORD = /^[\w@%+=:,./-]+$/;

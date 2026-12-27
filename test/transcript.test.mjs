@@ -4,7 +4,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { framed, framedIds } from '../src/receiver/frame.mjs';
-import { shownToTheModel, typedPrompts } from '../src/receiver/transcript.mjs';
+import { shownToTheModel, timesPrompted } from '../src/receiver/transcript.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 
 const critic = MemberId.parse('run/critic');
@@ -124,12 +124,19 @@ test('an event whose initialNumSteps is not a count of steps, or a record of wha
   }
 });
 
-test('typedPrompts counts the prompts a person typed, the steps of type USER_INPUT, and nothing agy injected', () => {
+test('a conversation is prompted by each prompt a person typed, and by nothing agy injected that holds no message of the board', () => {
   const lines = [
     { step_index: 0, type: 'USER_INPUT', content: 'first' },
     { step_index: 1, type: 'PLANNER_RESPONSE', content: 'ok' },
-    { step_index: 2, type: 'SYSTEM_MESSAGE', content: 'a wake' },
+    { step_index: 2, type: 'SYSTEM_MESSAGE', content: "a command's end" },
     { step_index: 3, type: 'USER_INPUT', content: 'second' },
   ].map((step) => JSON.stringify(step)).join('\n');
-  assert.deepEqual([typedPrompts(''), typedPrompts(`${lines}\n`)], [0, 2]);
+  assert.deepEqual([timesPrompted(''), timesPrompted(`${lines}\n`)], [0, 2]);
+});
+
+test('a conversation is prompted by each message of the board its model has answered after, once however often it stands there, and not yet by one no response follows', () => {
+  const [first, second] = [messageSaying('answered'), messageSaying('on its way')];
+  const answered = [userInput(0), response(1), systemMessage(2, asAgyCarries(first)), genericStep(3, asAgyCarries(first)), response(4)];
+  const onItsWay = [...answered, systemMessage(5, 'start the receiver'), systemMessage(6, asAgyCarries(second))];
+  assert.deepEqual([answered, onItsWay, [...onItsWay, response(7)]].map((steps) => timesPrompted(transcriptOf(steps))), [2, 2, 3]);
 });

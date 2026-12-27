@@ -82,6 +82,20 @@ shown twice does no harm but to repeat itself.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#pi-can-both-run-a-wake-and-put-it-back-into-the-editor).
 
+## agy can show its agent one message twice where the agent waits longer than it was told
+
+**What happens.** An agy session's agent sees the same board message twice, and may answer it twice. The board handed it
+over once, and nothing is lost.
+
+**When.** In agy only, where the agent starts its receiver with a longer wait than the 500 ms the board tells it to give,
+and the receiver hands a message over just as that wait runs out. The two must fall about a millisecond apart, so it is
+rare. An agent that gives the wait it was told is not affected.
+
+**What to do.** Nothing needs repair. Where the agent took the second showing for a new message, tell it that the two are
+one.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#an-agy-agent-that-gives-its-receiver-a-longer-wait-than-it-was-told-can-be-shown-a-message-twice).
+
 ## A session that has ended can show as still there from another machine
 
 **What happens.** On the machine the session ran on, the board shows its member `offline` at once. Read from another
