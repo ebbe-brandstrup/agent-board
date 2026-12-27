@@ -20,6 +20,12 @@ matter at each documents-only change.
 The recipe the command prints also allows `ask`, and its help leaves that out. Likely to matter to someone deciding
 from the help alone what the recipe grants.
 
+## An agy model call that fails as a message arrives can leave its session without a receiver
+
+Where a receiver ends as its turn ends, the message and the board's request for the next receiver reach the model in one
+call. If that call fails, the turn's end does not ask again, and the session reads `deaf` until its user's next prompt.
+Shown with values, not seen in a real session. Likely only where a model error falls on that one call.
+
 ## An agy session handed ten messages without a pause stops listening
 
 agy lets a turn-end hook send its agent back ten times before the session is next idle, and then ends the turn whatever

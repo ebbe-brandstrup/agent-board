@@ -49,6 +49,11 @@ prompt typed since. The race was there before; the hold moved wakes to about whe
 
 After it: 33 messages over three real agy sessions, each shown once, the receiver's start delayed by 0 to 660 ms.
 
+**Reviewed for what it reaches,** by a reader with no part in it. No loop without bound: each further asking needs a new message.
+It asked whether agy may write a message into its transcript before a response already on its way, which would count it
+too soon. In the 18 messages of the real transcripts kept, the next response answered the message each time. It also
+found that a model call failing on that one request leaves no receiver, as before this effort; that is in `TODOS.md`.
+
 **Found and left:** one of those sessions stopped after its tenth send-back. agy allows ten before it is next idle, its own
 limit. It was so before this effort. It is in `TODOS.md`, for the captain to weigh.
 

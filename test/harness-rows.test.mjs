@@ -155,8 +155,7 @@ test("claude ends an asyncRewake hook at its timeout, at most 2,147,483 seconds 
 });
 
 test("agy shows its model a command's output twice where it printed within the call's wait and ended after it, so its receiver wakes nobody until twice the wait its agent is told to give, and the others' wake at once", () => {
-  assert.equal(RECEIVER_WAIT_MS, 500);
-  assert.equal(HARNESS_ROWS.agy.earliestWake, 1000);
+  assert.equal(HARNESS_ROWS.agy.earliestWake, 2 * RECEIVER_WAIT_MS);
   assert.deepEqual([HARNESS_ROWS.claude.earliestWake, HARNESS_ROWS.pi.earliestWake, HARNESS_ROWS.codex.earliestWake], [0, 0, 0]);
 });
 

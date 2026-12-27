@@ -259,7 +259,7 @@ const RECEIVER_A = BoardId.fresh(systemClock).toString();
 const RECEIVER_B = BoardId.fresh(systemClock).toString();
 const decisionOf = async (reaches) => (await run('stop', EVENTS.stop, reaches)).stdout;
 
-test('Stop sends the agent back once, and again only after a receiver of the member was armed or a prompt typed since', async () => {
+test('Stop sends the agent back once, and again only after a receiver of the member was armed or the conversation prompted since', async () => {
   const reaches = reaching({ armed: RECEIVER_A });
   const sendBack = JSON.stringify({ decision: 'continue', reason: stopInstruction(COMMAND) });
   assert.equal(await decisionOf(reaches), sendBack);
