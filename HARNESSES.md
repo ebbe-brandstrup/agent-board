@@ -239,7 +239,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
   is a turn's start, which the door keeps in the conversation's folder. A turn has ended once agy's own list of
   conversations, `conversation_summaries.db` in its data folder, says the conversation is idle with every step the
   transcript holds; it does so about half a second after the last `Stop` hook, and through a refused end it says the
-  conversation runs, on agy 1.6.4. That list also calls a conversation not fully idle while a background command runs, as the receiver
+  conversation runs, on agy 1.6.4. The board reads a copy of that list, never the list itself, since agy was seen to crash while another
+  process opened it. That list also calls a conversation not fully idle while a background command runs, as the receiver
   does, which says nothing of a turn. A prompt sent into a turn with alt+m joins it. The agent is told of its prompt in a step
   `PreInvocation` answers with (`injectSteps`), which agy does not show its user.
 - **Harness process:** every hook's parent and every background `run_command`'s parent is the agy process, with no

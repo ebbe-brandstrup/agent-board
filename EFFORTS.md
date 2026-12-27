@@ -22,6 +22,9 @@ after it instead and held its process open, which drew the window hundreds of mi
 And the first fix, right in itself, moved every wake to where turns end and so made a rare race common; only running it
 over many messages against the real agy showed that.
 
+The full gate then failed on something else, agy itself crashing, which led to a second repair: the board no longer opens
+the database agy keeps its conversations in, only a copy, as opening it was seen to go with such crashes.
+
 design: absent · plan: absent · [journal](efforts/2026-12-27-agy-double-handover/journal.md)
 
 ### retire-and-inbox — 2026-12-26

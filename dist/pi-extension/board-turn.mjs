@@ -22948,6 +22948,8 @@ var systemClock = Object.freeze({
 });
 
 // src/agy/idle.mjs
+import { copyFile as copyFile2, mkdtemp as mkdtemp2, rm as rm8 } from "node:fs/promises";
+import { tmpdir as tmpdir2 } from "node:os";
 import path23 from "node:path";
 var IDLE = "CASCADE_RUN_STATUS_IDLE";
 function idleEntries(listed2) {
@@ -22955,20 +22957,34 @@ function idleEntries(listed2) {
 }
 function agyIdleness({ conversationId, artifactDirectoryPath }) {
   const file = path23.join(path23.dirname(path23.dirname(String(artifactDirectoryPath))), "conversation_summaries.db");
-  return async () => {
-    const { DatabaseSync: DatabaseSync2 } = await loadSqlite();
-    let list;
-    try {
-      list = new DatabaseSync2(file, { readOnly: true });
-      return idleEntries(list.prepare("SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?").get(conversationId));
-    } catch (error) {
-      if (error.code !== "ERR_SQLITE_ERROR") throw error;
-      return [];
-    } finally {
-      list?.close();
-    }
-  };
+  return () => withCopyOf(file, (copy2) => idleEntries(listedIn(copy2, conversationId)));
 }
+async function withCopyOf(file, read2) {
+  const { DatabaseSync: DatabaseSync2 } = await loadSqlite();
+  const folder = await mkdtemp2(path23.join(tmpdir2(), "board-agy-list-"));
+  const copy2 = path23.join(folder, path23.basename(file));
+  try {
+    await copyDatabase(file, copy2);
+    const list = new DatabaseSync2(copy2);
+    try {
+      return read2(list);
+    } finally {
+      list.close();
+    }
+  } catch (error) {
+    if (error.code !== "ERR_SQLITE_ERROR" && error.code !== "ENOENT") throw error;
+    return [];
+  } finally {
+    await rm8(folder, { recursive: true, force: true });
+  }
+}
+async function copyDatabase(file, copy2) {
+  await copyFile2(`${file}-wal`, `${copy2}-wal`).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  await copyFile2(file, copy2);
+}
+var listedIn = (list, conversationId) => list.prepare("SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?").get(conversationId);
 
 // src/turns/appended-entries.mjs
 import { open as open7 } from "node:fs/promises";

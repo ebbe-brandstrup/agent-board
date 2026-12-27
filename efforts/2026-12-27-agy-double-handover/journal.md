@@ -62,3 +62,33 @@ limit. It was so before this effort. It is in `TODOS.md`, for the captain to wei
 Red before the code: the hold and the agy row's value, the message counted as a prompt, and the second asking at a turn's
 end. Broken after it, each caught: the interval dropped beside the hold, a wake allowed only late, the wait left out of the
 instruction, the wait changed without the row, and every injected step counted as a prompt.
+
+## 2026-12-27: the full gate failed as agy crashed
+
+The gate's agy flow failed in its first case on `c2318a6`: `Pane is dead (signal bus`, about a second after the turn's end. The board
+recorded the end and told the sender. macOS's crash report has agy fail to page in a 32-kilobyte file it maps to write, the size of
+the shared-memory file SQLite keeps beside a database. At a turn's end the board opened agy's `conversation_summaries.db`,
+read-only, every 100 ms until agy said it was idle.
+
+**Measured,** agy started and quit again and again, each crash matched to its run by process id:
+
+- the database opened by another process meanwhile, mostly in a tight loop: 6 crashes in 146 sessions;
+- a copy of its files read in place of it, or nobody reading: none in 115.
+
+A first batch gave 24 more, all in two of its three runs, whose process ids were not kept, so it is not counted. The rate
+varies much between batches, and which step inside SQLite does it is not established. The link is likely, not proven, and
+that the gate's crash was this one is inferred from the same failing address in agy's code and the moment it came.
+
+- **Chosen: copy the log and then the database, and open the copy.** Nothing of the board's then takes part in agy's shared
+  memory. A row agy moves between the two copies is in both. A copy that cannot be read is no answer, and the next look asks again.
+- Rejected: opening it as immutable. That takes no part in the shared memory, but reads past the log, where agy's newest rows are.
+
+The test was red before the change, on a data folder that may be read and not written.
+
+## 2026-12-27: closing
+
+**Shipped:** a receiver's earliest wake; the second asking at a turn's end; agy's list read from a copy.
+**Went wrong:** a probe's delay ran at the wrong moment and drew the window too wide; the first fix made a rare race common; the
+first gate failed on agy's crash.
+**Recorded for later:** in `TODOS.md`, the ten send-backs agy allows, and a model call failing as a message arrives; in
+`TECH_DEBT.md`, an agent that gives its receiver a longer wait than it was told.
