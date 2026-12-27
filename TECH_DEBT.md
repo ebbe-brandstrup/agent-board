@@ -846,7 +846,8 @@ agy shows its model what a command printed within the wait its call gave, and al
 board tells the agent to give the least wait, 500 ms, and its receiver hands nothing over in its first second. An agent
 that gives a longer wait all the same is shown a message twice where the receiver prints just before that wait is over
 and ends just after, about a millisecond apart. The board hands the message over once, and nothing is lost. The receiver
-is not told the wait it was given. Revisit when agy tells a command its wait, or when such a call is seen in real use.
+is not told the wait it was given. The owner has accepted this. Revisit when agy tells a command its wait, or when such a
+call is seen in real use.
 
 ## agy shows its user nothing a hook prints
 

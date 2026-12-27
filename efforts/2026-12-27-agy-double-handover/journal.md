@@ -85,10 +85,15 @@ that the gate's crash was this one is inferred from the same failing address in 
 
 The test was red before the change, on a data folder that may be read and not written.
 
+## 2026-12-27: the remaining gap is accepted
+
+The captain accepted that an agy agent giving its receiver a longer wait than it was told can be shown a message twice.
+Nothing is lost by it, and agy does not tell a command the wait it was given. `KNOWN_LIMITATIONS.md` tells the board's users.
+
 ## 2026-12-27: closing
 
 **Shipped:** a receiver's earliest wake; the second asking at a turn's end; agy's list read from a copy.
 **Went wrong:** a probe's delay ran at the wrong moment and drew the window too wide; the first fix made a rare race common; the
 first gate failed on agy's crash.
 **Recorded for later:** in `TODOS.md`, the ten send-backs agy allows, and a model call failing as a message arrives; in
-`TECH_DEBT.md`, an agent that gives its receiver a longer wait than it was told.
+`TECH_DEBT.md` and `KNOWN_LIMITATIONS.md`, an agent that gives its receiver a longer wait than it was told.
