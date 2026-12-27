@@ -73,7 +73,7 @@ https://github.com/user-attachments/assets/6bf54b95-25a7-4456-ab4f-8ca5d6c4260a
 
 See how your own asks stay on one stable owner thread with a coordinator in **agy** (free of tool-call noise), while a read-only recorder copies the whole board into a searchable database and tracing timelines.
 
-https://github.com/user-attachments/assets/d38f1192-b91a-4a84-81df-bb9d9effdd4c
+https://github.com/user-attachments/assets/d38f1192-b985-4a84-81df-bb9d9effdd4c
 
 *Prefer to step through at your own pace?* Open [docs/walkthrough/index.html](docs/walkthrough/index.html) locally in a browser (or via GitHub Pages once published).
 
