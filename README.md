@@ -61,19 +61,19 @@ Three short narrated walkthroughs follow real messages across **Claude Code**, *
 
 Follow a normal review request from a builder in **Claude Code** to a critic in **pi**. See why agents hand messages to the single forwarder instead of writing to the board directly, how it checks grants and records what happened, and why a message counts as `read` only once the critic's own session has been shown it.
 
-<!-- Paste the uploaded GitHub video asset URL for walkthrough 1 on its own line below. -->
+https://github.com/user-attachments/assets/34dc7681-b91a-4221-9f09-67a81ea06efb
 
-### 2. When a session goes quiet (~1m 10s)
+### 2. When a session goes quiet (~1m 25s)
 
 Happy paths are easy — what hurts in multi-agent work is a teammate that crashes mid-task. Watch how the board notices a stopped session and marks the message `undeliverable` so nobody is left waiting in the dark.
 
-<!-- Paste the uploaded GitHub video asset URL for walkthrough 2 on its own line below. -->
+https://github.com/user-attachments/assets/6bf54b95-25a7-4456-ab4f-8ca5d6c4260a
 
-### 3. Owner threads, multiple harnesses, and traces (~1m 30s)
+### 3. Owner threads, multiple harnesses, and traces (~1m 15s)
 
 See how your own asks stay on one stable owner thread with a coordinator in **agy** (free of tool-call noise), while a read-only recorder copies the whole board into a searchable database and tracing timelines.
 
-https://github.com/user-attachments/assets/05152f66-c957-40f8-b67a-fa4ea4fd922f
+https://github.com/user-attachments/assets/d38f1192-b91a-4a84-81df-bb9d9effdd4c
 
 *Prefer to step through at your own pace?* Open [docs/walkthrough/index.html](docs/walkthrough/index.html) locally in a browser (or via GitHub Pages once published).
 
