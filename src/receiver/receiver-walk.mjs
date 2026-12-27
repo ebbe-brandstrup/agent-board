@@ -35,6 +35,8 @@ const keptReadsUntil = (until) => ({ ask: ASKS.keptReads, until });
  * messages arrive. A last wake later than now, as a clock set ahead would record, counts as now, so
  * it holds a wake back one interval at most.
  *
+ * It wakes nobody before its row's `earliestWake`, counted from the walk's first ask of the time.
+ *
  * **A wake is one fact, committed whole** before it is made: the receiver gathers it writing
  * nothing, checks it still owns the member, and commits which messages it hands to the run and
  * when, following the last wake it knows of. A receiver that must end before the commit, or whose
@@ -182,7 +184,7 @@ function* served({ member, harness, session, runStart, harnessProcess, startedAt
   const handOver = HAND_OVERS[harness.handOver.by];
   const { deadline, renews } = endOf({ longestWait: harness.longestWait, startedAt, now: yield NOW, timeout });
   let lastWake = yield { ask: ASKS.lastWake };
-  let wakeFrom = nextWakeFrom(lastWake, interval, yield NOW);
+  let wakeFrom = Math.max(startedAt + harness.earliestWake, nextWakeFrom(lastWake, interval, yield NOW));
   let renewalDue = firstRenewalDue;
   for (;;) {
     const ended = yield* whyItMustEnd(receiver, session, holder);

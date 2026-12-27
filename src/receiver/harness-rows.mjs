@@ -131,6 +131,13 @@ const TEXT = '{text}';
  * `lineEndBytes` is how many bytes the harness carries a line end in, which `maxBytes` counts: agy's
  * terminal writes each `\n` as `\r\n`, two, and every other harness carries it as one.
  *
+ * `earliestWake` is how long, in milliseconds from its start, a receiver of the row lives before it wakes its session.
+ * agy lets a command run for the wait its agent gives (`RECEIVER_WAIT_MS`), and shows the model what it printed by then
+ * and, once it ends, all it printed. A receiver that hands over within that wait and ends just after it would so have
+ * its message shown twice, from one hand-over, and starting, looking and printing takes about as long as the wait. The
+ * agy row is twice that wait, so its receiver prints only once agy has looked. A receiver that ended sooner after
+ * printing would narrow the moment, not close it. No other harness shows what a receiver printed before it ends.
+ *
  * `longestWait` is the longest, in milliseconds, a receiver of the row may wait before its harness
  * ends it; a receiver whose row hands over by exiting renews itself then, as `receive` says. Claude
  * Code ends an `asyncRewake` hook at its `timeout`, and a `timeout` above
@@ -182,6 +189,7 @@ export const HARNESS_ROWS = Object.freeze({
     eventName: { from: 'event', field: 'hook_event_name' },
     maxBytes: 50_000,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000,
     hook: { waits: false, output: 'systemMessage' },
     turns: { kept: 'claude', prompted: ['UserPromptSubmit'] },
@@ -214,6 +222,7 @@ export const HARNESS_ROWS = Object.freeze({
     eventName: { from: 'argument' },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: Infinity,
     hook: { waits: false, output: 'value' },
     turns: { kept: 'pi', prompted: ['before_agent_start', 'input'] },
@@ -246,6 +255,7 @@ export const HARNESS_ROWS = Object.freeze({
     eventName: { from: 'event', field: 'hook_event_name' },
     maxBytes: 100_000,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: Infinity,
     hook: { waits: true, output: 'systemMessage' },
     turns: { kept: 'codex', prompted: ['UserPromptSubmit'] },
@@ -278,6 +288,7 @@ export const HARNESS_ROWS = Object.freeze({
     eventName: { from: 'argument' },
     maxBytes: 9_500,
     lineEndBytes: 2,
+    earliestWake: 1_000,
     longestWait: Infinity,
     hook: { waits: false, output: 'value' },
     turns: { kept: 'agy', prompted: ['PreInvocation'] },

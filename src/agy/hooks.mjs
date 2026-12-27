@@ -9,7 +9,7 @@ import { sessionMember } from '../receiver/session-member.mjs';
 import { recordTurnBeside } from '../receiver/state-door.mjs';
 import { stepTells } from '../receiver/step-told.mjs';
 import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from '../receiver/step-wait.mjs';
-import { typedPrompts } from '../receiver/transcript.mjs';
+import { timesPrompted } from '../receiver/transcript.mjs';
 import { fileApart, promptKept } from '../receiver/turn-command.mjs';
 import { composeEventAnswer, serialiseAgyAnswer } from './event-answer.mjs';
 import { formatBoardCommand, memberIdentity } from './member-brief.mjs';
@@ -194,7 +194,7 @@ async function reachOnStart({ name, event, member, pluginRoot, io, until, trigge
       // Best-effort: superseding an older conversation's receiver must not block telling this one.
     }
   }
-  const prompts = await promptsTyped(io, event.transcriptPath);
+  const prompts = await promptsSoFar(io, event.transcriptPath);
   const runKey = runKeyOf(event.conversationId, harness);
   const now = { armed: presence.receiver?.toString() ?? null, prompts, runKey };
   const last = await lastSendBack(io, record);
@@ -243,7 +243,7 @@ async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, un
   const harness = await io.harnessProcess();
   const here = { conversation: event.conversationId, harness };
   const runKey = runKeyOf(event.conversationId, harness);
-  const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io.readFile(event.transcriptPath)), runKey };
+  const now = { armed: presence.receiver?.toString() ?? null, prompts: timesPrompted(await io.readFile(event.transcriptPath)), runKey };
   const last = await lastSendBack(io, record);
   if (reachDecision({ presence, here, trigger: 'turn-end', now, last: last?.stopTold }) === 'nothing') return undefined;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString() });
@@ -260,10 +260,10 @@ function runKeyOf(conversationId, harness) {
   return harness ? `${conversationId}@${harness.host}:${harness.pid}:${harness.startedAt}` : conversationId;
 }
 
-async function promptsTyped(io, transcriptPath) {
+async function promptsSoFar(io, transcriptPath) {
   if (typeof transcriptPath !== 'string' || transcriptPath === '') return 0;
   try {
-    return typedPrompts(await io.readFile(transcriptPath));
+    return timesPrompted(await io.readFile(transcriptPath));
   } catch (error) {
     if (error?.code === 'ENOENT') return 0;
     throw error;

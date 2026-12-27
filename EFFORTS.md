@@ -6,6 +6,27 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### agy-double-handover — 2026-12-27
+
+**An agy session is shown each board message once, also where the message was already waiting as its receiver started.** The
+board had handed the message over once all along. agy shows its model what a command printed while its call waited on it,
+and all of the output again once the command ends, so a receiver that printed just inside that wait and ended just
+outside it had its message shown twice. A receiver takes about that long to start and find a waiting message. It now
+hands nothing over until agy has looked. An agy session is also asked again to start its receiver where the first asking
+reached it beside a message and it answered the message alone, which used to leave it out of reach until its next prompt.
+
+It learned that a failure seen once can be made to happen at will once its two moments are known: what the failing run
+printed named one process shown in two places, and moving a command's print and its end across agy's wait gave the
+failure every time. It learned too that a probe can cause what it measures. A delay meant to start the receiver late ran
+after it instead and held its process open, which drew the window hundreds of milliseconds wide where it is one or two.
+And the first fix, right in itself, moved every wake to where turns end and so made a rare race common; only running it
+over many messages against the real agy showed that.
+
+The full gate then failed on something else, agy itself crashing, which led to a second repair: the board no longer opens
+the database agy keeps its conversations in, only a copy, as opening it was seen to go with such crashes.
+
+design: absent · plan: absent · [journal](efforts/2026-12-27-agy-double-handover/journal.md)
+
 ### retire-and-inbox — 2026-12-26
 
 **A member whose work is done is retired by naming its successor in the grants table, and a member may be granted another's

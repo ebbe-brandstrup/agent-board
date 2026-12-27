@@ -83,7 +83,7 @@ The extension arms the receiver on session start, user messages, and turn end, m
 
 ### agy (Antigravity CLI)
 
-Copy `dist/agy-plugin/` into the workspace's `.agents/plugins/agent-board/` (or wherever agy loads plugins from) and set `BOARD_MEMBER` per session. Because a bare agy launch fires no hook until the first prompt, start a session that should be reachable immediately with `agy -i '<first prompt>'`.
+Copy `dist/agy-plugin/` into the workspace's `.agents/plugins/agent-board/` (or wherever agy loads plugins from) and set `BOARD_MEMBER` per session. Because a bare agy launch fires no hook until the first prompt, start a session that should be reachable immediately with `agy -i '<first prompt>'`. At each turn's end where no receiver serves the conversation (including after a fork), the plugin sends the agent back to start its receiver and asks again only once a receiver was armed, a prompt typed, or a board message answered since.
 
 agy asks its user before running commands unless a rule in its settings allows them. Generate session-scoped rules with `board agy-recipe --as <id> --plugin <name>` (pointing `--plugin` at wherever you placed the plugin) and launch with `--settings` so the receiver, `board post`, `board show`, and `board ask` run without approval prompts:
 

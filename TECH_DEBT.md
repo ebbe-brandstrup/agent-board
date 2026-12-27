@@ -840,14 +840,14 @@ every unread message once, those that already have their fact included. The cost
 return, and shows only in a forwarder's first pass. Revisit when unread messages grow into the thousands: keep with the
 lease the first position whose message has no outcome, and start there.
 
-## One run of agy was once counted a message twice, for a reason not established
+## An agy agent that gives its receiver a longer wait than it was told can be shown a message twice
 
-agy's flow failed once, with the machine under very heavy load: a session killed outright and taken up again was counted
-the same message twice in the run after the take-up, where the board promises at most once. It did not happen again in
-later runs at lower load. Either agy showed the killed run's saved output again beside the new hand-over, which is no
-second hand-over, or the board made two. The flow now prints where each copy of the message stood when it fails so.
-A reader who meets it sees a message a second time and loses nothing. Revisit when the flow fails this way again: what
-it prints tells the two apart.
+agy shows its model what a command printed within the wait its call gave, and all of it again once the command ends. The
+board tells the agent to give the least wait, 500 ms, and its receiver hands nothing over in its first second. An agent
+that gives a longer wait all the same is shown a message twice where the receiver prints just before that wait is over
+and ends just after, about a millisecond apart. The board hands the message over once, and nothing is lost. The receiver
+is not told the wait it was given. The owner has accepted this. Revisit when agy tells a command its wait, or when such a
+call is seen in real use.
 
 ## agy shows its user nothing a hook prints
 

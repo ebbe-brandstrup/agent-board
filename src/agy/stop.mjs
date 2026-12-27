@@ -12,7 +12,7 @@ import { reachDecision } from './reach-decision.mjs';
  * @param {{ conversation: string, harness?: import('../process-identity.mjs').HarnessProcess }} input.here
  *   this conversation, and the agy process it runs in, undefined where it cannot be read
  * @param {{ armed: string | null, prompts: number, runKey?: string }} input.now the member's armed
- *   receiver and the prompts typed into the conversation, as they stand
+ *   receiver and how often the conversation was prompted (`timesPrompted`), as they stand
  * @param {{ armed: string | null, prompts: number, runKey?: string } | undefined} input.last the
  *   same, as they stood when the conversation last sent the agent back, undefined where it never did
  * @returns {'start' | 'nothing'}

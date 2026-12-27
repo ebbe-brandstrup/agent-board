@@ -3457,12 +3457,13 @@ async function listenOnce(port, member, wait2) {
 // src/agy/receiver-command.mjs
 import path2 from "node:path";
 var RECEIVER_FILE = "board-receive.mjs";
+var RECEIVER_WAIT_MS = 500;
 function receiverCommand({ pluginRoot, member }) {
   const parts = ["--as", member, "--harness", "agy"];
   return ["node", singleQuoted(path2.join(pluginRoot, RECEIVER_FILE)), ...parts.map(shellWord)].join(" ");
 }
 function stopInstruction(command) {
-  return `Start the agent board's receiver now: use run_command to run exactly this command line, in the background, and do not wait for it, so that a message posted to you wakes you. Run it nowhere else and change nothing in it:
+  return `Start the agent board's receiver now: use run_command to run exactly this command line, in the background, with WaitMsBeforeAsync ${RECEIVER_WAIT_MS}, and do not wait for it, so that a message posted to you wakes you. Run it nowhere else and change nothing in it:
 
 ${command}
 
@@ -5106,6 +5107,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 5e4,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1e3,
     hook: { waits: false, output: "systemMessage" },
     turns: { kept: "claude", prompted: ["UserPromptSubmit"] },
@@ -5138,6 +5140,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: MAX_TEXT_BYTES,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: Infinity,
     hook: { waits: false, output: "value" },
     turns: { kept: "pi", prompted: ["before_agent_start", "input"] },
@@ -5170,6 +5173,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "event", field: "hook_event_name" },
     maxBytes: 1e5,
     lineEndBytes: 1,
+    earliestWake: 0,
     longestWait: Infinity,
     hook: { waits: true, output: "systemMessage" },
     turns: { kept: "codex", prompted: ["UserPromptSubmit"] },
@@ -5202,6 +5206,7 @@ var HARNESS_ROWS = Object.freeze({
     eventName: { from: "argument" },
     maxBytes: 9500,
     lineEndBytes: 2,
+    earliestWake: 1e3,
     longestWait: Infinity,
     hook: { waits: false, output: "value" },
     turns: { kept: "agy", prompted: ["PreInvocation"] },
@@ -5629,8 +5634,11 @@ function shownToTheModel({ initialNumSteps }, transcript, from) {
   return { text: text2, readThrough };
 }
 var lastIndex = (steps) => Math.max(-1, ...steps.map(({ index }) => index));
-function typedPrompts(transcript) {
-  return stepsOf(transcript).filter(({ type }) => type === TYPED_PROMPT).length;
+function timesPrompted(transcript) {
+  const steps = stepsOf(transcript);
+  const answered3 = steps.slice(0, steps.findLastIndex(({ type }) => type === MODEL_RESPONSE) + 1);
+  const messages = framedIds(answered3.map(({ content }) => content).join("\n"));
+  return steps.filter(({ type }) => type === TYPED_PROMPT).length + messages.length;
 }
 function requireStepCount(count, what) {
   if (!Number.isSafeInteger(count) || count < 0) throw new BoardRefusal("bad-invocation", `${what} is a whole number of steps, and this one is ${JSON.stringify(count)}`);
@@ -6395,7 +6403,7 @@ function* served({ member, harness, session, runStart, harnessProcess, startedAt
   const handOver = HAND_OVERS[harness.handOver.by];
   const { deadline: deadline2, renews } = endOf({ longestWait: harness.longestWait, startedAt, now: yield NOW2, timeout: timeout2 });
   let lastWake2 = yield { ask: ASKS2.lastWake };
-  let wakeFrom = nextWakeFrom(lastWake2, interval, yield NOW2);
+  let wakeFrom = Math.max(startedAt + harness.earliestWake, nextWakeFrom(lastWake2, interval, yield NOW2));
   let renewalDue = firstRenewalDue;
   for (; ; ) {
     const ended2 = yield* whyItMustEnd(receiver, session, holder);
@@ -6577,6 +6585,7 @@ var RECEIVE = harnessDoor({
   does: [
     "Hands the member's messages to its session as they come: the unread ones this run of the session was not handed yet, oldest first, no oftener than the board's wake interval.",
     `On ${harnessesWhere(({ handOver }) => handOver.by === "exit")} it ends once it has handed some over, and its harness has the next receiver started; on ${harnessesWhere(({ handOver }) => handOver.by === "command")} it goes on.`,
+    `On ${harnessesWhere(({ earliestWake }) => earliestWake > 0)} it hands nothing over in its first second, as the harness would show its agent the message twice.`,
     "It also ends when the session ends or a newer receiver replaces it, and, waking nobody, after --timeout milliseconds.",
     "It records no turn and marks nothing read that a session was shown: the harness's other doors do. As it serves, it asks the board again for each read the member keeps on this machine.",
     `On ${harnessesWhere(receiverReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ session }) => session.from === "argument")} --session names the session; on ${harnessesWhere(({ session }) => session.from === "environment")} the session comes from the environment; on ${harnessesWhere(({ eventName }) => eventName.from === "argument")} --event names the event; on ${harnessesWhere(({ run: run2 }) => run2.from === "argument")} --session-start gives the reason a session started.`,
@@ -7017,7 +7026,7 @@ async function reachOnStart({ name, event, member, pluginRoot, io: io2, until, t
     } catch {
     }
   }
-  const prompts = await promptsTyped(io2, event.transcriptPath);
+  const prompts = await promptsSoFar(io2, event.transcriptPath);
   const runKey = runKeyOf(event.conversationId, harness);
   const now = { armed: presence.receiver?.toString() ?? null, prompts, runKey };
   const last = await lastSendBack(io2, record);
@@ -7053,7 +7062,7 @@ async function sendBackToStartReceiver({ name, event, member, pluginRoot, io: io
   const harness = await io2.harnessProcess();
   const here = { conversation: event.conversationId, harness };
   const runKey = runKeyOf(event.conversationId, harness);
-  const now = { armed: presence.receiver?.toString() ?? null, prompts: typedPrompts(await io2.readFile(event.transcriptPath)), runKey };
+  const now = { armed: presence.receiver?.toString() ?? null, prompts: timesPrompted(await io2.readFile(event.transcriptPath)), runKey };
   const last = await lastSendBack(io2, record);
   if (reachDecision({ presence, here, trigger: "turn-end", now, last: last?.stopTold }) === "nothing") return void 0;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString() });
@@ -7068,10 +7077,10 @@ async function sendBackToStartReceiver({ name, event, member, pluginRoot, io: io
 function runKeyOf(conversationId, harness) {
   return harness ? `${conversationId}@${harness.host}:${harness.pid}:${harness.startedAt}` : conversationId;
 }
-async function promptsTyped(io2, transcriptPath) {
+async function promptsSoFar(io2, transcriptPath) {
   if (typeof transcriptPath !== "string" || transcriptPath === "") return 0;
   try {
-    return typedPrompts(await io2.readFile(transcriptPath));
+    return timesPrompted(await io2.readFile(transcriptPath));
   } catch (error) {
     if (error?.code === "ENOENT") return 0;
     throw error;
@@ -24874,6 +24883,8 @@ var systemClock = Object.freeze({
 });
 
 // src/agy/idle.mjs
+import { copyFile as copyFile2, mkdtemp as mkdtemp2, rm as rm8 } from "node:fs/promises";
+import { tmpdir as tmpdir2 } from "node:os";
 import path24 from "node:path";
 var IDLE = "CASCADE_RUN_STATUS_IDLE";
 function idleEntries(listed2) {
@@ -24881,20 +24892,34 @@ function idleEntries(listed2) {
 }
 function agyIdleness({ conversationId, artifactDirectoryPath }) {
   const file = path24.join(path24.dirname(path24.dirname(String(artifactDirectoryPath))), "conversation_summaries.db");
-  return async () => {
-    const { DatabaseSync: DatabaseSync2 } = await loadSqlite();
-    let list;
-    try {
-      list = new DatabaseSync2(file, { readOnly: true });
-      return idleEntries(list.prepare("SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?").get(conversationId));
-    } catch (error) {
-      if (error.code !== "ERR_SQLITE_ERROR") throw error;
-      return [];
-    } finally {
-      list?.close();
-    }
-  };
+  return () => withCopyOf(file, (copy2) => idleEntries(listedIn(copy2, conversationId)));
 }
+async function withCopyOf(file, read2) {
+  const { DatabaseSync: DatabaseSync2 } = await loadSqlite();
+  const folder = await mkdtemp2(path24.join(tmpdir2(), "board-agy-list-"));
+  const copy2 = path24.join(folder, path24.basename(file));
+  try {
+    await copyDatabase(file, copy2);
+    const list = new DatabaseSync2(copy2);
+    try {
+      return read2(list);
+    } finally {
+      list.close();
+    }
+  } catch (error) {
+    if (error.code !== "ERR_SQLITE_ERROR" && error.code !== "ENOENT") throw error;
+    return [];
+  } finally {
+    await rm8(folder, { recursive: true, force: true });
+  }
+}
+async function copyDatabase(file, copy2) {
+  await copyFile2(`${file}-wal`, `${copy2}-wal`).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  await copyFile2(file, copy2);
+}
+var listedIn = (list, conversationId) => list.prepare("SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?").get(conversationId);
 
 // src/turns/appended-entries.mjs
 import { open as open7 } from "node:fs/promises";

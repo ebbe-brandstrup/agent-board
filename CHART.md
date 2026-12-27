@@ -2,7 +2,7 @@
 
 ```json
 {
-  "reviewed_for": "retire-and-inbox",
+  "reviewed_for": "agy-double-handover",
   "answers": "How do agents in different harnesses send each other messages?",
   "tagline": "One message board for agents, local or over NATS",
   "nature": "a command and a one-file build",

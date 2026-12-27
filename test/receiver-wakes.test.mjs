@@ -45,6 +45,26 @@ test("a timeout before the row's longest wait ends the receiver quietly, waking 
   }
 });
 
+test("a receiver makes no wake before its row's earliest wake, counted from its start: a message that waits is neither committed nor handed over until then", async () => {
+  const waiting = messageSaying('waiting as the receiver starts');
+  const slowToReadItsHarness = (_ask, seen) => {
+    seen.time += 400;
+    return HARNESS;
+  };
+  const asks = [];
+  const outcome = await walked({ harness: { ...HARNESS_ROWS.agy, earliestWake: 1500 } }, { unread: [waiting], harnessProcess: slowToReadItsHarness }, asks);
+  assert.deepEqual([outcome.ended, outcome.handedOver], ['handed-over', [waiting.id.toString()]]);
+  assert.deepEqual(wakesAt(asks), [1500]);
+});
+
+test("a message that comes after the row's earliest wake is handed over at once, and an interval that ends later than it still holds a wake back", async () => {
+  const harness = { ...HARNESS_ROWS.agy, earliestWake: 1500 };
+  const [later, held] = [[], []];
+  await walked({ harness }, { unread: [{ ...messageSaying('later'), arrivesAt: 2000 }] }, later);
+  await walked({ harness, interval: 4000 }, { unread: [messageSaying('held by the interval')], lastWake: () => 0 }, held);
+  assert.deepEqual([wakesAt(later), wakesAt(held)], [[2000], [4000]]);
+});
+
 test('a renewal that follows a last wake another receiver has since made is refused, and its receiver ends as displaced, handing nothing over', async () => {
   const asks = [];
   assert.deepEqual(await walked({ harness: claudeWaitingAtMost(500) }, { commit: () => false }, asks), { handedOver: [], failed: [], ended: 'newer-receiver' });

@@ -13,7 +13,9 @@ export const REACH_TRIGGERS = Object.freeze(['session-start', 'first-model-call'
  *
  * And only where no telling has already been recorded for the same run (`runKey`), armed receiver
  * and prompt count: so a telling made at `session-start` or `first-model-call` is not repeated at
- * `turn-end` unless a new run started, a receiver was armed since, or a person typed another prompt.
+ * `turn-end` unless a new run started, a receiver was armed since, or the conversation was prompted since, by a person
+ * or by a message of the board. A receiver that ends as its turn does has its message reach the agent beside the
+ * telling, and an agent that answers the message alone is told again, once for that message.
  *
  * @param {object} input
  * @param {{ present: boolean, session?: string, harness?: import('../process-identity.mjs').HarnessProcess }} input.presence
@@ -23,7 +25,7 @@ export const REACH_TRIGGERS = Object.freeze(['session-start', 'first-model-call'
  *   this conversation, and the agy process it runs in, undefined where it cannot be read
  * @param {'session-start' | 'first-model-call' | 'turn-end'} input.trigger which hook point asks
  * @param {{ armed: string | null, prompts: number, runKey?: string }} input.now the member's armed
- *   receiver, prompts typed into the conversation, and optional run key, as they stand
+ *   receiver, how often the conversation was prompted (`timesPrompted`), and optional run key, as they stand
  * @param {{ armed: string | null, prompts: number, runKey?: string } | undefined} input.last the
  *   same, as they stood when the conversation last told the agent, undefined where it never did
  * @returns {'start' | 'nothing'}

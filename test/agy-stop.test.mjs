@@ -21,7 +21,7 @@ test('Stop sends the agent back where the member is not present and the conversa
   assert.equal(stopDecision({ presence: ABSENT, here, now: at('r1', 1), last: undefined }), 'start');
 });
 
-test('Stop sends the agent back again only once a receiver was armed or a prompt typed since it last did', () => {
+test('Stop sends the agent back again only once a receiver was armed or the conversation prompted since it last did', () => {
   assert.equal(stopDecision({ presence: ABSENT, here, now: at('r1', 1), last: at('r1', 1) }), 'nothing');
   assert.equal(stopDecision({ presence: ABSENT, here, now: at(null, 1), last: at(null, 1) }), 'nothing');
   assert.equal(stopDecision({ presence: ABSENT, here, now: at('r2', 1), last: at('r1', 1) }), 'start');

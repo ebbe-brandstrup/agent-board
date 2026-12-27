@@ -19,12 +19,13 @@ test('each part of the receiver command a shell would split or expand is quoted,
   assert.equal(unsafeMember, "node '/plugins/agent-board/board-receive.mjs' --as 'run/it'\\''s $HOME;a b' --harness agy");
 });
 
-test('the instruction names the exact command, to run in the background without waiting for it, and ends the turn', () => {
+test('the instruction names the exact command, to run in the background after the shortest wait agy gives a command, without waiting for it, and ends the turn', () => {
   const command = receiverCommand({ pluginRoot: '/p', member: 'run/critic' });
   const instruction = stopInstruction(command);
   assert.ok(instruction.includes(command), instruction);
   assert.match(instruction, /run_command/);
   assert.match(instruction, /background/);
+  assert.match(instruction, /with WaitMsBeforeAsync 500,/);
   assert.match(instruction, /do not wait/i);
   assert.match(instruction, /end your turn/i);
 });

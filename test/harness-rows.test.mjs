@@ -1,6 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { RECEIVER_WAIT_MS } from '../src/agy/receiver-command.mjs';
 import { CAPABILITIES, CLAUDE_HOOK_TIMEOUT_LIMIT_S, HARNESS_ROWS, MECHANISM_KINDS, endsHarness, eventNameOf, handOverCommand, harnessRow, meaningOf, receiverReadsEvent, requireEventName, runsInBackground, runStartOf, sessionOf, stateDoorReadsEvent } from '../src/receiver/harness-rows.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { SessionId } from '../src/session-id.mjs';
@@ -151,6 +152,11 @@ test("claude ends an asyncRewake hook at its timeout, at most 2,147,483 seconds 
   assert.ok(CLAUDE_HOOK_TIMEOUT_LIMIT_S * 1000 <= 2 ** 31 - 1, 'the hook timeout the recipe gives fits the timer Claude Code sets from it');
   assert.equal(HARNESS_ROWS.claude.longestWait, (CLAUDE_HOOK_TIMEOUT_LIMIT_S - 60) * 1000);
   assert.deepEqual([HARNESS_ROWS.pi.longestWait, HARNESS_ROWS.codex.longestWait, HARNESS_ROWS.agy.longestWait], [Infinity, Infinity, Infinity]);
+});
+
+test("agy shows its model a command's output twice where it printed within the call's wait and ended after it, so its receiver wakes nobody until twice the wait its agent is told to give, and the others' wake at once", () => {
+  assert.equal(HARNESS_ROWS.agy.earliestWake, 2 * RECEIVER_WAIT_MS);
+  assert.deepEqual([HARNESS_ROWS.claude.earliestWake, HARNESS_ROWS.pi.earliestWake, HARNESS_ROWS.codex.earliestWake], [0, 0, 0]);
 });
 
 test('A26 an event a row does not map means nothing, whatever its name', () => {
