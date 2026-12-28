@@ -44,3 +44,18 @@ permitted, mkdir '…/state'`), so a read the board does not answer at once cann
 - **Versions: a number in every answer is what the design recommends.** The owner chooses at approval.
 - **Found by reading:** `board keep` takes exactly `{ member, credential }`, so it would refuse what `board issue` prints once
   that carries a version. The design has it take the version.
+
+## 2026-12-28: a first reader of the design
+
+Each of its findings held, and each changed the design.
+
+- **The facts were not all read.** The candidate took a receiver that is not attached for one that had ended, so one late to renew
+  looked ended. The member's record already says that a receiver ended. With that fact the table has three rows, and the special case
+  for a conversation that does not serve the member falls out of it.
+- The shared rule reaches pi, which starts a receiver at each turn's end, and neither Claude Code nor Codex.
+- A failed turn's end no longer asks while a receiver is about to attach: a second one would end the first.
+- One failed call is recovered from, a second in a row is not, so the simulated run is held to that.
+- The held answers are made by the cores that make them; a port written for the test would compare the test with itself.
+- `board keep` keeps the rules the design sets for every reader, an answer with no version refused included.
+- **A message that lands while the hook runs** is shown with no request beside it. Seen in one measured run (a hook that ended at
+  26.65 s asked nothing, and the call it was for answered a message). The design says why this cannot add up to ten.
