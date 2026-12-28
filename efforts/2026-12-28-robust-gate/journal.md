@@ -112,3 +112,14 @@ its forwarder each quarter of the lease. A case about a stopped or started forwa
   can be told that nothing is unread. It was so before this effort, but the change had claimed to close it. Sent back, with building the
   views aside and putting them in place in one step as a candidate.
 - One deleted case had guarded something nothing else does, the outbox's rewrite of a swept temporary. It gets a case again.
+
+## 2026-12-28: started forwarders and commands that outlive their answer
+
+- **The case boards' forwarder** has a lease that lapses when the case says so, so no case races a short one.
+- **Board fault, fixed:** a command that had answered at its time limit stayed alive until work it had given up on ended, 8 s
+  later in the case seen. Every command's process now ends once its output is written. A start cut off before it launched its forwarder
+  launches none, and the next command that needs one starts it.
+- **Board fault, fixed:** `board-receive --timeout` could take twice its time, as it was counted once for opening the board and
+  again for the wait. It counts from the command's start.
+- **Board fault, found and sent back to be fixed:** on NATS neither limit bounds a connect that the server never answers.
+- After the merge 2224 unit cases pass, and 324 cases in the forty files that the merge touches or feeds.
