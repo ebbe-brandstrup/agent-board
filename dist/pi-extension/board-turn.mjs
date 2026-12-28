@@ -7916,14 +7916,20 @@ import path19 from "node:path";
 // src/forwarder/run.mjs
 async function runForwarding(door, { watch, idle, emit: emit2, signal, timing }) {
   if (idle !== void 0 && watch === void 0) throw new BoardRefusal("bad-invocation", "an idle length ends a forwarder between the passes it watches for, so it needs a watch interval");
+  let failure;
   try {
     await door.take();
     return await forwardWhileHeld(door, { watch, idle, emit: emit2, signal, timing });
   } catch (error) {
     if (isTheRunsAbort(error, signal)) return { stopped: door.where };
+    failure = error;
     throw error;
   } finally {
-    await door.close();
+    try {
+      await door.release(failure);
+    } finally {
+      await door.close();
+    }
   }
 }
 async function forwardWhileHeld(door, { watch, idle, emit: emit2, signal, timing }) {
@@ -7931,30 +7937,22 @@ async function forwardWhileHeld(door, { watch, idle, emit: emit2, signal, timing
   const said2 = { faults: [], unreached: void 0 };
   const { clock } = timing;
   let busyAt = clock.now();
-  let failure;
-  try {
-    await door.open(renewal.progressed);
-    emit2({ forwarding: door.where });
-    for (; ; ) {
-      const { faults, unreached, stopped, quiet, ...line } = await passOutlived(door, { watch, renewal, signal });
-      if (unreached === void 0 && !stopped) await renewal.progressed();
-      if (watch !== void 0) sayReachWhereChanged(said2, unreached ?? renewal.unreached(), { where: door.where, emit: emit2 });
-      sayFaultsWhereChanged(said2, faults, emit2);
-      if (watch === void 0) return stopped ? { stopped: door.where } : line;
-      if (idle === void 0 && didSomething(line)) emit2(line);
-      if (stopped) return { stopped: door.where };
-      if (quiet !== true) busyAt = clock.now();
-      if (idle !== void 0 && clock.now() - busyAt >= idle) {
-        if (!await carriedOnAfterLastLook(door)) return { stopped: door.where };
-        busyAt = clock.now();
-      }
-      if (!await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: unreached === void 0 })) return { stopped: door.where };
+  await door.open(renewal.progressed);
+  emit2({ forwarding: door.where });
+  for (; ; ) {
+    const { faults, unreached, stopped, quiet, ...line } = await passOutlived(door, { watch, renewal, signal });
+    if (unreached === void 0 && !stopped) await renewal.progressed();
+    if (watch !== void 0) sayReachWhereChanged(said2, unreached ?? renewal.unreached(), { where: door.where, emit: emit2 });
+    sayFaultsWhereChanged(said2, faults, emit2);
+    if (watch === void 0) return stopped ? { stopped: door.where } : line;
+    if (idle === void 0 && didSomething(line)) emit2(line);
+    if (stopped) return { stopped: door.where };
+    if (quiet !== true) busyAt = clock.now();
+    if (idle !== void 0 && clock.now() - busyAt >= idle) {
+      if (!await carriedOnAfterLastLook(door)) return { stopped: door.where };
+      busyAt = clock.now();
     }
-  } catch (error) {
-    if (!isTheRunsAbort(error, signal)) failure = error;
-    throw error;
-  } finally {
-    await door.release(failure);
+    if (!await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: unreached === void 0 })) return { stopped: door.where };
   }
 }
 var NOTHING_DECIDED = Object.freeze({ recorded: 0, acknowledged: 0, refused: 0 });
@@ -15372,473 +15370,6 @@ function wsconnect(opts = {}) {
   return NatsConnectionImpl.connect(opts);
 }
 
-// node_modules/@nats-io/transport-node/lib/esm/node_transport.js
-import { createConnection, isIP as isIP2 } from "node:net";
-import { connect as tlsConnect, TLSSocket } from "node:tls";
-import { resolve } from "node:path";
-import { existsSync, readFile as readFile4 } from "node:fs";
-import dns from "node:dns";
-
-// node_modules/@nats-io/transport-node/lib/esm/version.js
-var version3 = "3.5.0";
-
-// node_modules/@nats-io/transport-node/lib/esm/node_transport.js
-var VERSION2 = version3;
-var LANG2 = "nats.js";
-var NodeTransport = class {
-  socket;
-  version;
-  lang;
-  yields = [];
-  signal = deferred();
-  closedNotification = deferred();
-  options;
-  connected = false;
-  tlsName = "";
-  hostname = "";
-  done = false;
-  closeError;
-  stale;
-  // socket of a dial or tls handshake in progress
-  pending;
-  infoLine;
-  tlsUpgraded = false;
-  constructor() {
-    this.lang = LANG2;
-    this.version = VERSION2;
-  }
-  async connect(hp, options) {
-    this.tlsName = hp.tlsName;
-    this.hostname = hp.hostname;
-    this.options = options;
-    const { tls } = this.options;
-    const handshakeFirst = tls?.handshakeFirst === true;
-    try {
-      if (handshakeFirst === true) {
-        this.socket = await this.tlsFirst(hp);
-      } else {
-        this.socket = await this.dial(hp);
-      }
-      this.checkAbandoned();
-      const info = await this.peekInfo();
-      this.checkAbandoned();
-      checkOptions(info, options);
-      const { tls_required, tls_available: tlsAvailable } = info;
-      if (options.tls === null && !!tls_required) {
-        throw new errors.ConnectionError("client disabled tls ('tls: null'), but server requires tls");
-      }
-      const tlsRequired = !!tls_required || !!options.tls;
-      const desired = tlsAvailable === true && options.tls !== null;
-      if (!handshakeFirst && (tlsRequired || desired)) {
-        const read2 = DataBuffer.concat(...this.yields);
-        const dropped = read2.subarray(this.infoLine?.length ?? read2.length);
-        this.yields = this.infoLine ? [this.infoLine] : [];
-        this.tlsUpgraded = true;
-        try {
-          this.socket = await this.startTLS();
-        } catch (err) {
-          throw tlsUpgradeError(err, dropped);
-        }
-      }
-      this.checkAbandoned();
-      if (tlsRequired && this.socket.encrypted !== true) {
-        throw errors.InvalidArgumentError.format("tls", "is not available on this server");
-      }
-      this.pending = void 0;
-      this.connected = true;
-      this.setupHandlers();
-      this.signal.resolve();
-      return Promise.resolve();
-    } catch (ex) {
-      let err = ex;
-      if (!err) {
-        err = new errors.ConnectionError("error connecting - node provided an undefined error");
-      }
-      const { code } = err;
-      const perr = code === "ECONNREFUSED" ? new errors.ConnectionError("connection refused", { cause: err }) : err;
-      this.pending?.destroy();
-      this.socket?.destroy();
-      throw perr;
-    }
-  }
-  // the protocol may have closed or discarded the transport while
-  // the connect was in progress - stop the connect
-  checkAbandoned() {
-    if (this.done) {
-      throw new errors.ConnectionError("connection closed");
-    }
-  }
-  dial(hp) {
-    const d = deferred();
-    let dialError2;
-    const socket = createConnection(hp.port, hp.hostname, () => {
-      d.resolve(socket);
-      socket.removeAllListeners();
-    });
-    this.pending = socket;
-    socket.on("error", (err) => {
-      dialError2 = err;
-    });
-    socket.on("close", () => {
-      socket.removeAllListeners();
-      d.reject(dialError2);
-    });
-    socket.setNoDelay(true);
-    return d;
-  }
-  get isClosed() {
-    return this.done;
-  }
-  close(err) {
-    return this._closed(err, false);
-  }
-  peekInfo() {
-    const d = deferred();
-    let peekError;
-    this.socket.on("data", (frame) => {
-      this.yields.push(frame);
-      const t = DataBuffer.concat(...this.yields);
-      const pm = extractProtocolMessage(t);
-      if (pm !== "") {
-        try {
-          const m = INFO.exec(pm);
-          if (!m) {
-            throw new Error("unexpected response from server");
-          }
-          const info = JSON.parse(m[1]);
-          this.infoLine = t.subarray(0, protoLen(t));
-          d.resolve(info);
-        } catch (err) {
-          d.reject(err);
-        } finally {
-          this.socket.removeAllListeners();
-        }
-      }
-    });
-    this.socket.on("error", (err) => {
-      peekError = err;
-    });
-    this.socket.on("close", () => {
-      this.socket.removeAllListeners();
-      d.reject(peekError);
-    });
-    return d;
-  }
-  loadFile(fn) {
-    if (!fn) {
-      return Promise.resolve();
-    }
-    const d = deferred();
-    try {
-      fn = resolve(fn);
-      if (!existsSync(fn)) {
-        d.reject(new Error(`${fn} doesn't exist`));
-      }
-      readFile4(fn, (err, data) => {
-        if (err) {
-          return d.reject(err);
-        }
-        d.resolve(data);
-      });
-    } catch (err) {
-      d.reject(err);
-    }
-    return d;
-  }
-  async loadClientCerts() {
-    const tlsOpts = {};
-    const { certFile, cert, caFile, ca, keyFile, key } = this.options.tls;
-    try {
-      if (certFile) {
-        const data = await this.loadFile(certFile);
-        if (data) {
-          tlsOpts.cert = data;
-        }
-      } else if (cert) {
-        tlsOpts.cert = cert;
-      }
-      if (keyFile) {
-        const data = await this.loadFile(keyFile);
-        if (data) {
-          tlsOpts.key = data;
-        }
-      } else if (key) {
-        tlsOpts.key = key;
-      }
-      if (caFile) {
-        const data = await this.loadFile(caFile);
-        if (data) {
-          tlsOpts.ca = [data];
-        }
-      } else if (ca) {
-        tlsOpts.ca = ca;
-      }
-      return Promise.resolve(tlsOpts);
-    } catch (err) {
-      return Promise.reject(err);
-    }
-  }
-  async tlsFirst(hp) {
-    let tlsError;
-    let tlsOpts = {
-      servername: stripTrailingDot(this.tlsName),
-      rejectUnauthorized: true
-    };
-    if (this.socket) {
-      tlsOpts.socket = this.socket;
-    }
-    if (this.options.tls && typeof this.options.tls === "object") {
-      try {
-        const certOpts = await this.loadClientCerts() || {};
-        tlsOpts = extend(tlsOpts, this.options.tls, certOpts);
-      } catch (err) {
-        return Promise.reject(new errors.ConnectionError(err.message, { cause: err }));
-      }
-    }
-    const d = deferred();
-    try {
-      const tlsSocket = tlsConnect(hp.port, hp.hostname, tlsOpts, () => {
-        tlsSocket.removeAllListeners();
-        d.resolve(tlsSocket);
-      });
-      this.pending = tlsSocket;
-      tlsSocket.on("error", (err) => {
-        tlsError = err;
-      });
-      tlsSocket.on("secureConnect", () => {
-        if (tlsOpts.rejectUnauthorized === false) {
-          return;
-        }
-        if (!tlsSocket.authorized) {
-          throw tlsSocket.authorizationError;
-        }
-      });
-      tlsSocket.on("close", () => {
-        d.reject(tlsError);
-        tlsSocket.removeAllListeners();
-      });
-      tlsSocket.setNoDelay(true);
-    } catch (err) {
-      d.reject(new errors.ConnectionError(err.message, { cause: err }));
-    }
-    return d;
-  }
-  async startTLS() {
-    let tlsError;
-    const host = stripTrailingDot(this.tlsName || this.hostname);
-    let tlsOpts = {
-      socket: this.socket,
-      host,
-      rejectUnauthorized: true
-    };
-    if (host && !isIP2(host)) {
-      tlsOpts.servername = host;
-    }
-    let socketError;
-    this.socket.on("error", (err) => {
-      socketError = err;
-    });
-    if (this.options.tls && typeof this.options.tls === "object") {
-      try {
-        const certOpts = await this.loadClientCerts() || {};
-        tlsOpts = extend(tlsOpts, this.options.tls, certOpts);
-      } catch (err) {
-        return Promise.reject(new errors.ConnectionError(err.message, {
-          cause: err
-        }));
-      }
-    }
-    if (socketError || this.socket.destroyed) {
-      return Promise.reject(new errors.ConnectionError(socketError?.message ?? "connection closed", { cause: socketError }));
-    }
-    const d = deferred();
-    try {
-      const tlsSocket = tlsConnect(tlsOpts, () => {
-        tlsSocket.removeAllListeners();
-        d.resolve(tlsSocket);
-      });
-      this.pending = tlsSocket;
-      tlsSocket.on("error", (err) => {
-        tlsError = err;
-      });
-      tlsSocket.on("secureConnect", () => {
-        if (tlsOpts.rejectUnauthorized === false) {
-          return;
-        }
-        if (!tlsSocket.authorized) {
-          throw tlsSocket.authorizationError;
-        }
-      });
-      tlsSocket.on("close", () => {
-        d.reject(tlsError);
-        tlsSocket.removeAllListeners();
-      });
-    } catch (err) {
-      d.reject(new errors.ConnectionError(err.message, { cause: err }));
-    }
-    return d;
-  }
-  setupHandlers() {
-    let connError;
-    this.socket.on("data", (frame) => {
-      this.yields.push(frame);
-      return this.signal.resolve();
-    });
-    this.socket.on("error", (err) => {
-      connError = err;
-    });
-    this.socket.on("end", () => {
-      if (this.socket?.destroyed) {
-        return;
-      }
-      this.socket?.write(new Uint8Array(0), () => {
-        this.socket?.end();
-      });
-    });
-    this.socket.on("close", () => {
-      this._closed(connError, false);
-    });
-  }
-  [Symbol.asyncIterator]() {
-    return this.iterate();
-  }
-  async *iterate() {
-    while (true) {
-      if (this.yields.length === 0) {
-        await this.signal;
-      }
-      const yields = this.yields;
-      this.yields = [];
-      for (let i = 0; i < yields.length; i++) {
-        debugFrame(this.options, ">", yields[i]);
-        yield yields[i];
-      }
-      if (this.done) {
-        break;
-      } else if (this.yields.length === 0) {
-        yields.length = 0;
-        this.yields = yields;
-        this.signal = deferred();
-      }
-    }
-  }
-  discard() {
-    this.done = true;
-    this.pending?.destroy();
-    if (this.socket) {
-      try {
-        this.socket.removeAllListeners();
-        this.socket.destroy();
-      } catch {
-      }
-    }
-  }
-  disconnect() {
-    this._closed(void 0, true).then().catch();
-  }
-  isEncrypted() {
-    return this.socket instanceof TLSSocket;
-  }
-  _send(frame) {
-    if (this.isClosed || this.socket === void 0) {
-      return Promise.resolve();
-    }
-    debugFrame(this.options, "<", frame);
-    const d = deferred();
-    try {
-      this.socket.write(frame, (err) => {
-        if (err) {
-          debugFrame(this.options, "<", frame, err);
-          return d.reject(err);
-        }
-        return d.resolve();
-      });
-    } catch (err) {
-      debugFrame(this.options, "<", frame, err);
-      d.reject(err);
-    }
-    return d;
-  }
-  send(frame) {
-    const p = this._send(frame);
-    p.catch((_err) => {
-    });
-  }
-  async _closed(err, internal = true) {
-    if (!this.connected) {
-      this.done = true;
-      this.pending?.destroy();
-      this.socket?.destroy();
-      return;
-    }
-    if (this.done) {
-      this.socket?.destroy();
-      return;
-    }
-    this.closeError = err;
-    if (!err && this.socket && !internal && !this.stale) {
-      try {
-        await this._send(new TextEncoder().encode(""));
-      } catch (err2) {
-        if (this.options.debug === true) {
-          console.log("transport close terminated with an error", err2);
-        }
-      }
-    }
-    try {
-      if (this.socket) {
-        this.socket.removeAllListeners();
-        this.socket?.destroy();
-        this.socket = void 0;
-      }
-    } catch (err2) {
-      console.log(err2);
-    }
-    this.done = true;
-    this.closedNotification.resolve(this.closeError);
-  }
-  closed() {
-    return this.closedNotification;
-  }
-};
-function nodeResolveHost(s) {
-  const ips = deferred();
-  dns.lookup(
-    s,
-    { all: true },
-    //@ts-ignore: callback changes shape when all is true
-    (err, address) => {
-      if (err) {
-        ips.reject(err);
-        return;
-      }
-      const buf = [];
-      for (const r of address) {
-        buf.push(r.address);
-      }
-      if (buf.length === 0) {
-        buf.push(s);
-      }
-      ips.resolve(buf);
-    }
-  );
-  return ips;
-}
-
-// node_modules/@nats-io/transport-node/lib/esm/connect.js
-function connect(opts = {}) {
-  if (hasWsProtocol(opts)) {
-    return Promise.reject(errors.InvalidArgumentError.format(`servers`, `node client doesn't support websockets, use the 'wsconnect' function instead`));
-  }
-  setTransportFactory({
-    factory: () => {
-      return new NodeTransport();
-    },
-    dnsResolveFn: nodeResolveHost
-  });
-  return NatsConnectionImpl.connect(opts);
-}
-
 // node_modules/@nats-io/jetstream/lib/esm/types.js
 function isOrderedPushConsumerOptions(v) {
   if (v && typeof v === "object") {
@@ -18997,6 +18528,661 @@ var BatchPublisherImpl = class {
   }
 };
 
+// src/nats/failures.mjs
+var CREDENTIAL_JUDGED = /* @__PURE__ */ new Set(["authorization violation", "account authentication expired", "user authentication expired", "user authentication revoked"]);
+var NO_TLS_OFFERED = "server does not support 'tls'";
+var MADE_WRONGLY = [TypeError, RangeError, ReferenceError, InvalidArgumentError, InvalidOperationError, InvalidSubjectError];
+var CLOSED_UNDER_A_REQUEST = "connection closed";
+var UnreadableAnswer = class extends BoardRefusal {
+  constructor(answer, why) {
+    super("bad-record", `the board's stream holds a message whose headers cannot be read: ${why}`);
+    this.answer = answer;
+  }
+};
+var STOPS = /* @__PURE__ */ new WeakSet();
+function stopOfTheRun(reason) {
+  STOPS.add(reason);
+  return reason;
+}
+var RAISED = /* @__PURE__ */ new WeakSet();
+var ANSWERS = /* @__PURE__ */ new WeakSet();
+function raisedByACall(error) {
+  return MADE_WRONGLY.some((kind) => error instanceof kind) ? error : raisedByTheConnection(error);
+}
+function raisedByTheConnection(error) {
+  const raised = error instanceof Error ? error : new ConnectionError(String(error), { cause: error });
+  RAISED.add(raised);
+  return raised;
+}
+async function connecting(server, connect2) {
+  try {
+    return notingWhatItRaises(await connect2());
+  } catch (error) {
+    throw asRefusal2(raisedByACall(error), server);
+  }
+}
+function notingWhatItRaises(nc) {
+  const noting = (call) => {
+    let result;
+    try {
+      result = call();
+    } catch (error) {
+      throw raisedByACall(error);
+    }
+    if (typeof result?.then !== "function") return result;
+    return result.then((value) => value, (error) => {
+      throw raisedByACall(error);
+    });
+  };
+  return new Proxy(nc, {
+    get: (target, name) => {
+      const value = Reflect.get(target, name, target);
+      return typeof value === "function" ? (...args) => noting(() => value.apply(target, args)) : value;
+    }
+  });
+}
+function closingOf(nc, server) {
+  const closing = new AbortController();
+  nc.closed().then((error) => closing.abort(asRefusal2(raisedByTheConnection(error ?? new ClosedConnectionError()), server)));
+  return closing.signal;
+}
+function whileOpenOn(nc, closing, server) {
+  return async (work) => {
+    const closed = Promise.withResolvers();
+    const leave = onceAborted(closing, closed.reject);
+    try {
+      return await Promise.race([work, closed.promise]);
+    } catch (error) {
+      if (saysOnlyThatItClosed(error) || nc.isClosed() && isTimedOut(error)) await closed.promise;
+      throw asRefusal2(error, server);
+    } finally {
+      leave();
+    }
+  };
+}
+function clockWhileOpen(closing, clock, stop) {
+  return {
+    now: clock.now,
+    sleep: async (ms, { signal } = {}) => {
+      const ending = new AbortController();
+      const leaveClosing = onceAborted(closing, () => ending.abort(new ClosedConnectionError()));
+      const leaveSignal = onceAborted(signal, (reason) => ending.abort(reason));
+      const leaveStop = onceAborted(stop, (reason) => ending.abort(reason));
+      try {
+        await clock.sleep(ms, { signal: ending.signal });
+      } catch (error) {
+        throw stop?.aborted === true && ending.signal.reason === stop.reason ? stopOfTheRun(stop.reason) : error;
+      } finally {
+        leaveClosing();
+        leaveSignal();
+        leaveStop();
+      }
+    }
+  };
+}
+function onceAborted(signal, react) {
+  const aborted = () => react(signal.reason);
+  if (signal?.aborted) aborted();
+  else signal?.addEventListener("abort", aborted, { once: true });
+  return () => signal?.removeEventListener("abort", aborted);
+}
+function saysOnlyThatItClosed(error) {
+  return withItsCauses(error).some((one) => one instanceof ClosedConnectionError || one instanceof RequestError && one.message === CLOSED_UNDER_A_REQUEST);
+}
+function isTimedOut(error) {
+  return withItsCauses(error).some((one) => one instanceof TimeoutError);
+}
+function isAnswered2(refusal) {
+  return ANSWERS.has(refusal);
+}
+function answered(refusal) {
+  ANSWERS.add(refusal);
+  return refusal;
+}
+function isOfTheBoard(error) {
+  if (error instanceof UnreadableAnswer) return false;
+  if (error instanceof BoardRefusal || STOPS.has(error)) return true;
+  return withItsCauses(error).some((one) => one instanceof PermissionViolationError || one instanceof JetStreamApiError || one instanceof JetStreamError || RAISED.has(one));
+}
+function asRefusal2(error, server) {
+  if (error instanceof BoardRefusal || STOPS.has(error) || !isOfTheBoard(error)) return error;
+  const causes = withItsCauses(error);
+  if (requestNotPermitted(error) !== void 0) return answered(new BoardRefusal("not-granted", "the board's server refused a request its credential does not permit; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
+  if (causes.some((one) => one instanceof JetStreamApiError || one instanceof JetStreamError)) return answered(new BoardRefusal("board-failed", error.message));
+  if (causes.some((one) => CREDENTIAL_JUDGED.has(one.message.toLowerCase()))) return new BoardRefusal("not-granted", `the board's server refused the credential: ${error.message}`);
+  const reached = causes.some((one) => one.message === NO_TLS_OFFERED) ? "reached encrypted" : "reached";
+  return new BoardRefusal("no-board", `the NATS board at ${server} cannot be ${reached}: ${error.message}`);
+}
+function requestNotPermitted(error) {
+  return withItsCauses(error).find((one) => one instanceof PermissionViolationError);
+}
+function withItsCauses(error) {
+  const causes = [];
+  for (let one = error; one instanceof Error && !causes.includes(one); one = one.cause) causes.push(one);
+  return causes;
+}
+
+// src/nats/asking-again.mjs
+function isUnansweredInTime(error) {
+  return error instanceof TimeoutError || error?.cause instanceof TimeoutError;
+}
+var NeverAnswered = class extends BoardRefusal {
+  constructor(within) {
+    super("no-board", `the board's server has left a request unanswered for ${within} milliseconds, over a connection that is open`);
+  }
+};
+async function askedAgain(nc, work, { unanswered = () => {
+}, signal, clock, within = Infinity } = {}) {
+  const until = within === Infinity ? Infinity : clock.now() + within;
+  for (; ; ) {
+    try {
+      return await unlessStopped(work, signal);
+    } catch (error) {
+      if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
+      if (signal?.aborted) throw stopOfTheRun(signal.reason);
+      if (until !== Infinity && clock.now() >= until) throw new NeverAnswered(within);
+      unanswered();
+    }
+  }
+}
+async function unlessStopped(work, signal) {
+  if (signal === void 0 || signal.aborted) return work();
+  const stopped = Promise.withResolvers();
+  const leave = onceAborted(signal, (reason) => stopped.reject(stopOfTheRun(reason)));
+  try {
+    return await Promise.race([work(), stopped.promise]);
+  } finally {
+    leave();
+  }
+}
+function isConditional(options) {
+  const names = options?.headers?.keys?.() ?? [];
+  return names.some((name) => /^Nats-Expected-/i.test(name));
+}
+function reasking(nc, how) {
+  const request = (subject, data, options) => isConditional(options) ? nc.request(subject, data, options) : askedAgain(nc, () => nc.request(subject, data, options), how);
+  return requestingBy(nc, request);
+}
+function requestingBy(nc, request) {
+  return withCalls(nc, { request });
+}
+function withCalls(nc, calls) {
+  return new Proxy(nc, {
+    get: (target, name) => {
+      if (Object.hasOwn(calls, name)) return calls[name];
+      const value = Reflect.get(target, name, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    }
+  });
+}
+
+// node_modules/@nats-io/transport-node/lib/esm/node_transport.js
+import { createConnection, isIP as isIP2 } from "node:net";
+import { connect as tlsConnect, TLSSocket } from "node:tls";
+import { resolve } from "node:path";
+import { existsSync, readFile as readFile4 } from "node:fs";
+import dns from "node:dns";
+
+// node_modules/@nats-io/transport-node/lib/esm/version.js
+var version3 = "3.5.0";
+
+// node_modules/@nats-io/transport-node/lib/esm/node_transport.js
+var VERSION2 = version3;
+var LANG2 = "nats.js";
+var NodeTransport = class {
+  socket;
+  version;
+  lang;
+  yields = [];
+  signal = deferred();
+  closedNotification = deferred();
+  options;
+  connected = false;
+  tlsName = "";
+  hostname = "";
+  done = false;
+  closeError;
+  stale;
+  // socket of a dial or tls handshake in progress
+  pending;
+  infoLine;
+  tlsUpgraded = false;
+  constructor() {
+    this.lang = LANG2;
+    this.version = VERSION2;
+  }
+  async connect(hp, options) {
+    this.tlsName = hp.tlsName;
+    this.hostname = hp.hostname;
+    this.options = options;
+    const { tls } = this.options;
+    const handshakeFirst = tls?.handshakeFirst === true;
+    try {
+      if (handshakeFirst === true) {
+        this.socket = await this.tlsFirst(hp);
+      } else {
+        this.socket = await this.dial(hp);
+      }
+      this.checkAbandoned();
+      const info = await this.peekInfo();
+      this.checkAbandoned();
+      checkOptions(info, options);
+      const { tls_required, tls_available: tlsAvailable } = info;
+      if (options.tls === null && !!tls_required) {
+        throw new errors.ConnectionError("client disabled tls ('tls: null'), but server requires tls");
+      }
+      const tlsRequired = !!tls_required || !!options.tls;
+      const desired = tlsAvailable === true && options.tls !== null;
+      if (!handshakeFirst && (tlsRequired || desired)) {
+        const read2 = DataBuffer.concat(...this.yields);
+        const dropped = read2.subarray(this.infoLine?.length ?? read2.length);
+        this.yields = this.infoLine ? [this.infoLine] : [];
+        this.tlsUpgraded = true;
+        try {
+          this.socket = await this.startTLS();
+        } catch (err) {
+          throw tlsUpgradeError(err, dropped);
+        }
+      }
+      this.checkAbandoned();
+      if (tlsRequired && this.socket.encrypted !== true) {
+        throw errors.InvalidArgumentError.format("tls", "is not available on this server");
+      }
+      this.pending = void 0;
+      this.connected = true;
+      this.setupHandlers();
+      this.signal.resolve();
+      return Promise.resolve();
+    } catch (ex) {
+      let err = ex;
+      if (!err) {
+        err = new errors.ConnectionError("error connecting - node provided an undefined error");
+      }
+      const { code } = err;
+      const perr = code === "ECONNREFUSED" ? new errors.ConnectionError("connection refused", { cause: err }) : err;
+      this.pending?.destroy();
+      this.socket?.destroy();
+      throw perr;
+    }
+  }
+  // the protocol may have closed or discarded the transport while
+  // the connect was in progress - stop the connect
+  checkAbandoned() {
+    if (this.done) {
+      throw new errors.ConnectionError("connection closed");
+    }
+  }
+  dial(hp) {
+    const d = deferred();
+    let dialError2;
+    const socket = createConnection(hp.port, hp.hostname, () => {
+      d.resolve(socket);
+      socket.removeAllListeners();
+    });
+    this.pending = socket;
+    socket.on("error", (err) => {
+      dialError2 = err;
+    });
+    socket.on("close", () => {
+      socket.removeAllListeners();
+      d.reject(dialError2);
+    });
+    socket.setNoDelay(true);
+    return d;
+  }
+  get isClosed() {
+    return this.done;
+  }
+  close(err) {
+    return this._closed(err, false);
+  }
+  peekInfo() {
+    const d = deferred();
+    let peekError;
+    this.socket.on("data", (frame) => {
+      this.yields.push(frame);
+      const t = DataBuffer.concat(...this.yields);
+      const pm = extractProtocolMessage(t);
+      if (pm !== "") {
+        try {
+          const m = INFO.exec(pm);
+          if (!m) {
+            throw new Error("unexpected response from server");
+          }
+          const info = JSON.parse(m[1]);
+          this.infoLine = t.subarray(0, protoLen(t));
+          d.resolve(info);
+        } catch (err) {
+          d.reject(err);
+        } finally {
+          this.socket.removeAllListeners();
+        }
+      }
+    });
+    this.socket.on("error", (err) => {
+      peekError = err;
+    });
+    this.socket.on("close", () => {
+      this.socket.removeAllListeners();
+      d.reject(peekError);
+    });
+    return d;
+  }
+  loadFile(fn) {
+    if (!fn) {
+      return Promise.resolve();
+    }
+    const d = deferred();
+    try {
+      fn = resolve(fn);
+      if (!existsSync(fn)) {
+        d.reject(new Error(`${fn} doesn't exist`));
+      }
+      readFile4(fn, (err, data) => {
+        if (err) {
+          return d.reject(err);
+        }
+        d.resolve(data);
+      });
+    } catch (err) {
+      d.reject(err);
+    }
+    return d;
+  }
+  async loadClientCerts() {
+    const tlsOpts = {};
+    const { certFile, cert, caFile, ca, keyFile, key } = this.options.tls;
+    try {
+      if (certFile) {
+        const data = await this.loadFile(certFile);
+        if (data) {
+          tlsOpts.cert = data;
+        }
+      } else if (cert) {
+        tlsOpts.cert = cert;
+      }
+      if (keyFile) {
+        const data = await this.loadFile(keyFile);
+        if (data) {
+          tlsOpts.key = data;
+        }
+      } else if (key) {
+        tlsOpts.key = key;
+      }
+      if (caFile) {
+        const data = await this.loadFile(caFile);
+        if (data) {
+          tlsOpts.ca = [data];
+        }
+      } else if (ca) {
+        tlsOpts.ca = ca;
+      }
+      return Promise.resolve(tlsOpts);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
+  async tlsFirst(hp) {
+    let tlsError;
+    let tlsOpts = {
+      servername: stripTrailingDot(this.tlsName),
+      rejectUnauthorized: true
+    };
+    if (this.socket) {
+      tlsOpts.socket = this.socket;
+    }
+    if (this.options.tls && typeof this.options.tls === "object") {
+      try {
+        const certOpts = await this.loadClientCerts() || {};
+        tlsOpts = extend(tlsOpts, this.options.tls, certOpts);
+      } catch (err) {
+        return Promise.reject(new errors.ConnectionError(err.message, { cause: err }));
+      }
+    }
+    const d = deferred();
+    try {
+      const tlsSocket = tlsConnect(hp.port, hp.hostname, tlsOpts, () => {
+        tlsSocket.removeAllListeners();
+        d.resolve(tlsSocket);
+      });
+      this.pending = tlsSocket;
+      tlsSocket.on("error", (err) => {
+        tlsError = err;
+      });
+      tlsSocket.on("secureConnect", () => {
+        if (tlsOpts.rejectUnauthorized === false) {
+          return;
+        }
+        if (!tlsSocket.authorized) {
+          throw tlsSocket.authorizationError;
+        }
+      });
+      tlsSocket.on("close", () => {
+        d.reject(tlsError);
+        tlsSocket.removeAllListeners();
+      });
+      tlsSocket.setNoDelay(true);
+    } catch (err) {
+      d.reject(new errors.ConnectionError(err.message, { cause: err }));
+    }
+    return d;
+  }
+  async startTLS() {
+    let tlsError;
+    const host = stripTrailingDot(this.tlsName || this.hostname);
+    let tlsOpts = {
+      socket: this.socket,
+      host,
+      rejectUnauthorized: true
+    };
+    if (host && !isIP2(host)) {
+      tlsOpts.servername = host;
+    }
+    let socketError;
+    this.socket.on("error", (err) => {
+      socketError = err;
+    });
+    if (this.options.tls && typeof this.options.tls === "object") {
+      try {
+        const certOpts = await this.loadClientCerts() || {};
+        tlsOpts = extend(tlsOpts, this.options.tls, certOpts);
+      } catch (err) {
+        return Promise.reject(new errors.ConnectionError(err.message, {
+          cause: err
+        }));
+      }
+    }
+    if (socketError || this.socket.destroyed) {
+      return Promise.reject(new errors.ConnectionError(socketError?.message ?? "connection closed", { cause: socketError }));
+    }
+    const d = deferred();
+    try {
+      const tlsSocket = tlsConnect(tlsOpts, () => {
+        tlsSocket.removeAllListeners();
+        d.resolve(tlsSocket);
+      });
+      this.pending = tlsSocket;
+      tlsSocket.on("error", (err) => {
+        tlsError = err;
+      });
+      tlsSocket.on("secureConnect", () => {
+        if (tlsOpts.rejectUnauthorized === false) {
+          return;
+        }
+        if (!tlsSocket.authorized) {
+          throw tlsSocket.authorizationError;
+        }
+      });
+      tlsSocket.on("close", () => {
+        d.reject(tlsError);
+        tlsSocket.removeAllListeners();
+      });
+    } catch (err) {
+      d.reject(new errors.ConnectionError(err.message, { cause: err }));
+    }
+    return d;
+  }
+  setupHandlers() {
+    let connError;
+    this.socket.on("data", (frame) => {
+      this.yields.push(frame);
+      return this.signal.resolve();
+    });
+    this.socket.on("error", (err) => {
+      connError = err;
+    });
+    this.socket.on("end", () => {
+      if (this.socket?.destroyed) {
+        return;
+      }
+      this.socket?.write(new Uint8Array(0), () => {
+        this.socket?.end();
+      });
+    });
+    this.socket.on("close", () => {
+      this._closed(connError, false);
+    });
+  }
+  [Symbol.asyncIterator]() {
+    return this.iterate();
+  }
+  async *iterate() {
+    while (true) {
+      if (this.yields.length === 0) {
+        await this.signal;
+      }
+      const yields = this.yields;
+      this.yields = [];
+      for (let i = 0; i < yields.length; i++) {
+        debugFrame(this.options, ">", yields[i]);
+        yield yields[i];
+      }
+      if (this.done) {
+        break;
+      } else if (this.yields.length === 0) {
+        yields.length = 0;
+        this.yields = yields;
+        this.signal = deferred();
+      }
+    }
+  }
+  discard() {
+    this.done = true;
+    this.pending?.destroy();
+    if (this.socket) {
+      try {
+        this.socket.removeAllListeners();
+        this.socket.destroy();
+      } catch {
+      }
+    }
+  }
+  disconnect() {
+    this._closed(void 0, true).then().catch();
+  }
+  isEncrypted() {
+    return this.socket instanceof TLSSocket;
+  }
+  _send(frame) {
+    if (this.isClosed || this.socket === void 0) {
+      return Promise.resolve();
+    }
+    debugFrame(this.options, "<", frame);
+    const d = deferred();
+    try {
+      this.socket.write(frame, (err) => {
+        if (err) {
+          debugFrame(this.options, "<", frame, err);
+          return d.reject(err);
+        }
+        return d.resolve();
+      });
+    } catch (err) {
+      debugFrame(this.options, "<", frame, err);
+      d.reject(err);
+    }
+    return d;
+  }
+  send(frame) {
+    const p = this._send(frame);
+    p.catch((_err) => {
+    });
+  }
+  async _closed(err, internal = true) {
+    if (!this.connected) {
+      this.done = true;
+      this.pending?.destroy();
+      this.socket?.destroy();
+      return;
+    }
+    if (this.done) {
+      this.socket?.destroy();
+      return;
+    }
+    this.closeError = err;
+    if (!err && this.socket && !internal && !this.stale) {
+      try {
+        await this._send(new TextEncoder().encode(""));
+      } catch (err2) {
+        if (this.options.debug === true) {
+          console.log("transport close terminated with an error", err2);
+        }
+      }
+    }
+    try {
+      if (this.socket) {
+        this.socket.removeAllListeners();
+        this.socket?.destroy();
+        this.socket = void 0;
+      }
+    } catch (err2) {
+      console.log(err2);
+    }
+    this.done = true;
+    this.closedNotification.resolve(this.closeError);
+  }
+  closed() {
+    return this.closedNotification;
+  }
+};
+function nodeResolveHost(s) {
+  const ips = deferred();
+  dns.lookup(
+    s,
+    { all: true },
+    //@ts-ignore: callback changes shape when all is true
+    (err, address) => {
+      if (err) {
+        ips.reject(err);
+        return;
+      }
+      const buf = [];
+      for (const r of address) {
+        buf.push(r.address);
+      }
+      if (buf.length === 0) {
+        buf.push(s);
+      }
+      ips.resolve(buf);
+    }
+  );
+  return ips;
+}
+
+// node_modules/@nats-io/transport-node/lib/esm/connect.js
+function connect(opts = {}) {
+  if (hasWsProtocol(opts)) {
+    return Promise.reject(errors.InvalidArgumentError.format(`servers`, `node client doesn't support websockets, use the 'wsconnect' function instead`));
+  }
+  setTransportFactory({
+    factory: () => {
+      return new NodeTransport();
+    },
+    dnsResolveFn: nodeResolveHost
+  });
+  return NatsConnectionImpl.connect(opts);
+}
+
 // node_modules/@nats-io/kv/lib/esm/types.js
 var KvWatchInclude = {
   /**
@@ -19945,190 +20131,6 @@ var KvJsMsgEntryImpl = class {
   }
 };
 
-// src/nats/failures.mjs
-var CREDENTIAL_JUDGED = /* @__PURE__ */ new Set(["authorization violation", "account authentication expired", "user authentication expired", "user authentication revoked"]);
-var NO_TLS_OFFERED = "server does not support 'tls'";
-var MADE_WRONGLY = [TypeError, RangeError, ReferenceError, InvalidArgumentError, InvalidOperationError, InvalidSubjectError];
-var CLOSED_UNDER_A_REQUEST = "connection closed";
-var UnreadableAnswer = class extends BoardRefusal {
-  constructor(answer, why) {
-    super("bad-record", `the board's stream holds a message whose headers cannot be read: ${why}`);
-    this.answer = answer;
-  }
-};
-var STOPS = /* @__PURE__ */ new WeakSet();
-function stopOfTheRun(reason) {
-  STOPS.add(reason);
-  return reason;
-}
-var RAISED = /* @__PURE__ */ new WeakSet();
-var ANSWERS = /* @__PURE__ */ new WeakSet();
-function raisedByACall(error) {
-  return MADE_WRONGLY.some((kind) => error instanceof kind) ? error : raisedByTheConnection(error);
-}
-function raisedByTheConnection(error) {
-  const raised = error instanceof Error ? error : new ConnectionError(String(error), { cause: error });
-  RAISED.add(raised);
-  return raised;
-}
-async function connecting(server, connect2) {
-  try {
-    return notingWhatItRaises(await connect2());
-  } catch (error) {
-    throw asRefusal2(raisedByACall(error), server);
-  }
-}
-function notingWhatItRaises(nc) {
-  const noting = (call) => {
-    let result;
-    try {
-      result = call();
-    } catch (error) {
-      throw raisedByACall(error);
-    }
-    if (typeof result?.then !== "function") return result;
-    return result.then((value) => value, (error) => {
-      throw raisedByACall(error);
-    });
-  };
-  return new Proxy(nc, {
-    get: (target, name) => {
-      const value = Reflect.get(target, name, target);
-      return typeof value === "function" ? (...args) => noting(() => value.apply(target, args)) : value;
-    }
-  });
-}
-function closingOf(nc, server) {
-  const closing = new AbortController();
-  nc.closed().then((error) => closing.abort(asRefusal2(raisedByTheConnection(error ?? new ClosedConnectionError()), server)));
-  return closing.signal;
-}
-function whileOpenOn(nc, closing, server) {
-  return async (work) => {
-    const closed = Promise.withResolvers();
-    const leave = onceAborted(closing, closed.reject);
-    try {
-      return await Promise.race([work, closed.promise]);
-    } catch (error) {
-      if (saysOnlyThatItClosed(error) || nc.isClosed() && isTimedOut(error)) await closed.promise;
-      throw asRefusal2(error, server);
-    } finally {
-      leave();
-    }
-  };
-}
-function clockWhileOpen(closing, clock) {
-  return {
-    now: clock.now,
-    sleep: async (ms, { signal } = {}) => {
-      const ending = new AbortController();
-      const leaveClosing = onceAborted(closing, () => ending.abort(new ClosedConnectionError()));
-      const leaveSignal = onceAborted(signal, (reason) => ending.abort(reason));
-      try {
-        await clock.sleep(ms, { signal: ending.signal });
-      } finally {
-        leaveClosing();
-        leaveSignal();
-      }
-    }
-  };
-}
-function onceAborted(signal, react) {
-  const aborted = () => react(signal.reason);
-  if (signal?.aborted) aborted();
-  else signal?.addEventListener("abort", aborted, { once: true });
-  return () => signal?.removeEventListener("abort", aborted);
-}
-function saysOnlyThatItClosed(error) {
-  return withItsCauses(error).some((one) => one instanceof ClosedConnectionError || one instanceof RequestError && one.message === CLOSED_UNDER_A_REQUEST);
-}
-function isTimedOut(error) {
-  return withItsCauses(error).some((one) => one instanceof TimeoutError);
-}
-function isAnswered2(refusal) {
-  return ANSWERS.has(refusal);
-}
-function answered(refusal) {
-  ANSWERS.add(refusal);
-  return refusal;
-}
-function isOfTheBoard(error) {
-  if (error instanceof UnreadableAnswer) return false;
-  if (error instanceof BoardRefusal || STOPS.has(error)) return true;
-  return withItsCauses(error).some((one) => one instanceof PermissionViolationError || one instanceof JetStreamApiError || one instanceof JetStreamError || RAISED.has(one));
-}
-function asRefusal2(error, server) {
-  if (error instanceof BoardRefusal || STOPS.has(error) || !isOfTheBoard(error)) return error;
-  const causes = withItsCauses(error);
-  if (requestNotPermitted(error) !== void 0) return answered(new BoardRefusal("not-granted", "the board's server refused a request its credential does not permit; a member's credential holds the permissions of the grants and the board it was issued under, so the installation issues it again with `board issue`"));
-  if (causes.some((one) => one instanceof JetStreamApiError || one instanceof JetStreamError)) return answered(new BoardRefusal("board-failed", error.message));
-  if (causes.some((one) => CREDENTIAL_JUDGED.has(one.message.toLowerCase()))) return new BoardRefusal("not-granted", `the board's server refused the credential: ${error.message}`);
-  const reached = causes.some((one) => one.message === NO_TLS_OFFERED) ? "reached encrypted" : "reached";
-  return new BoardRefusal("no-board", `the NATS board at ${server} cannot be ${reached}: ${error.message}`);
-}
-function requestNotPermitted(error) {
-  return withItsCauses(error).find((one) => one instanceof PermissionViolationError);
-}
-function withItsCauses(error) {
-  const causes = [];
-  for (let one = error; one instanceof Error && !causes.includes(one); one = one.cause) causes.push(one);
-  return causes;
-}
-
-// src/nats/asking-again.mjs
-function isUnansweredInTime(error) {
-  return error instanceof TimeoutError || error?.cause instanceof TimeoutError;
-}
-var NeverAnswered = class extends BoardRefusal {
-  constructor(within) {
-    super("no-board", `the board's server has left a request unanswered for ${within} milliseconds, over a connection that is open`);
-  }
-};
-async function askedAgain(nc, work, { unanswered = () => {
-}, signal, clock, within = Infinity } = {}) {
-  const until = within === Infinity ? Infinity : clock.now() + within;
-  for (; ; ) {
-    try {
-      return await unlessStopped(work, signal);
-    } catch (error) {
-      if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
-      if (signal?.aborted) throw stopOfTheRun(signal.reason);
-      if (until !== Infinity && clock.now() >= until) throw new NeverAnswered(within);
-      unanswered();
-    }
-  }
-}
-async function unlessStopped(work, signal) {
-  if (signal === void 0 || signal.aborted) return work();
-  const stopped = Promise.withResolvers();
-  const leave = onceAborted(signal, (reason) => stopped.reject(stopOfTheRun(reason)));
-  try {
-    return await Promise.race([work(), stopped.promise]);
-  } finally {
-    leave();
-  }
-}
-function isConditional(options) {
-  const names = options?.headers?.keys?.() ?? [];
-  return names.some((name) => /^Nats-Expected-/i.test(name));
-}
-function reasking(nc, how) {
-  const request = (subject, data, options) => isConditional(options) ? nc.request(subject, data, options) : askedAgain(nc, () => nc.request(subject, data, options), how);
-  return requestingBy(nc, request);
-}
-function requestingBy(nc, request) {
-  return withCalls(nc, { request });
-}
-function withCalls(nc, calls) {
-  return new Proxy(nc, {
-    get: (target, name) => {
-      if (Object.hasOwn(calls, name)) return calls[name];
-      const value = Reflect.get(target, name, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    }
-  });
-}
-
 // src/nats/layout.mjs
 var STREAM = "BOARD";
 var REQUESTS2 = "REQUESTS";
@@ -20380,13 +20382,31 @@ async function publishedAndFlushed(nc, subject, payload) {
   await nc.flush();
 }
 
+// src/nats/letting-go.mjs
+function lettingGoBy({ clock, requestWait, signal }, closing) {
+  let until;
+  onceAborted(closing, onceAborted(signal, () => {
+    until = clock.now() + requestWait;
+  }));
+  return async (work) => {
+    if (until === void 0) return work;
+    const over = new AbortController();
+    try {
+      return await Promise.race([work, clock.sleep(Math.max(0, until - clock.now()), { signal: over.signal })]);
+    } finally {
+      over.abort();
+    }
+  };
+}
+
 // src/nats/stream-views.mjs
 var LAPSE_MS = 5e3;
 var CONSUMER_EXISTS = 10148;
 var CATCH_UP_POLL_MS = 10;
 var VIEW_RETRY_MS = 50;
 var SIZE = "Nats-Msg-Size";
-async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter, { deliverPolicy, startSeq, headersOnly = false, onMessage, deadline: deadline2 }) {
+async function delivering({ nc, jsm, inboxPrefix, views, clock, run: run2 = NOT_STOPPED }, stream, filter, { deliverPolicy, startSeq, headersOnly = false, onMessage, deadline: deadline2 }) {
+  refuseOnceStopped(run2);
   const inbox3 = createInbox(inboxPrefix);
   let received2 = 0;
   const subscription = nc.subscribe(inbox3, {
@@ -20396,32 +20416,58 @@ async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter
       onMessage(message);
     }
   });
+  const config = { ...filteredBy(filter), deliver_subject: inbox3, ack_policy: "none", deliver_policy: deliverPolicy, ...startSeq === void 0 ? {} : { opt_start_seq: startSeq }, ...headersOnly ? { headers_only: true } : {}, inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 };
+  const letGo = run2.hold();
+  const removed = (by, name2) => by.consumers.delete(stream, name2).catch(() => {
+  });
+  const made = async (by, free) => by.consumers.add(stream, { ...config, name: free });
+  let unanswered;
   let name;
   try {
-    name = await createdOnAFreeName(jsm, stream, views(), { ...filteredBy(filter), deliver_subject: inbox3, ack_policy: "none", deliver_policy: deliverPolicy, ...startSeq === void 0 ? {} : { opt_start_seq: startSeq }, ...headersOnly ? { headers_only: true } : {}, inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline: deadline2 });
+    name = await createdOnAFreeName(views(), async (free) => {
+      unanswered = free;
+      try {
+        await made(jsm, free);
+      } catch (error) {
+        if (isHeld2(error)) unanswered = void 0;
+        throw error;
+      }
+    }, { clock, deadline: deadline2 });
   } finally {
-    if (name === void 0) subscription.unsubscribe();
+    if (name === void 0) {
+      subscription.unsubscribe();
+      if (run2.signal?.aborted && unanswered !== void 0) made(run2.jsm, unanswered).then(() => removed(run2.jsm, unanswered)).catch(() => {
+      }).finally(letGo);
+      else letGo();
+    }
   }
   if (name === void 0) return void 0;
   return {
     caughtUp: (enough) => caughtUp(jsm, stream, name, () => received2, { clock, enough }),
     stop: async () => {
       subscription.unsubscribe();
-      await jsm.consumers.delete(stream, name).catch(() => {
-      });
+      if (!run2.signal?.aborted) await removed(jsm, name);
+      if (run2.signal?.aborted) removed(run2.jsm, name).finally(letGo);
+      else letGo();
+      refuseOnceStopped(run2);
     }
   };
 }
+function refuseOnceStopped({ signal }) {
+  if (signal?.aborted) throw stopOfTheRun(signal.reason);
+}
+var NOT_STOPPED = Object.freeze({ signal: void 0, hold: () => () => {
+} });
 function filteredBy(filter) {
   return Array.isArray(filter) ? { filter_subjects: filter } : { filter_subject: filter };
 }
-async function createdOnAFreeName(jsm, stream, names, config, { clock, deadline: deadline2 }) {
+async function createdOnAFreeName(names, make, { clock, deadline: deadline2 }) {
   for (; ; ) {
     const start = Math.floor(Math.random() * names.length);
     for (let offset = 0; offset < names.length; offset += 1) {
       const name = names[(start + offset) % names.length];
       try {
-        await jsm.consumers.add(stream, { ...config, name });
+        await make(name);
         return name;
       } catch (error) {
         if (!isHeld2(error)) throw error;
@@ -20523,10 +20569,22 @@ function isWrongLastSequence(error) {
 }
 
 // src/nats/board-client.mjs
-async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid2.next()}`] }, { clock: given4, requestWait, leases, signal }) {
+async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid2.next()}`] }, timing) {
+  const { clock: given4, requestWait, leases, signal } = timing;
   const closing = closingOf(nc, server);
   const whileOpen = whileOpenOn(nc, closing, server);
-  const clock = clockWhileOpen(closing, given4);
+  const clock = clockWhileOpen(closing, given4, signal);
+  const requestClock = clockWhileOpen(closing, given4);
+  const lettingGo = lettingGoBy(timing, closing);
+  const viewsHeld = /* @__PURE__ */ new Set();
+  const hold = () => {
+    const { promise, resolve: resolve2 } = Promise.withResolvers();
+    viewsHeld.add(promise);
+    return () => {
+      viewsHeld.delete(promise);
+      resolve2();
+    };
+  };
   const askedFor = { clock: given4, within: leases.connection, signal };
   const asking = reasking(nc, askedFor);
   const js = jetstream(asking, { timeout: requestWait });
@@ -20534,6 +20592,7 @@ async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid
   const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: requestWait });
   const askingOnce = await jetstreamManager(nc, { checkAPI: false, timeout: requestWait });
   const kvm = new Kvm(js);
+  const viewing = { nc, jsm, inboxPrefix, views, clock, run: { signal, hold, jsm: askingOnce } };
   const buckets = {};
   const bucket = async (name) => buckets[name] ??= await kvm.open(name, { allow_direct: bucketOptions()[name].allow_direct });
   return {
@@ -20543,8 +20602,8 @@ async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid
     get: (stream, subject) => lastOn(jsm, stream, subject),
     first: (stream, filter, seq = 1) => firstFrom(jsm, stream, filter, seq),
     last: (stream, filter) => lastOf(jsm, stream, filter),
-    list: (stream, filter, options) => listing({ nc, jsm, inboxPrefix, views, clock }, stream, filter, options),
-    follow: (stream, filter, onEntry, deadline2, options) => following({ nc, jsm, inboxPrefix, views, clock }, stream, filter, onEntry, deadline2, options),
+    list: (stream, filter, options) => listing(viewing, stream, filter, options),
+    follow: (stream, filter, onEntry, deadline2, options) => following(viewing, stream, filter, onEntry, deadline2, options),
     /**
      * Writes to a subject that takes one message; resolves to undefined where it holds one already.
      * `unanswered()` is called for each ask the server leaves unanswered in time, which may have
@@ -20572,8 +20631,8 @@ async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid
         throw error;
       }
     },
-    page: (stream, filter, page) => askedAgain(nc, () => pageFrom(nc, stream, filter, page, { clock, within: requestWait }), askedFor),
-    lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(nc, stream, filter, { clock, within: requestWait }), askedFor),
+    page: (stream, filter, page) => askedAgain(nc, () => pageFrom(nc, stream, filter, page, { clock: requestClock, within: requestWait }), askedFor),
+    lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(nc, stream, filter, { clock: requestClock, within: requestWait }), askedFor),
     batch: (messages) => atomicBatch(nc, messages, { readLast: (subject) => lastOn(jsm, STREAM, subject), requestWait, signal }),
     stateConsumer: (stream, config) => stateConsumer(askingOnce, stream, config),
     pullOne: (stream, consumer, wait2) => pullOne(nc, stream, consumer, wait2, requestWait),
@@ -20582,7 +20641,10 @@ async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid
     acknowledge: (reply) => whileOpen(publishedAndFlushed(nc, reply, "+ACK")),
     removeKey: async (name, key) => (await bucket(name)).purge(key, { ttl: MARKER_TTL }),
     isClosed: () => nc.isClosed(),
-    close: () => nc.close()
+    close: async () => {
+      if (signal?.aborted) await lettingGo(Promise.all(viewsHeld));
+      await nc.close();
+    }
   };
 }
 
@@ -21029,11 +21091,13 @@ function reconnecting(connect2, where, { signal } = {}) {
   let made;
   let current;
   let closed = false;
-  const open8 = () => {
-    if (closed) return Promise.reject(new BoardRefusal("no-board", `the connection to ${where} was closed by its process`));
+  const isOpen = () => {
     if (current?.isClosed()) [made, current] = [void 0, void 0];
-    if (current !== void 0) return made;
-    if (signal?.aborted) return Promise.reject(stopOfTheRun(signal.reason));
+    return current !== void 0;
+  };
+  const connected = () => {
+    if (closed) return Promise.reject(new BoardRefusal("no-board", `the connection to ${where} was closed by its process`));
+    if (isOpen()) return made;
     made ??= connect2().then(
       (client) => current = client,
       (error) => {
@@ -21041,12 +21105,17 @@ function reconnecting(connect2, where, { signal } = {}) {
         throw error;
       }
     );
-    return unlessStopped(() => made, signal);
+    return made;
   };
+  const open8 = () => !closed && !isOpen() && signal?.aborted ? Promise.reject(stopOfTheRun(signal.reason)) : unlessStopped(connected, signal);
   return {
     open: open8,
     whileOpen: async (work) => {
       const client = await open8();
+      return client.whileOpen(work(client));
+    },
+    lettingGo: async (work) => {
+      const client = await connected();
       return client.whileOpen(work(client));
     },
     close: async () => {
@@ -22079,7 +22148,7 @@ function* forwardingPass2() {
 // src/nats/forwarding.mjs
 var MOST_RETURNED = 20;
 async function runNatsForwarder(config, { grants, input, watch, emit: emit2, signal, timing }) {
-  const { clock, leases } = timing;
+  const { clock } = timing;
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: "forwarder", permissions: forwarderPermissions() });
   const holder = randomBytes7(8).toString("hex");
   const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server, { signal });
@@ -22090,29 +22159,39 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
   const retirements = publishedKeys(BUCKETS.retired);
   const mostReturned = watch === void 0 ? Infinity : MOST_RETURNED;
   const sayFault = sayingOnce(emit2);
-  const putRecord = () => connection.whileOpen(async (client) => {
-    const records = await client.bucket(BUCKETS.forwarders);
-    await records.put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock.now(), leases.forwarder)));
-  });
+  const record = heldRecordOf(connection, holder, { ...timing, signal });
   const isAnotherRunning = () => connection.whileOpen((client) => hasForwarder(client, clock.now()));
   return runForwarding({
     where: config.server,
     take: async () => {
       await connection.whileOpen((client) => refuseToServeAnotherForm(client.jsm, config.server));
       if (await isAnotherRunning()) throw new BoardRefusal("forwarder-running", "a forwarder already runs for this board; its record in the forwarders bucket is live");
-      await putRecord();
+      await record.put();
     },
     open: async () => {
     },
     pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsNow: () => readGrants(grants), issued, settled, awaited, lists, retirements, mostReturned, sayFault, progressed, stopped }, timing)),
-    renew: putRecord,
+    renew: record.put,
     outlives: isConnectionLost,
-    release: async () => {
-      await connection.whileOpen(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder)).catch(() => {
-      });
-    },
+    release: record.letGo,
     close: () => connection.close()
   }, { watch, emit: emit2, signal, timing });
+}
+function heldRecordOf(connection, holder, timing) {
+  const within = lettingGoBy(timing);
+  let mayBeHeld = false;
+  return {
+    put: () => connection.whileOpen(async (client) => {
+      const records = await client.bucket(BUCKETS.forwarders);
+      mayBeHeld = true;
+      await records.put(holder, serialiseForwarderRecord(forwarderRecord(holder, timing.clock.now(), timing.leases.forwarder)));
+    }),
+    letGo: async () => {
+      if (!mayBeHeld) return;
+      await within(connection.lettingGo(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder))).catch(() => {
+      });
+    }
+  };
 }
 function isConnectionLost(error) {
   return error instanceof BoardRefusal && error.code === "no-board";
@@ -22472,7 +22551,10 @@ var LEAST_PULL_MS = 250;
 var LOOK_PACE_MS = 500;
 function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harnessLives } = {}) {
   const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal });
-  const as = (operation) => (...args) => connection.whileOpen((opened2) => operation(opened2, ...args));
+  const as = (operation) => async (...args) => {
+    if (timing.signal?.aborted) throw stopOfTheRun(timing.signal.reason);
+    return unlessStopped(() => connection.whileOpen((opened2) => operation(opened2, ...args)), timing.signal);
+  };
   const asCaller = (operation) => as((client, caller, ...asked) => {
     requireCaller(client, caller);
     return operation(client, caller, ...asked);

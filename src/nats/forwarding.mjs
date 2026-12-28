@@ -17,6 +17,7 @@ import { listsGiven } from './member-lists.mjs';
 import { publishedKeys } from './published-keys.mjs';
 import { retirementsGiven } from './retirements.mjs';
 import { BUCKETS, REQUEST_NAME_HEADER, REQUESTS } from './layout.mjs';
+import { lettingGoBy } from './letting-go.mjs';
 import { forwarderPermissions, postFiltersUnder } from './permissions.mjs';
 import { isOfTheBoard } from './failures.mjs';
 import { append, recordFor } from './record.mjs';
@@ -64,7 +65,8 @@ const MOST_RETURNED = 20;
  * another build made, or one whose provisioning was cut short, is refused before it serves. Once it
  * serves, nothing the board holds ends it or holds up another member's request: what it cannot read is
  * said (`sayingOnce`), and refuses at most the request whose decision needs it. It removes its record
- * when it stops, over the connection it has; where it has none then, the record lapses by itself.
+ * when it stops, making a connection for that where it has none, so the next forwarder serves at once; where
+ * the server does not answer in time (`lettingGoBy`), the record lapses by itself.
  *
  * @param {{ server: string, issuer: string, ca?: string }} config
  * @param {{ grants: string, input: string, watch?: number, emit: (value: unknown) => void,
@@ -78,7 +80,7 @@ const MOST_RETURNED = 20;
  *   cannot be reached; `bad-record` for a board another build made or whose provisioning did not finish
  */
 export async function runNatsForwarder(config, { grants, input, watch, emit, signal, timing }) {
-  const { clock, leases } = timing;
+  const { clock } = timing;
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: 'forwarder', permissions: forwarderPermissions() });
   const holder = randomBytes(8).toString('hex');
   const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server, { signal });
@@ -89,27 +91,47 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
   const retirements = publishedKeys(BUCKETS.retired);
   const mostReturned = watch === undefined ? Infinity : MOST_RETURNED;
   const sayFault = sayingOnce(emit);
-  const putRecord = () => connection.whileOpen(async (client) => {
-    const records = await client.bucket(BUCKETS.forwarders);
-    await records.put(holder, serialiseForwarderRecord(forwarderRecord(holder, clock.now(), leases.forwarder)));
-  });
+  const record = heldRecordOf(connection, holder, { ...timing, signal });
   const isAnotherRunning = () => connection.whileOpen((client) => hasForwarder(client, clock.now()));
   return runForwarding({
     where: config.server,
     take: async () => {
       await connection.whileOpen((client) => refuseToServeAnotherForm(client.jsm, config.server));
       if (await isAnotherRunning()) throw new BoardRefusal('forwarder-running', 'a forwarder already runs for this board; its record in the forwarders bucket is live');
-      await putRecord();
+      await record.put();
     },
     open: async () => {},
     pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsNow: () => readGrants(grants), issued, settled, awaited, lists, retirements, mostReturned, sayFault, progressed, stopped }, timing)),
-    renew: putRecord,
+    renew: record.put,
     outlives: isConnectionLost,
-    release: async () => {
-      await connection.whileOpen(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder)).catch(() => {});
-    },
+    release: record.letGo,
     close: () => connection.close(),
   }, { watch, emit, signal, timing });
+}
+
+/**
+ * A forwarder's own record in the `forwarders` bucket. `put()` writes it, live for the lease from now. `letGo()`
+ * removes it where a put was ever asked for, whether or not it was answered, since the server may hold it; it
+ * asks nothing where none was, and a failure of it is none of the run's.
+ *
+ * @param {ReturnType<typeof reconnecting>} connection
+ * @param {string} holder the key of the record
+ * @param {import('../timing.mjs').Timing} timing the clock, the lease and the run's stop, which bounds `letGo()`
+ */
+export function heldRecordOf(connection, holder, timing) {
+  const within = lettingGoBy(timing);
+  let mayBeHeld = false;
+  return {
+    put: () => connection.whileOpen(async (client) => {
+      const records = await client.bucket(BUCKETS.forwarders);
+      mayBeHeld = true;
+      await records.put(holder, serialiseForwarderRecord(forwarderRecord(holder, timing.clock.now(), timing.leases.forwarder)));
+    }),
+    letGo: async () => {
+      if (!mayBeHeld) return;
+      await within(connection.lettingGo(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder))).catch(() => {});
+    },
+  };
 }
 
 /** Whether a pass's or a renewal's failure says the server could not be reached or the connection went. */

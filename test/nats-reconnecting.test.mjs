@@ -120,3 +120,19 @@ test("after its run's stop, work is done on a connection that is open, and none 
   await assert.rejects(connection.whileOpen(async () => 'done'), (error) => error === run.signal.reason);
   assert.equal(made.length, 1);
 });
+
+test("after its run's stop, letting go of what the run holds makes the one connection it needs, and is done on one being made then", async () => {
+  const { connect, made, closeAll } = server();
+  const run = new AbortController();
+  const connection = reconnecting(connect, 'nats://127.0.0.1:4222', { signal: run.signal });
+  await connection.open();
+  closeAll();
+  run.abort();
+  assert.equal(await connection.lettingGo(async () => 'let go'), 'let go');
+  assert.equal(made.length, 2);
+  const stopped = stoppedWhileConnecting();
+  const letting = stopped.connection.lettingGo(async () => 'let go');
+  stopped.answer();
+  assert.equal(await letting, 'let go');
+  assert.equal(stopped.made.length, 1);
+});

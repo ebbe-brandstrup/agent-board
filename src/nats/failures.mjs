@@ -159,22 +159,30 @@ export function whileOpenOn(nc, closing, server) {
  * is over leaves nothing registered on `closing`, nor on the signal it was given; `AbortSignal.any`
  * would leave both holding what it made of them.
  *
+ * With `stop`, a sleep ends too as the run the work is for is stopped, with the stop's reason (`stopOfTheRun`),
+ * so work that asks again between sleeps asks nothing after its stop.
+ *
  * @param {AbortSignal} closing the connection's closing, as `closingOf` gives it
  * @param {import('../system-clock.mjs').Clock} clock
- * @returns {import('../system-clock.mjs').Clock} whose `sleep` rejects once the connection has closed
+ * @param {AbortSignal} [stop] stops the run
+ * @returns {import('../system-clock.mjs').Clock} whose `sleep` rejects once the connection has closed or the run is stopped
  */
-export function clockWhileOpen(closing, clock) {
+export function clockWhileOpen(closing, clock, stop) {
   return {
     now: clock.now,
     sleep: async (ms, { signal } = {}) => {
       const ending = new AbortController();
       const leaveClosing = onceAborted(closing, () => ending.abort(new ClosedConnectionError()));
       const leaveSignal = onceAborted(signal, (reason) => ending.abort(reason));
+      const leaveStop = onceAborted(stop, (reason) => ending.abort(reason));
       try {
         await clock.sleep(ms, { signal: ending.signal });
+      } catch (error) {
+        throw stop?.aborted === true && ending.signal.reason === stop.reason ? stopOfTheRun(stop.reason) : error;
       } finally {
         leaveClosing();
         leaveSignal();
+        leaveStop();
       }
     },
   };

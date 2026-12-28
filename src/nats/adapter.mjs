@@ -6,7 +6,9 @@ import { BoardId } from '../ids.mjs';
 import { requireMemberId } from '../member-id.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
+import { unlessStopped } from './asking-again.mjs';
 import { connectBoard } from './connect.mjs';
+import { stopOfTheRun } from './failures.mjs';
 import { reconnecting } from './reconnecting.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { inbox } from './inbox.mjs';
@@ -73,8 +75,9 @@ const LOOK_PACE_MS = 500;
  *
  * @param {{ server: string, ca?: string }} config
  * @param {Record<string, string | undefined>} env the environment, for `BOARD_KEEPER`
- * @param {import('../timing.mjs').Timing} timing the clock the port reads, and the stop of the command, which
- *   ends every wait of the port's with its reason, a wait for a connection being made among them
+ * @param {import('../timing.mjs').Timing} timing the clock the port reads, and the stop of the command, where
+ *   it gives one, which ends every operation of the port's but a submission with its reason, wherever that waits, and
+ *   refuses one begun after it so; `close` then lets go of what they held on the server (`lettingGoBy`)
  * @param {{ harnessLives?: (recorded: object | undefined) => Promise<'alive' | 'gone' | 'unknown'> }} [checks]
  *   how a recorded harness process is checked; on this host, by default
  * @returns {{ port: import('../adapter.mjs').BoardPort, close: () => Promise<void> }}
@@ -82,7 +85,10 @@ const LOOK_PACE_MS = 500;
 export function openNatsBoard(config, env, timing, { harnessLives = harnessLivesHere } = {}) {
   const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal });
   /** An operation that settles as a whole once the connection closes. */
-  const as = (operation) => (...args) => connection.whileOpen((opened) => operation(opened, ...args));
+  const as = (operation) => async (...args) => {
+    if (timing.signal?.aborted) throw stopOfTheRun(timing.signal.reason);
+    return unlessStopped(() => connection.whileOpen((opened) => operation(opened, ...args)), timing.signal);
+  };
   /** An operation asked as its first argument, `requireCaller` asked of it first, so the operation itself never asks. */
   const asCaller = (operation) => as((client, caller, ...asked) => {
     requireCaller(client, caller);

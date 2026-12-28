@@ -5,6 +5,7 @@ import { askedAgain, reasking } from './asking-again.mjs';
 import { clockWhileOpen, closingOf, whileOpenOn } from './failures.mjs';
 import { bucketOptions, MARKER_TTL, STREAM } from './layout.mjs';
 import { publishedAndFlushed, pullOne, stateConsumer } from './listener-consumer.mjs';
+import { lettingGoBy } from './letting-go.mjs';
 import { firstFrom, lastMessages, lastOf, lastOn, pageFrom } from './stored-messages.mjs';
 import { following, listing } from './stream-views.mjs';
 import { atomicBatch, isWrittenOnce, isWrongLastSequence } from './stream-writes.mjs';
@@ -21,7 +22,10 @@ import { atomicBatch, isWrittenOnce, isWrongLastSequence } from './stream-writes
  * again for the connection lease at most, or until the run the client is for is stopped. A wait with a time
  * limit of its own asks once instead (`stateConsumer`, `pullOne`), so each of its requests ends in a stated
  * time. What waits between two requests waits on the client's `clock`, whose sleeps end with the
- * connection.
+ * connection and as the run is stopped.
+ *
+ * A view holds one of a member's few names on the server, so the views of a stopped run are let go of before
+ * `close()` closes the connection, for as long as `lettingGoBy` gives them.
  *
  * @param {object} nc one whose every request settles (`settlingEveryRequest`)
  * @param {{ server: string, inboxPrefix: string, views?: () => string[] }} where
@@ -29,10 +33,21 @@ import { atomicBatch, isWrittenOnce, isWrongLastSequence } from './stream-writes
  *   the clock the client waits on; how long a request waits for its answer before it is asked again,
  *   and for how long it is; and the signal that stops the run the client is for, where it has one
  */
-export async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid.next()}`] }, { clock: given, requestWait, leases, signal }) {
+export async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid.next()}`] }, timing) {
+  const { clock: given, requestWait, leases, signal } = timing;
   const closing = closingOf(nc, server);
   const whileOpen = whileOpenOn(nc, closing, server);
-  const clock = clockWhileOpen(closing, given);
+  const clock = clockWhileOpen(closing, given, signal);
+  /** The clock a request's own time is measured on, which a stop does not end, so one asked as the run ends still ends in time. */
+  const requestClock = clockWhileOpen(closing, given);
+  const lettingGo = lettingGoBy(timing, closing);
+  const viewsHeld = new Set();
+  /** Notes a view as held until what this returns is called. */
+  const hold = () => {
+    const { promise, resolve } = Promise.withResolvers();
+    viewsHeld.add(promise);
+    return () => { viewsHeld.delete(promise); resolve(); };
+  };
   const askedFor = { clock: given, within: leases.connection, signal };
   const asking = reasking(nc, askedFor);
   const js = jetstream(asking, { timeout: requestWait });
@@ -40,6 +55,7 @@ export async function clientOver(nc, { server, inboxPrefix, views = () => [`view
   const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: requestWait });
   const askingOnce = await jetstreamManager(nc, { checkAPI: false, timeout: requestWait });
   const kvm = new Kvm(js);
+  const viewing = { nc, jsm, inboxPrefix, views, clock, run: { signal, hold, jsm: askingOnce } };
   const buckets = {};
   const bucket = async (name) => (buckets[name] ??= await kvm.open(name, { allow_direct: bucketOptions()[name].allow_direct }));
   return {
@@ -49,8 +65,8 @@ export async function clientOver(nc, { server, inboxPrefix, views = () => [`view
     get: (stream, subject) => lastOn(jsm, stream, subject),
     first: (stream, filter, seq = 1) => firstFrom(jsm, stream, filter, seq),
     last: (stream, filter) => lastOf(jsm, stream, filter),
-    list: (stream, filter, options) => listing({ nc, jsm, inboxPrefix, views, clock }, stream, filter, options),
-    follow: (stream, filter, onEntry, deadline, options) => following({ nc, jsm, inboxPrefix, views, clock }, stream, filter, onEntry, deadline, options),
+    list: (stream, filter, options) => listing(viewing, stream, filter, options),
+    follow: (stream, filter, onEntry, deadline, options) => following(viewing, stream, filter, onEntry, deadline, options),
     /**
      * Writes to a subject that takes one message; resolves to undefined where it holds one already.
      * `unanswered()` is called for each ask the server leaves unanswered in time, which may have
@@ -77,8 +93,8 @@ export async function clientOver(nc, { server, inboxPrefix, views = () => [`view
         throw error;
       }
     },
-    page: (stream, filter, page) => askedAgain(nc, () => pageFrom(nc, stream, filter, page, { clock, within: requestWait }), askedFor),
-    lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(nc, stream, filter, { clock, within: requestWait }), askedFor),
+    page: (stream, filter, page) => askedAgain(nc, () => pageFrom(nc, stream, filter, page, { clock: requestClock, within: requestWait }), askedFor),
+    lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(nc, stream, filter, { clock: requestClock, within: requestWait }), askedFor),
     batch: (messages) => atomicBatch(nc, messages, { readLast: (subject) => lastOn(jsm, STREAM, subject), requestWait, signal }),
     stateConsumer: (stream, config) => stateConsumer(askingOnce, stream, config),
     pullOne: (stream, consumer, wait) => pullOne(nc, stream, consumer, wait, requestWait),
@@ -87,6 +103,9 @@ export async function clientOver(nc, { server, inboxPrefix, views = () => [`view
     acknowledge: (reply) => whileOpen(publishedAndFlushed(nc, reply, '+ACK')),
     removeKey: async (name, key) => (await bucket(name)).purge(key, { ttl: MARKER_TTL }),
     isClosed: () => nc.isClosed(),
-    close: () => nc.close(),
+    close: async () => {
+      if (signal?.aborted) await lettingGo(Promise.all(viewsHeld));
+      await nc.close();
+    },
   };
 }

@@ -69,6 +69,19 @@ test('a pass that never finishes lets the record lapse, however far the clock ru
   assert.equal(record.renewals, 1);
 });
 
+test('a run stopped, or failed, while it takes its record lets go of whatever that took', async () => {
+  const stopping = new AbortController();
+  const stopped = doorOf({});
+  stopped.door.take = async () => { stopping.abort(); throw stopping.signal.reason; };
+  assert.deepEqual(await runForwarding(stopped.door, optionsOf({ signal: stopping.signal })), { stopped: 'the-board' });
+  assert.deepEqual([stopped.asked, stopped.releasedFailing], [['release', 'close'], [undefined]]);
+  const failing = outOfReach('the server went');
+  const failed = doorOf({});
+  failed.door.take = async () => { throw failing; };
+  await assert.rejects(runForwarding(failed.door, optionsOf()), failing);
+  assert.deepEqual([failed.asked, failed.releasedFailing], [['release', 'close'], [failing]]);
+});
+
 test('a pass that completes renews the record at once where a renewal is due, before anything else is done', async () => {
   const clock = virtualClock();
   const timing = timingOn(clock);
