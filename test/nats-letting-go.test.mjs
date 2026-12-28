@@ -1,7 +1,7 @@
 import { eventually, settles, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
-import { TimeoutError } from '@nats-io/nats-core';
+import { RequestError, TimeoutError } from '@nats-io/nats-core';
 import { clientOver } from '../src/nats/board-client.mjs';
 import { openNatsBoard } from '../src/nats/adapter.mjs';
 import { heldRecordOf } from '../src/nats/forwarding.mjs';
@@ -236,21 +236,23 @@ const LIMIT_MS = 60_000;
 /**
  * The port of a command that records its end, its limit `LIMIT_MS` off, over a connection that was reached and
  * answers each request after `answersAfter` milliseconds, or none where that is undefined. `lose()` closes the
- * connection, and one made after it is never answered.
+ * connection, which fails what it left unanswered, and one made after it is never answered.
  */
 function reachedAnswering(answersAfter) {
   const clock = steppedClock();
   const command = new AbortController();
   const wire = connectionToUnreadBucket({ entries: [] });
+  const lost = Promise.withResolvers();
+  const untilLost = () => lost.promise.then(() => { throw new RequestError('connection closed'); });
   let isLost = false;
   let connects = 0;
   let requests = 0;
   const request = async (subject, data) => {
     requests += 1;
-    await (answersAfter === undefined ? never() : clock.sleep(answersAfter));
+    await (answersAfter === undefined ? untilLost() : clock.sleep(answersAfter));
     return wire.request(subject, data);
   };
-  const nc = { ...wire, request, isClosed: () => isLost, close: () => (answersAfter === undefined ? never() : wire.close()) };
+  const nc = { ...wire, request, isClosed: () => isLost, closed: () => lost.promise, close: () => (answersAfter === undefined ? never() : wire.close()) };
   const connect = async (config, keeper, timing, patience) => {
     connects += 1;
     if (connects > 1) return never();
@@ -258,7 +260,7 @@ function reachedAnswering(answersAfter) {
   };
   const timing = timingOf(undefined, clock, { deadline: clock.now() + LIMIT_MS, finishingStop: command.signal });
   const opened = openNatsBoard({ server: 'nats://stub' }, {}, timing, { connect });
-  return { ...opened, clock, stop: () => command.abort(), lose: () => { isLost = true; }, requests: () => requests };
+  return { ...opened, clock, stop: () => command.abort(), lose: () => { isLost = true; lost.resolve(); }, requests: () => requests };
 }
 
 const isUnanswered = (error) => error?.code === 'no-board' && /past its stop or its time limit/.test(error.message);
@@ -284,7 +286,7 @@ for (const [what, before] of Object.entries(WAITS_ON)) {
       clock.advance(1);
       await settles(t.signal, recording, 'the recording is given up');
       assert.ok(isUnanswered(refusal), String(refusal));
-      assert.ok(isUnanswered(await settles(t.signal, first, 'the look is given up')));
+      assert.equal((await settles(t.signal, first, 'the look under way ends')).code, 'no-board');
       assert.ok(isUnanswered(await settles(t.signal, port.memberState(critic).catch((error) => error), 'work begun after it is given no more')));
       await settles(t.signal, close().catch((error) => error), 'the closing is given no more');
     });
