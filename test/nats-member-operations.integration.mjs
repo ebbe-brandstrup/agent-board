@@ -213,7 +213,7 @@ describe('a post on a NATS board its server has not copied among the unread entr
       assert.equal(await critics.nextUnread(critic, { session, timeout: 0 }), undefined);
       assert.deepEqual(await postedSinceTheLastCopy(), []);
 
-      await asTheAccount(board.server, async (js) => (await js.jetstreamManager()).streams.update(`KV_${BUCKETS.unread}`, { sources: [] }));
+      await asTheAccount(board.server, async (nc) => (await jetstreamManager(nc)).streams.update(`KV_${BUCKETS.unread}`, { sources: [] }));
       const delivered = await post('delivered');
       assert.deepEqual(await postedSinceTheLastCopy(), [delivered]);
       assert.deepEqual((await critics.inbox(critic, critic, { unread: true })).map(({ id }) => id.toString()), [delivered]);
