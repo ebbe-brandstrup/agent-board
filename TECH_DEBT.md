@@ -844,6 +844,36 @@ and ends just after, about a millisecond apart. The board hands the message over
 is not told the wait it was given. The owner has accepted this. Revisit when agy tells a command its wait, or when such a
 call is seen in real use.
 
+## An agy conversation can still show a message the board has handed to another
+
+A message handed to one conversation of an agy process goes to another once the first has left (`hasLeft`). agy says when one is
+gone, and when no turn runs in one, but not whether it will still show the message: after Escape, agy may hold the notice of the
+receiver's end, the message in it, and show it in the turn its user's next prompt begins. The board cannot take it back from agy. Waiting for that
+prompt instead would leave the message unread for as long as the user stays away, while the member reads `listening` in
+another conversation. A `/btw` is in no list agy keeps, so one whose turn on a message outlasts the turn lease is taken to
+have left as well. Revisit when agy runs a hook as a turn is stopped, or lists the conversation of a `/btw`.
+
+## What the board knows of agy's other conversations rests on files agy does not document
+
+Which conversation serves the member turns on agy's folder for each conversation and on the status in its list
+(`conversation_summaries.db`), found through `ANTIGRAVITY_APP_DATA_DIR` (`agySays`). agy documents none of them, and a version
+that moved or renamed them would tell the board nothing. A conversation then counts as having left a turn lease after its
+receiver ended, so the member waits longer and loses nothing. A folder found missing counts only where the asking
+receiver's own conversation has one in the same place. Each look at the list copies the database, since agy was seen to crash
+while another process opened it: about 20 ms of processor time for a list of 5 MB and 140 ms for one of 50 MB, once per third of
+a presence lease and only while a conversation's turn outlasts that lease. Revisit when agy tells a program of its
+own which conversations it holds.
+
+## Every conversation of an agy process keeps a receiver of its own
+
+agy runs no hook as a conversation is dismissed, deleted or left, and begins a turn in a conversation whose background command
+ends. So a receiver whose conversation does not serve the member stands by rather than ends, or no other conversation could
+take over, and each is a process of its own, as agy's agent starts it. Nothing bounds their number but the conversations the
+user opens. One standing by takes 80 to 100 MB, and looks at two of the member's records every 2 seconds: about 0.2
+seconds of processor time a minute, and on NATS 3 requests a second, as each read makes, asks after and removes a consumer.
+Rejected: one receiver for them all, since it would belong to one conversation, and end with it. Revisit when agy
+wakes a conversation from outside, or runs a hook as one is left.
+
 ## agy shows its user nothing a hook prints
 
 Every harness's door tells why the board refused it, or why a read was not written, by the harness's own means. agy 1.6.3

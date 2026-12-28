@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { becomesNewest, reachDecision } from '../src/agy/reach-decision.mjs';
+import { countsAsPrompted, reachDecision } from '../src/agy/reach-decision.mjs';
 
 const THIS_PROCESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
 const ANOTHER_PROCESS = Object.freeze({ ...THIS_PROCESS, pid: 4343 });
@@ -55,7 +55,7 @@ test("A25 a conversation whose receiver runs is told to start none at any trigge
 });
 
 test('A25 a conversation becomes the newest of its process as it starts and as its user types into it, and not by a turn that a background command\'s end began or by the end of any turn', () => {
-  const becoming = (trigger) => [true, false].map((begunByAPrompt) => becomesNewest({ trigger, begunByAPrompt }));
+  const becoming = (trigger) => [true, false].map((begunByAPrompt) => countsAsPrompted({ trigger, begunByAPrompt }));
   assert.deepEqual([becoming('session-start'), becoming('first-model-call'), becoming('turn-end')], [[true, true], [true, false], [false, false]]);
 });
 

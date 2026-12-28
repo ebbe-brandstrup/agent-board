@@ -11,7 +11,7 @@ import { readGrants } from './grants-folder.mjs';
 import { membersShownTo } from './members-shown.mjs';
 import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
 import { forwarderStarter } from './forwarder-starter.mjs';
-import { heldElsewhereFrom, lastWakeOf, newestUnder, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
+import { conversationsUnder, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
 import { TURN_RECORDS } from './turn-records.mjs';
 import { changeWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
@@ -38,7 +38,7 @@ import { nextUnread, unreadCount } from './unread.mjs';
  *
  * Every operation that makes, writes or removes anything in a member's folders, or reads its wake
  * record or turn record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`, `inbox`,
- * `startRun`, `newestConversation`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount`, `lastWake`, `turn` and `changeTurn`, first asks the board's rule for them (`ownFoldersOf`)
+ * `startRun`, `conversationsUnder`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount`, `lastWake`, `turn` and `changeTurn`, first asks the board's rule for them (`ownFoldersOf`)
  * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
  * does not allow. What gives a member messages, `take`, `nextUnread`, `unreadCount`, `posts` and `inbox`,
  * also refuses `not-granted` for a member the grants do not define, as the forwarder refuses its every
@@ -97,7 +97,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
   const starter = byTheDeadline(forwarderStarter(root, { timing, running, env }), timing);
   const timingAndStarter = { timing, starter };
   const waiting = { ...timing, askForForwarder: forwarderAskedForEachSlice(starter, timing) };
-  const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives, leases: timing.leases });
+  const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives });
   const { operations, launched } = afterOpening(root, starter, timing.clock.now, {
     post: (message) => post(folder, message, timingAndStarter),
     take: (member, { timeout } = {}) => take(folder, member, timeout, waiting),
@@ -120,18 +120,18 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     ownPresence: members.ownPresence,
     posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
     inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
-    nextUnread: (member, { session, holder, timeout, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder, heldElsewhereFrom: heldElsewhereFrom(timing) }, timeout, new Set(except.map(String)), waiting),
-    startRun: async (member, session, { holder, keptForItsHolder, newestOfItsProcess } = {}) => {
-      await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session, holder, keptForItsHolder, newestOfItsProcess }, read), timing);
+    nextUnread: (member, { session, holder, timeout, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout, new Set(except.map(String)), waiting),
+    startRun: async (member, session, { holder, keptForItsHolder, prompted } = {}) => {
+      await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session, holder, keptForItsHolder, prompted }, read), timing);
     },
-    newestConversation: async (member, holder) => newestUnder((await readWakeRecord(await ownFoldersOf(folder, member))).record, holder),
-    commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session, ids, at, follows, holder, heldElsewhereFrom: heldElsewhereFrom(timing) }, read), timing),
+    conversationsUnder: async (member, holder) => conversationsUnder((await readWakeRecord(await ownFoldersOf(folder, member))).record, holder),
+    commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session, ids, at, follows, holder }, read), timing),
     releaseHandOver: async (member, { session, ids, holder }) => {
       await changeWakeRecord(folder, member, (record, read) => withHandOverReleased(record, { session, ids, holder }, read), timing);
     },
     show: (reader, id) => show(folder, reader, id),
     armedReceiver: members.armedReceiver,
-    unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder, heldElsewhereFrom: heldElsewhereFrom(timing) }),
+    unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder }),
     lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
     turn: async (member) => (await TURN_RECORDS.read(await ownFoldersOf(folder, member))).record,
     changeTurn: (member, change) => TURN_RECORDS.change(folder, member, change, timing),

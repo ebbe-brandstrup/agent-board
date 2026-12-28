@@ -32,9 +32,9 @@ const CHANGE_THE_FORM = "the form of what a local board keeps in its folder chan
 
 const newScratch = scratchFolders('board-form-');
 
-/** The tables, indexes and trigger of a local board's record, as a board of the form `7-returned` holds them: written by hand, so no change to what makes them changes these. */
+/** The tables, indexes and trigger of a local board's record, as a board of the form `8-prompted` holds them: written by hand, so no change to what makes them changes these. */
 const HELD_RECORD = {
-  form: '7-returned',
+  form: '8-prompted',
   statements: [
     'CREATE INDEX acknowledged ON posts (acknowledged_in, recipient) WHERE acknowledged_in IS NOT NULL',
     'CREATE INDEX acknowledged_by ON posts (recipient, acknowledged_in)',
@@ -88,7 +88,7 @@ const FACTS_PAGE = PAGE(ENTRY('delivered', 282, 185, 2), ENTRY('undeliverable', 
 const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","first":"${POST_ID}","last":"${POST_ID}","lastFrom":"run/builder","unread":${unread},"finished":false,"filings":{"agent":0,"default":0,"unfiled":0,"aside":0},"kind":"conversation","participants":["run/builder","run/critic"]}`;
 
 /**
- * Every file a local board of the form `7-returned` holds once a forwarder claims its lease, a post from the
+ * Every file a local board of the form `8-prompted` holds once a forwarder claims its lease, a post from the
  * builder to the critic is requested, recorded with its delivered and undeliverable facts and
  * published with a refusal of another of the builder's requests, and the critic has beaten its heart and been woken with the post: its name,
  * and its text, a link's target, or `folder`. Written by hand, so no change to what writes them
@@ -96,9 +96,9 @@ const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","first":"${POST_ID}","last"
  * random, so each is held as its shape.
  */
 const HELD_FOLDER = {
-  form: '7-returned',
+  form: '8-prompted',
   files: {
-    'form': '7-returned',
+    'form': '8-prompted',
     'forwarders': 'folder',
     'forwarders/lease': 'folder',
     'forwarders/lease/0': 'folder',
@@ -201,7 +201,7 @@ test("what a local board keeps in its folder for one post, its facts and one ref
     record.close();
   }
   await takeForwarderLease(folder, { holder: 'the-forwarder', length: 60_000, pid: '1' }, { clock });
-  await memberRecordOperations(localMemberRecords(folder, timing), { clock, harnessLives: async () => 'unknown', leases: timing.leases }).heartbeat(critic, 60_000);
+  await memberRecordOperations(localMemberRecords(folder, timing), { clock, harnessLives: async () => 'unknown' }).heartbeat(critic, 60_000);
   await changeWakeRecord(folder, critic, (wakes, read) => withWake(wakes, { session: SessionId.parse('s1'), ids: [id], at: clock.now(), follows: undefined }, read), timing);
   await TURN_RECORDS.change(folder, critic, (turn) => withPrompt(turn, { id: POST_ID, turn: 't1', text: 'one' }), timing);
   assert.deepEqual({ form: BOARD_FORM, files: await heldUnder(root) }, HELD_FOLDER, CHANGE_THE_FORM);

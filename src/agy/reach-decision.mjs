@@ -6,8 +6,8 @@ import { isAnotherConversation } from '../receiver/place.mjs';
 export const REACH_TRIGGERS = Object.freeze(['session-start', 'first-model-call', 'turn-end']);
 
 /**
- * Whether a conversation becomes the newest of its agy process at the given trigger: the one last prompted, whose
- * receiver serves the member first (`placeOf`).
+ * Whether a conversation is recorded as prompted at the given trigger, so that it is the last prompted of its agy process,
+ * whose receiver serves the member first (`placeOf`).
  *
  * A conversation starts because its user typed its first prompt, as after `/new` and `/clear`, and one its user has gone
  * back to is prompted. The end of a background command begins a turn too, in a conversation its user may have left, so
@@ -17,7 +17,7 @@ export const REACH_TRIGGERS = Object.freeze(['session-start', 'first-model-call'
  *   `begunByAPrompt` says whether the turn about to ask its model was begun by a prompt (`begunByAPrompt`)
  * @returns {boolean}
  */
-export function becomesNewest({ trigger, begunByAPrompt }) {
+export function countsAsPrompted({ trigger, begunByAPrompt }) {
   return trigger === 'session-start' || (trigger === 'first-model-call' && begunByAPrompt);
 }
 

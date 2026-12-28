@@ -96,6 +96,11 @@ const TEXT = '{text}';
  * - `{ from: 'none' }`: the session is one run. `codex queue` queues a message on the thread, not in
  *   a process, so a hand-over made is held by the thread.
  *
+ * `conversations` names what tells a receiver of another conversation of its harness process, whether it is there and whether
+ * a turn runs in it, where one process holds several, each with a receiver: `agy` for agy's own folders and list
+ * (`agySays`), `none` where a process holds one conversation at a time. A row whose process holds several and which offers no
+ * such word names `none` too, and the board's turn lease then says when one has left (`hasLeft`).
+ *
  * `armedByEvents` says whether the harness arms a receiver from the session's own events, giving it
  * the event on standard input, beside the synchronous `board-read` the same prompt event runs.
  *
@@ -182,6 +187,7 @@ export const HARNESS_ROWS = Object.freeze({
     arms: { by: 'every' },
     session: { from: 'event', field: 'session_id' },
     run: { from: 'event', field: 'source', starts: ['startup', 'resume', 'fork'] },
+    conversations: 'none',
     armedByEvents: true,
     background: { by: 'env', name: 'CLAUDE_CODE_ENTRYPOINT', only: ['cli', null] },
     ends: { by: 'event', name: 'SessionEnd', field: 'reason', only: ['prompt_input_exit', 'other'] },
@@ -215,6 +221,7 @@ export const HARNESS_ROWS = Object.freeze({
     arms: { by: 'message', field: 'message', role: 'user' },
     session: { from: 'argument' },
     run: { from: 'argument', starts: ['startup', 'new', 'resume', 'fork'] },
+    conversations: 'none',
     armedByEvents: false,
     background: { by: 'always' },
     ends: { by: 'event', name: 'session_shutdown', field: 'reason', only: ['quit'] },
@@ -248,6 +255,7 @@ export const HARNESS_ROWS = Object.freeze({
     arms: { by: 'every' },
     session: { from: 'event', field: 'session_id' },
     run: { from: 'none' },
+    conversations: 'none',
     armedByEvents: false,
     background: { by: 'always' },
     ends: { by: 'none' },
@@ -281,6 +289,7 @@ export const HARNESS_ROWS = Object.freeze({
     arms: { by: 'every' },
     session: { from: 'environment', name: 'ANTIGRAVITY_SOURCE_METADATA', field: 'conversationId' },
     run: { from: 'process' },
+    conversations: 'agy',
     armedByEvents: false,
     background: { by: 'always' },
     ends: { by: 'none' },

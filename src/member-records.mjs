@@ -1,6 +1,6 @@
 import { applyBaseline, applyLayer } from './member-events.mjs';
 import { armedReceiverOf, parseMemberRecord } from './member-record.mjs';
-import { hasLeft, presenceOf, stateOf } from './member-state.mjs';
+import { presenceOf, servedUntil, stateOf } from './member-state.mjs';
 import { meaningOfState } from './records.mjs';
 import { BoardRefusal } from './refusal.mjs';
 
@@ -46,7 +46,7 @@ import { BoardRefusal } from './refusal.mjs';
  *   record: whether that state is `working` or `listening`, the record's waiter, the session the
  *   record is about and the harness process it names, each absent where the record holds none.
  * - `ownPresence(member)` resolves as `present` does, read by `readOwn`, so it sees the member's
- *   last write, refusing as `readOwn` does; and with `left: true` where the session the record is about has left (`hasLeft`).
+ *   last write, refusing as `readOwn` does; and with `servedUntil` (`servedUntil`) where the record holds it.
  * - `heartbeat(member, ttl)` applies a `heartbeat` event, with the record's harness process checked.
  *   Its lease lasts `ttl` milliseconds from the moment it is made on the record it is written to, so
  *   one made again, or by a process that was paused, gives no lease of an earlier moment. It resolves
@@ -55,19 +55,15 @@ import { BoardRefusal } from './refusal.mjs';
  *   length.
  *
  * @param {MemberRecordStore} store
- * @param {{ clock: import('./system-clock.mjs').Clock, harnessLives: HarnessCheck, leases: { presence: number, turn: number } }} reading the
- *   clock the state is read at and a heartbeat stamped with, how a recorded harness process is
- *   checked, and the board's leases
+ * @param {{ clock: import('./system-clock.mjs').Clock, harnessLives: HarnessCheck }} reading the
+ *   clock the state is read at and a heartbeat stamped with, and how a recorded harness process is
+ *   checked
  */
-export function memberRecordOperations(store, { clock, harnessLives, leases }) {
+export function memberRecordOperations(store, { clock, harnessLives }) {
   const readingOf = async (record, now) => ({ now, harnessLives: await harnessLives(record?.harness) });
   const presenceIn = async (record) => {
     const { present } = presenceOf(record, await readingOf(record, clock.now()));
     return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
-  };
-  const ownPresenceIn = async (record) => {
-    const left = hasLeft(record, { now: clock.now(), leases });
-    return { ...await presenceIn(record), ...(left ? { left } : {}) };
   };
   const stateNow = async (member) => {
     const record = await store.read(member);
@@ -82,7 +78,10 @@ export function memberRecordOperations(store, { clock, harnessLives, leases }) {
       return { state, ...(since === undefined ? {} : { since }), means: meaningOfState(state) };
     },
     present: async (member) => presenceIn(await store.read(member)),
-    ownPresence: async (member) => ownPresenceIn(await store.readOwn(member)),
+    ownPresence: async (member) => {
+      const record = await store.readOwn(member);
+      return withoutAbsent({ ...await presenceIn(record), servedUntil: servedUntil(record) });
+    },
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {

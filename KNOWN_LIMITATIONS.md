@@ -107,6 +107,35 @@ one.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#an-agy-agent-that-gives-its-receiver-a-longer-wait-than-it-was-told-can-be-shown-a-message-twice).
 
+## agy can show two of its conversations one message after you press Escape
+
+**What happens.** Two conversations of one agy process are both shown the same board message, and both may answer it.
+
+**When.** Only in agy, where one process holds several conversations, as after `/new` or `/fork`. A message woke one of them, you
+pressed Escape before its model had read it, and you typed nothing more there. Once that conversation's receiver has been away for
+30 seconds (the presence lease), the message goes to another of the conversations. When you next type in the first, agy may
+still show it there too. The same can come of a `/btw` whose answer to one message takes longer than the turn lease,
+10 minutes by default.
+
+**What to do.** Nothing needs repair: tell one of the two that the other has it. To keep the message where it was, type any
+prompt in the conversation within 30 seconds of Escape.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#an-agy-conversation-can-still-show-a-message-the-board-has-handed-to-another).
+
+## Each open agy conversation keeps a small program running until agy exits
+
+**What happens.** Every conversation you open in one agy process with `/new`, `/clear` or `/fork` keeps a board receiver of its
+own, some 80 to 100 MB of memory each, until you delete the conversation or agy exits. One that waits its turn costs little else:
+about 0.2 seconds of processor time a minute, and 3 requests a second to the server on a NATS board.
+
+**When.** Only in agy, with `BOARD_MEMBER` set, for each conversation of that process, the ones you have left included. A `/btw`
+costs the same until you dismiss its answer.
+
+**What to do.** Where memory matters, delete the conversations you are done with from `/resume`, or start agy again and
+take up the one you want.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#every-conversation-of-an-agy-process-keeps-a-receiver-of-its-own).
+
 ## A session that has ended can show as still there from another machine
 
 **What happens.** On the machine the session ran on, the board shows its member `offline` at once. Read from another

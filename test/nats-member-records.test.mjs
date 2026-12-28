@@ -9,7 +9,6 @@ import { timeText } from '../src/time-forms.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { natsMemberRecords } from '../src/nats/member-records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { DEFAULT_LEASES } from '../src/timing.mjs';
 
 const [builder, critic] = ['run/builder', 'run/critic'].map((id) => MemberId.parse(id));
 const RECORD = JSON.stringify({ session: 'the-session', turn: 'out' });
@@ -70,7 +69,7 @@ test("a change of a record whose headers cannot be read, which alone give a get 
 test("a member's own receiver is read from a listing of its key, which the bucket's leader answers, and another member's is refused not-granted unread", async () => {
   const receiver = BoardId.parse('01JF0000000000000000000000');
   const { calls, client } = clientOf(critic, JSON.stringify({ session: 'the-session', waiter: receiver.toString(), turn: 'out' }));
-  const ops = memberRecordOperations(storeOver(client), { clock: { now: () => 0 }, harnessLives: async () => 'alive', leases: DEFAULT_LEASES });
+  const ops = memberRecordOperations(storeOver(client), { clock: { now: () => 0 }, harnessLives: async () => 'alive' });
   assert.equal((await ops.armedReceiver(critic)).toString(), receiver.toString());
   assert.deepEqual(calls, [['list', 'KV_presence', '$KV.presence.run.critic', { lastPerSubject: true }]]);
   await assert.rejects(ops.armedReceiver(builder), (error) => error instanceof BoardRefusal && error.code === 'not-granted');
@@ -113,7 +112,7 @@ test("a harness's end whose answer is lost, made again after a resumed harness a
   const armedByResumed = { session: session.toString(), waiter: BoardId.parse('01JF0000000000000000000001').toString(), until: timeText(START + 60_000), waiterSince: timeText(START + 1), harness: resumed, turn: 'out' };
   const { bucket, get, held } = bucketLosingAnswer(() => serialiseMemberRecord(armedByResumed));
   const client = { member: critic, get, bucket: async () => bucket };
-  const ops = memberRecordOperations(storeOver(client), { clock: { now: () => START + 2 }, harnessLives: async () => 'alive', leases: DEFAULT_LEASES });
+  const ops = memberRecordOperations(storeOver(client), { clock: { now: () => START + 2 }, harnessLives: async () => 'alive' });
   await ops.recordBaseline(critic, { kind: 'harness-ended', session, at: START, harness: first });
   assert.deepEqual(held(), armedByResumed);
   assert.equal((await ops.memberState(critic)).state, 'listening');
@@ -125,7 +124,7 @@ test("a receiver's arming whose answer is lost, made again after a newer receive
   const newerArming = { session: 'a-newer-session', waiter: newer.toString(), until: timeText(START + 60_000), waiterSince: timeText(START + 1), harness: { host: 'the-host', pid: 4243, startedAt: 'resumed' }, turn: 'out' };
   const { bucket, get, held } = bucketLosingAnswer(() => serialiseMemberRecord(newerArming));
   const client = { member: critic, get, bucket: async () => bucket };
-  const ops = memberRecordOperations(storeOver(client), { clock: { now: () => START + 2 }, harnessLives: async () => 'alive', leases: DEFAULT_LEASES });
+  const ops = memberRecordOperations(storeOver(client), { clock: { now: () => START + 2 }, harnessLives: async () => 'alive' });
   await ops.recordBaseline(critic, { kind: 'waiter-armed', session: SessionId.parse('the-session'), at: START, waiter: older, until: START + 60_000, harness: { host: 'the-host', pid: 4242, startedAt: 'first' } });
   assert.deepEqual(held(), newerArming);
 });
@@ -137,7 +136,7 @@ test("a renewal whose answer is lost, made again after a newer receiver armed on
   const armedBy = (waiter, at) => ({ session: session.toString(), waiter: waiter.toString(), until: timeText(at + 60_000), waiterSince: timeText(at), turn: 'out' });
   const newerArming = armedBy(newer, START - 2000);
   const { bucket, get, held } = bucketLosingAnswer(() => serialiseMemberRecord(newerArming), serialiseMemberRecord(armedBy(older, START - 1000)));
-  const ops = memberRecordOperations(storeOver({ member: critic, get, bucket: async () => bucket }), { clock: { now: () => START }, harnessLives: async () => 'alive', leases: DEFAULT_LEASES });
+  const ops = memberRecordOperations(storeOver({ member: critic, get, bucket: async () => bucket }), { clock: { now: () => START }, harnessLives: async () => 'alive' });
   await ops.recordBaseline(critic, { kind: 'renewed', session, at: START, waiter: older, until: START + 60_000 });
   assert.deepEqual(held(), newerArming);
 });

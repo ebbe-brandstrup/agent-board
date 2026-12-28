@@ -19,6 +19,7 @@ import { ASKS, RECEIVER_WALK, receiverWalk } from './receiver-walk.mjs';
  *   watches its harness process before taking it as living
  * @param {number} input.presence the board's presence lease: the milliseconds each arming and renewal
  *   of the receiver's waiter lease keeps the member present
+ * @param {number} [input.turnLease] the board's turn lease, as `receiverWalk` takes it
  * @param {number} input.interval the board's wake interval: the fewest milliseconds between two
  *   wakes, above 0, as the board's configuration holds it
  * @param {BoardId} input.receiver this receiver's own id
@@ -33,8 +34,8 @@ import { ASKS, RECEIVER_WALK, receiverWalk } from './receiver-walk.mjs';
  * @throws {BoardRefusal} what the walk throws: `bad-record`, before arming, for a session that is
  *   not a `SessionId`; any refusal of the port, a failure to commit a wake included, which makes no hand-over
  */
-export function receive({ port, member, harness, session, runStart, atTurnEnd, timeout, interval, presence, harnessEnd, receiver, kept, effects, asking }) {
-  return answeredWalk(receiverWalk({ member, harness, session, runStart, atTurnEnd, timeout, interval, presence, harnessEnd, receiver }), receiverAnswers({ port, member, kept, effects, asking }), RECEIVER_WALK);
+export function receive({ port, member, harness, session, runStart, atTurnEnd, timeout, interval, presence, turnLease, harnessEnd, receiver, kept, effects, asking }) {
+  return answeredWalk(receiverWalk({ member, harness, session, runStart, atTurnEnd, timeout, interval, presence, turnLease, harnessEnd, receiver }), receiverAnswers({ port, member, kept, effects, asking }), RECEIVER_WALK);
 }
 
 /**
@@ -48,7 +49,7 @@ export function receive({ port, member, harness, session, runStart, atTurnEnd, t
  * @param {object} input.effects `now()` in milliseconds, `sleep(ms)`, `process()` resolving to
  *   `{ stopped, sessionEnded }` (`processReading`),
  *   `harnessProcess()` resolving to the harness process the session runs in, undefined where it
- *   cannot be read, `run(argv)` resolving to `{ status }`, 0 where the command succeeded, and
+ *   cannot be read, `says({ session, ofItsTurn })`, what the harness says of its conversation, `run(argv)` resolving to `{ status }`, 0 where the command succeeded, and
  *   `serving()`, which tells whoever started the receiver that it is armed
  * @returns {Record<string, (ask: object) => unknown>} an answer for each kind of ask in `ASKS`; the
  *   member's kept reads are asked for by the deadline the walk gives (`askedForKept`), and an id whose
@@ -64,7 +65,8 @@ export function receiverAnswers({ port, member, kept, effects, asking = new Set(
     [ASKS.presence]: () => port.ownPresence(member),
     [ASKS.record]: ({ event }) => port.recordBaseline(member, event),
     [ASKS.startRun]: (ask) => port.startRun(member, ask.session, { holder: ask.holder, keptForItsHolder: ask.keptForItsHolder }),
-    [ASKS.newest]: ({ holder }) => port.newestConversation(member, holder),
+    [ASKS.conversations]: ({ holder }) => port.conversationsUnder(member, holder),
+    [ASKS.says]: ({ session, ofItsTurn }) => effects.says({ session, ofItsTurn }),
     [ASKS.lastWake]: () => port.lastWake(member),
     [ASKS.wait]: ({ ms }) => effects.sleep(ms),
     [ASKS.next]: ({ session: run, holder, timeout: wait, except }) => port.nextUnread(member, { session: run, holder, timeout: wait, except }),

@@ -6,7 +6,6 @@ import { MemberId } from '../src/member-id.mjs';
 import { meaningOfState } from '../src/records.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { msOfTime, timeText } from '../src/time-forms.mjs';
-import { DEFAULT_LEASES } from '../src/timing.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 
 const critic = MemberId.parse('run/critic');
@@ -39,7 +38,7 @@ function operations(lives = 'alive') {
     asked.push(recorded);
     return recorded === undefined ? 'unknown' : lives;
   };
-  return { clock, asked, store, ops: memberRecordOperations(store, { clock, harnessLives, leases: DEFAULT_LEASES }) };
+  return { clock, asked, store, ops: memberRecordOperations(store, { clock, harnessLives }) };
 }
 
 /** A member's state as the board answers it, with what it means. */
@@ -82,7 +81,7 @@ test('a heartbeat whose write is made again, as where another write came first, 
       return store.change(member, changeOf);
     },
   };
-  const ops = memberRecordOperations(madeTwice, { clock, harnessLives: async () => 'unknown', leases: DEFAULT_LEASES });
+  const ops = memberRecordOperations(madeTwice, { clock, harnessLives: async () => 'unknown' });
   assert.deepEqual(await ops.heartbeat(critic, 1000), { present: true, until: timeText(START + 6000) });
 });
 
@@ -177,7 +176,7 @@ function storeWithAHeldWrite() {
 test('an arming that lands while a retired receiver writes its end leaves the member listening', async () => {
   const store = storeWithAHeldWrite();
   const clock = virtualClock(START);
-  const ops = memberRecordOperations(store, { clock, harnessLives: async () => 'alive', leases: DEFAULT_LEASES });
+  const ops = memberRecordOperations(store, { clock, harnessLives: async () => 'alive' });
   const newer = BoardId.parse('01JF0000000000000000000001');
   const armingLands = (receiver) => ops.recordBaseline(critic, { ...armed(START + 60_000), waiter: receiver, at: START + 5, replaces: waiter });
   await ops.recordBaseline(critic, armed(START + 60_000));
@@ -211,15 +210,13 @@ test("a member's own presence is its record as its last write left it, where ano
   const { store, ops } = operations();
   await ops.recordBaseline(critic, armed(START + 5000));
   store.read = async () => undefined;
-  assert.deepEqual(await ops.ownPresence(critic), { present: true, receiver: waiter, session: 'the-session', harness });
+  assert.deepEqual(await ops.ownPresence(critic), { present: true, receiver: waiter, session: 'the-session', harness, servedUntil: START + 5000 });
   assert.deepEqual(await ops.present(critic), { present: false });
 });
 
-test("a member's own presence says the session its record is about has left, once it has and only then", async () => {
-  const { clock, ops } = operations();
-  assert.deepEqual(await ops.ownPresence(critic), { present: false, left: true });
+test("a member's own presence says until when a receiver of its record's session serves, once it has one", async () => {
+  const { ops } = operations();
+  assert.deepEqual(await ops.ownPresence(critic), { present: false });
   await ops.recordBaseline(critic, armed(START + 5000));
-  assert.equal((await ops.ownPresence(critic)).left, undefined);
-  clock.advance(5000);
-  assert.equal((await ops.ownPresence(critic)).left, true);
+  assert.equal((await ops.ownPresence(critic)).servedUntil, START + 5000);
 });

@@ -149,7 +149,7 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
     members: async () => [],
     ownPresence: async () => ({ present: false }),
     startRun: async () => {},
-    newestConversation: async () => undefined,
+    conversationsUnder: async () => ({ prompted: [], holding: [] }),
     markRead: async (messageId, member) => { markedRead.push([messageId.toString(), member.toString()]); return { recorded: true }; },
   };
   const io = {

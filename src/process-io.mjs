@@ -16,7 +16,7 @@ import { RECEIVER_STOPS, processReading } from './receiver/harness-end.mjs';
 import { harnessAbove, startedByTheHarness } from './receiver/harness-parent.mjs';
 import { sessionEnded, sessionProcessId } from './receiver/session-parent.mjs';
 import { systemClock } from './system-clock.mjs';
-import { agyIdleness } from './agy/idle.mjs';
+import { agyIdleness, agySays } from './agy/idle.mjs';
 import { appendedEntries } from './turns/appended-entries.mjs';
 
 /**
@@ -103,16 +103,22 @@ export function processIo() {
     harnessProcess,
     eventTime: () => (started ??= harnessAboveThis().then((above) => startOf(startedByTheHarness(above, process.pid), systemClock.now))),
     detach: ({ input, harnessProcess: watching, command }) => startedApart([...commandApart(command), '--harness-process', JSON.stringify(watching)], input),
-    receiverEffects: ({ watching } = {}) => {
+    receiverEffects: ({ watching, conversations = 'none', session } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
-      const clock = { now: systemClock.now, sleep: systemClock.sleep };
-      if (watching === undefined) return { ...clock, stop: stopped, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput('stderr')), serving: () => {}, startedApart: false, starterReads: () => true };
+      const always = { now: systemClock.now, sleep: systemClock.sleep, says: CONVERSATIONS_SAID_BY[conversations]({ env: process.env, own: String(session) }) };
+      if (watching === undefined) return { ...always, stop: stopped, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput('stderr')), serving: () => {}, startedApart: false, starterReads: () => true };
       const watchedNow = async () => processReading({ signalled: stopped.aborted, parentChanged: sessionEnded(), between: 'detached', harness: await harnessLives(watching) });
       const starter = starterOf(process.env);
-      return { ...clock, stop: stopped, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, 'ignore'), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
+      return { ...always, stop: stopped, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, 'ignore'), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
     },
   };
 }
+
+/** What says whether another conversation of a receiver's harness process is there and in a turn, by the `conversations` its row names. */
+const CONVERSATIONS_SAID_BY = Object.freeze({
+  agy: ({ env, own }) => agySays({ dataFolder: env.ANTIGRAVITY_APP_DATA_DIR, own }),
+  none: () => async () => undefined,
+});
 
 /** Each standard output `standardOutput` has made, by its name. */
 const madeOutputs = {};

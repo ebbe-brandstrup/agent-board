@@ -14,7 +14,7 @@ import { receiverRuns } from './receiver-task.mjs';
 import { fileApart, promptKept } from '../receiver/turn-command.mjs';
 import { composeEventAnswer, serialiseAgyAnswer } from './event-answer.mjs';
 import { formatBoardCommand, memberIdentity } from './member-brief.mjs';
-import { becomesNewest, reachDecision } from './reach-decision.mjs';
+import { countsAsPrompted, reachDecision } from './reach-decision.mjs';
 import { receiverCommand, stopInstruction } from './receiver-command.mjs';
 import { begunByAPrompt, keptTurnStarts, turnStartsFile, withTurnBegun } from './turn-starts.mjs';
 
@@ -165,8 +165,8 @@ async function fileTheTurn({ input, io }) {
 
 /**
  * Tells the agent its member identity once per run and asks it to start the board's receiver where
- * `reachDecision` says this conversation needs one, recording the conversation as the newest of its
- * process where it becomes that (`becomesNewest`), so its receiver serves before an older conversation's.
+ * `reachDecision` says this conversation needs one, recording the conversation as prompted where it
+ * was (`countsAsPrompted`), so its receiver serves before those of the conversations prompted earlier.
  */
 async function startConversation(context) {
   return reachOnStart({ ...context, trigger: 'session-start' });
@@ -190,7 +190,7 @@ async function reachOnStart({ name, event, member, pluginRoot, io, until, trigge
   const { port, presence } = read.value;
   const session = SessionId.parse(event.conversationId);
   const steps = await io.entriesOf(event.transcriptPath)();
-  if (becomesNewest({ trigger, begunByAPrompt: begunByAPrompt(await keptTurnStarts(event, io), steps) })) await recordAsNewest({ port, member, session, harness, until, clock: io.clock });
+  if (countsAsPrompted({ trigger, begunByAPrompt: begunByAPrompt(await keptTurnStarts(event, io), steps) })) await recordAsPrompted({ port, member, session, harness, until, clock: io.clock });
   const prompts = await promptsSoFar(io, event.transcriptPath);
   const runKey = runKeyOf(event.conversationId, harness);
   const now = { armed: presence.receiver?.toString() ?? null, prompts, runKey };
@@ -221,14 +221,14 @@ async function reachOnStart({ name, event, member, pluginRoot, io, until, trigge
 }
 
 /**
- * Records `session` as the newest conversation of the agy process `harness`, where that could be read. Where the board did
+ * Records `session` as prompted under the agy process `harness`, where that could be read. Where the board did
  * not take the record, the conversation that served goes on serving, its receiver running, and this one's stands by, so
  * the member stays reachable; the next prompt typed in this one records it again.
  */
-async function recordAsNewest({ port, member, session, harness, until, clock }) {
+async function recordAsPrompted({ port, member, session, harness, until, clock }) {
   if (harness === undefined) return;
   try {
-    await byDeadline(port.startRun(member, session, { holder: harness, keptForItsHolder: true, newestOfItsProcess: true }), until, clock);
+    await byDeadline(port.startRun(member, session, { holder: harness, keptForItsHolder: true, prompted: true }), until, clock);
   } catch {
     // The turn event the same hook records meets the same board, and reports why it could not be reached.
   }

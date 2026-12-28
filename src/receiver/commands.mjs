@@ -51,7 +51,8 @@ export const RECEIVE = harnessDoor({
     "Hands the member's messages to its session as they come: the unread ones this run of the session was not handed yet, oldest first, no oftener than the board's wake interval.",
     `On ${harnessesWhere(({ handOver }) => handOver.by === 'exit')} it ends once it has handed some over, and its harness has the next receiver started; on ${harnessesWhere(({ handOver }) => handOver.by === 'command')} it goes on.`,
     `On ${harnessesWhere(({ earliestWake }) => earliestWake > 0)} it hands nothing over in its first second, as the harness would show its agent the message twice.`,
-    'It also ends when the session ends or a newer receiver replaces it, and, waking nobody, --timeout milliseconds after the command started, where it had reached the board by then; one that had not is refused `no-board` then.',
+    `On ${harnessesWhere(({ run }) => run.from === 'process')}, whose process holds several conversations, each with a receiver of its own, the one of the conversation last prompted hands messages over, and the others stand by: they run on, hand nothing over, and take over once their conversation is prompted or that one is gone. One standing by waits for a board it cannot reach.`,
+    'It also ends when the session ends or a newer receiver of its conversation replaces it, and, waking nobody, --timeout milliseconds after the command started, where it had reached the board by then; one that had not is refused `no-board` then.',
     'On a NATS board it records that it ended as long as the server answers; once the server has left it without an answer for 5 seconds, past its stop or its --timeout, it is refused `no-board`, and the member reads as listening until the receiver\'s lease lapses.',
     "It records no turn and marks nothing read that a session was shown: the harness's other doors do. As it serves, it asks the board again for each read the member keeps on this machine.",
     `On ${harnessesWhere(receiverReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ session }) => session.from === 'argument')} --session names the session; on ${harnessesWhere(({ session }) => session.from === 'environment')} the session comes from the environment; on ${harnessesWhere(({ eventName }) => eventName.from === 'argument')} --event names the event; on ${harnessesWhere(({ run }) => run.from === 'argument')} --session-start gives the reason a session started.`,
@@ -69,7 +70,7 @@ export const RECEIVE = harnessDoor({
     const runStart = runStartOf(harness, { input, sessionStart });
     const atTurnEnd = endsTurn(harness, { input, event });
     if (detaches(harness, watching)) return hookAnswer(await io.detach({ input, harnessProcess: harnessToWatch(await io.harnessProcess()) }));
-    const given = io.receiverEffects({ watching });
+    const given = io.receiverEffects({ watching, conversations: harness.conversations, session });
     let served = false;
     const effects = { ...given, serving: () => { served = true; return given.serving(); } };
     const asking = new Set();
@@ -91,7 +92,7 @@ async function received(asking, { member, harness, session, runStart, atTurnEnd,
   const kept = await io.keptReads(member);
   if (!runsInBackground(harness, io.env)) return new Answer(NOT_ARMED);
   const { port, wakeInterval, timing } = await io.board({ timeout: timeLeft(), finishingStop: effects.stop });
-  const receiving = receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeLeft(), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
+  const receiving = receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeLeft(), interval: wakeInterval, presence: timing.leases.presence, turnLease: timing.leases.turn, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
   try {
     return answerFor(await receiving);
   } catch (error) {

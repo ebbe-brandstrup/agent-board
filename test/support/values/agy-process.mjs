@@ -1,16 +1,18 @@
-import { becomesNewest, reachDecision } from '../../../src/agy/reach-decision.mjs';
+import { countsAsPrompted, reachDecision } from '../../../src/agy/reach-decision.mjs';
 import { BoardId } from '../../../src/ids.mjs';
 import { applyBaseline, applyLayer } from '../../../src/member-events.mjs';
 import { armedReceiverOf } from '../../../src/member-record.mjs';
-import { hasLeft, presenceOf, stateOf } from '../../../src/member-state.mjs';
+import { presenceOf, servedUntil, stateOf } from '../../../src/member-state.mjs';
 import { isSameProcess } from '../../../src/process-identity.mjs';
 import { HARNESS_ROWS } from '../../../src/receiver/harness-rows.mjs';
-import { ASKS, receiverWalk, WAIT_SLICE_MS } from '../../../src/receiver/receiver-walk.mjs';
+import { ASKS, receiverWalk, STANDING_BY_MS } from '../../../src/receiver/receiver-walk.mjs';
 import { SessionId } from '../../../src/session-id.mjs';
-import { EMPTY_WAKE_RECORD, handedTo, lastWakeOf, newestUnder, withRunStarted, withWake } from '../../../src/wake-record.mjs';
+import { conversationsUnder, EMPTY_WAKE_RECORD, handedTo, lastWakeOf, withRunStarted, withWake } from '../../../src/wake-record.mjs';
 import { builder, critic, HARNESS, SINCE_EPOCH } from './receiver/walked.mjs';
 
-const LEASES = Object.freeze({ presence: 6_000, turn: 9_000, interval: 1_000, harnessEnd: 1_000 });
+const LEASES = Object.freeze({ presence: 6_000, interval: 1_000, harnessEnd: 1_000 });
+/** Longer than any turn here. */
+const TURN_LEASE_MS = 9_000;
 /** How long agy takes from one step of a turn to the next. */
 const STEP_MS = 300;
 /** How long agy takes from a background command's end to the turn it begins, longer than a receiver standing by waits between looks. */
@@ -24,24 +26,29 @@ export const A_TURN_MS = 5_000;
 /** Longer than a presence lease and shorter than a turn's. */
 export const LONGER_THAN_A_LEASE_MS = 8_000;
 
-/** Longer than any place in the member's service can stay with a conversation that has left. */
-export const SETTLED_MS = LEASES.turn + LEASES.presence + 3_000;
+/**
+ * How a simulated agy answers what goes on in a conversation, the turn lease of its board, and how long after a conversation
+ * has left another serves in its place at the latest: with agy's word that is long before
+ * a turn lease has passed, and with none it is after one.
+ */
+export const BY_AGYS_WORD = Object.freeze({ agyOffersItsWord: true, turnLease: 20_000, settledMs: LEASES.presence + 2 * STANDING_BY_MS });
+export const WITHOUT_ITS_WORD = Object.freeze({ agyOffersItsWord: false, turnLease: TURN_LEASE_MS, settledMs: TURN_LEASE_MS + LEASES.presence + 2 * STANDING_BY_MS });
 
 /**
  * One agy process on a board, on a clock of its own: each conversation's receivers run the real walk (`receiverWalk`),
- * its hooks take the real decisions (`becomesNewest`, `reachDecision`), and the member's record, its wake record and the
+ * its hooks take the real decisions (`countsAsPrompted`, `reachDecision`), and the member's record, its wake record and the
  * messages are kept by the board's own rules. What is modelled is agy: a turn asks the hooks as it begins and as it ends,
  * its agent starts a receiver where it is told to, and reads what the turn showed it a step later; a background command's
  * end begins a turn in the conversation that started it; an aborted turn runs no further hook; and a dismissed or deleted
  * conversation goes with its receivers, which record nothing.
  *
- * `handed` lists each hand-over, `{ id, to, whileHeldBy, pastTheNewest? }`, `whileHeldBy` naming the conversations handed the message before that may
- * still read it, as they are there and the turn it began was not aborted, and `pastTheNewest` the newest conversation
+ * `handed` lists each hand-over, `{ id, to, whileHeldBy, pastTheLastPrompted? }`, `whileHeldBy` naming the conversations handed the message before that may
+ * still read it, as they are there and the turn it began was not aborted, and `pastTheLastPrompted` the conversation last prompted of those there
  * where another was handed the message though that one's receiver ran, or had ended to begin a turn that was not aborted, and had time to look since its prompt, and `turns` each turn begun, `{ in, by }`, `by` being `prompt`,
  * `message`, `task` for the end of a background command of the agent's own, or, for a receiver's end that handed nothing
  * over, why it ended.
  */
-export function agyProcess() {
+export function agyProcess({ agyOffersItsWord, turnLease }) {
   let now = SINCE_EPOCH;
   let record;
   let wakes = EMPTY_WAKE_RECORD;
@@ -59,11 +66,19 @@ export function agyProcess() {
   const reading = () => ({ now, harnessLives: record === undefined || isSameProcess(record.harness, agy) ? 'alive' : 'gone' });
   const presence = () => ({
     present: presenceOf(record, reading()).present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness,
-    left: hasLeft(record, { now, leases: LEASES }),
+    servedUntil: servedUntil(record),
   });
   const waitingFor = ({ session, holder, except = [] }) => {
-    const passed = new Set([...handedTo(wakes, session, holder, now - LEASES.turn), ...read(), ...except.map(String)]);
+    const passed = new Set([...handedTo(wakes, session, holder), ...read(), ...except.map(String)]);
     return messages.filter(({ message }) => !passed.has(message.id.toString())).map(({ message }) => message);
+  };
+
+  /** What agy's folders and list say of a conversation: one of a `/btw` is in no list. */
+  const saysOf = ({ session, ofItsTurn }) => {
+    const { gone, listed, turn } = conversations.find((each) => each.session.toString() === session);
+    if (gone) return 'gone';
+    if (!ofItsTurn || !listed) return undefined;
+    return turn === undefined ? 'idle' : 'running';
   };
 
   const answers = {
@@ -74,11 +89,12 @@ export function agyProcess() {
     [ASKS.presence]: presence,
     [ASKS.record]: ({ event }) => { record = applyBaseline(record, event) ?? record; },
     [ASKS.startRun]: (run) => { wakes = withRunStarted(wakes, run, read()); },
-    [ASKS.newest]: ({ holder }) => newestUnder(wakes, holder),
+    [ASKS.conversations]: ({ holder }) => conversationsUnder(wakes, holder),
+    [ASKS.says]: agyOffersItsWord ? saysOf : () => undefined,
     [ASKS.lastWake]: () => lastWakeOf(wakes),
     [ASKS.count]: (run) => waitingFor(run).length,
     [ASKS.commit]: (wake) => {
-      const committed = withWake(wakes, { ...wake, heldElsewhereFrom: now - LEASES.turn }, read());
+      const committed = withWake(wakes, wake, read());
       wakes = committed ?? wakes;
       return committed !== undefined;
     },
@@ -102,9 +118,9 @@ export function agyProcess() {
     const { handedOver, ended } = ask;
     for (const id of handedOver) {
       const others = handed.filter((before) => before.id === id && !conversations.find(({ name }) => name === before.to).neverReads.has(id));
-      const newest = conversations.find(({ session }) => session.toString() === newestUnder(wakes, agy));
-      const passedBy = newest !== undefined && newest !== receiver.of && !newest.gone && newest.lastStarted !== undefined && now > newest.promptedAt + WAIT_SLICE_MS;
-      handed.push({ id, to: receiver.of.name, whileHeldBy: others.map(({ to }) => to), ...(passedBy ? { pastTheNewest: newest.name } : {}) });
+      const last = conversationsUnder(wakes, agy).prompted.map((prompted) => conversations.find(({ session }) => session.toString() === prompted)).findLast(({ gone }) => !gone);
+      const passedBy = last !== undefined && last !== receiver.of && last.lastStarted !== undefined && now > last.promptedAt + STANDING_BY_MS;
+      handed.push({ id, to: receiver.of.name, whileHeldBy: others.map(({ to }) => to), ...(passedBy ? { pastTheLastPrompted: last.name } : {}) });
     }
     return later(NOTICE_MS, () => begins(receiver.of, handedOver.length > 0 ? 'message' : ended, handedOver));
   }
@@ -112,7 +128,7 @@ export function agyProcess() {
   function startsReceiver(conversation) {
     ids += 1;
     const receiver = BoardId.parse(`01JDQ0000000000000000R${String(ids).padStart(4, '0')}`);
-    const walk = receiverWalk({ member: critic, harness: HARNESS_ROWS.agy, session: conversation.session, runStart: { keptForItsHolder: true }, interval: LEASES.interval, presence: LEASES.presence, harnessEnd: LEASES.harnessEnd, receiver });
+    const walk = receiverWalk({ member: critic, harness: HARNESS_ROWS.agy, session: conversation.session, runStart: { keptForItsHolder: true }, interval: LEASES.interval, presence: LEASES.presence, turnLease, harnessEnd: LEASES.harnessEnd, receiver });
     const started = { of: conversation, walk };
     receivers.add(started);
     conversation.lastStarted = started;
@@ -130,7 +146,7 @@ export function agyProcess() {
     return true;
   }
 
-  const layer = (conversation, kind) => { record = applyLayer(record, { kind, session: conversation.session, at: now, turnLease: LEASES.turn, harness: agy }); };
+  const layer = (conversation, kind) => { record = applyLayer(record, { kind, session: conversation.session, at: now, turnLease, harness: agy }); };
 
   /** Begins a turn, or, where one runs, has it begin once that ends. */
   function begins(conversation, by, shown = [], modelMs = MODEL_MS) {
@@ -143,7 +159,9 @@ export function agyProcess() {
     if (by === 'prompt') Object.assign(conversation, { prompts: conversation.prompts + 1, promptedAt: now });
     const triggers = conversation.told.start === undefined && conversation.firesStart ? ['session-start', 'first-model-call'] : ['first-model-call'];
     const tells = triggers.map((trigger) => {
-      if (conversation.claims && becomesNewest({ trigger, begunByAPrompt: by === 'prompt' })) wakes = withRunStarted(wakes, { session: conversation.session, holder: agy, keptForItsHolder: true, newestOfItsProcess: true }, read());
+      const claims = conversation.claims && countsAsPrompted({ trigger, begunByAPrompt: by === 'prompt' });
+      if (claims) conversation.recordedAt = now;
+      if (claims) wakes = withRunStarted(wakes, { session: conversation.session, holder: agy, keptForItsHolder: true, prompted: true }, read());
       return told(conversation, trigger, { endShown: by === 'prompt' });
     });
     layer(conversation, 'turn-started');
@@ -176,9 +194,9 @@ export function agyProcess() {
   return {
     handed,
     turns,
-    /** Types the first prompt of a new conversation; `firesStart` is false for `/btw` and `/fork`, of which agy runs no `SessionStart`, and `claims` where the board takes no word of it as the newest. */
-    opens: (name, { firesStart = true, claims = true } = {}) => {
-      const conversation = { name, session: SessionId.parse(`conversation-${name}`), firesStart, claims, prompts: 0, told: {}, waiting: [], neverReads: new Set(), gone: false };
+    /** Types the first prompt of a new conversation; `firesStart` is false for `/btw` and `/fork`, of which agy runs no `SessionStart`, `claims` where the board does not take that it was prompted, and `listed` for `/btw`, which agy's list does not hold. */
+    opens: (name, { firesStart = true, claims = true, listed = true } = {}) => {
+      const conversation = { name, session: SessionId.parse(`conversation-${name}`), firesStart, claims, listed, prompts: 0, told: {}, waiting: [], neverReads: new Set(), gone: false };
       conversations.push(conversation);
       begins(conversation, 'prompt');
     },
@@ -220,6 +238,8 @@ export function agyProcess() {
       now = until;
     },
     open: () => conversations.filter(({ gone }) => !gone).map(({ name }) => name),
+    /** The conversation last recorded as prompted among those whose receiver runs. */
+    lastPromptedToServe: () => [...receivers].map(({ of }) => of).sort((one, other) => (other.recordedAt ?? 0) - (one.recordedAt ?? 0))[0]?.name,
     withReceivers: () => [...receivers].map(({ of }) => of.name),
     /** The messages no conversation has read and none that is there may still read, as the turn that showed them was aborted there. */
     lost: () => messages.filter(({ message, readBy }) => readBy === undefined && !handed.some(({ id, to }) => id === message.id.toString() && !named(to).gone)).map(({ message }) => message.id.toString()),

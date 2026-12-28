@@ -61,30 +61,13 @@ export function presenceOf(record, reading) {
 }
 
 /**
- * Whether the session a record is about has left at `now`, so that another conversation of its harness process may serve
- * the member in its place. Between two receivers a session is in a turn, or about to begin one, and has not left.
- *
- * - One whose waiter is attached has not left.
- * - One whose waiter's lease lapsed with no end recorded has: a receiver records its own end, so this one was killed, as
- *   with the conversation it ran in, whatever turn the record still claims.
- * - One whose waiter ended, with no turn's end recorded since, is in the turn a receiver's end begins, or about to begin
- *   it, and has once a turn's lease has passed: that turn's start is on no record where the conversation was prompted while
- *   another served.
- * - Any other has once a presence lease has passed since its last turn's end, or since the claim of the turn it is in lapsed.
- *
  * @param {MemberRecord | undefined} record
- * @param {{ now: number, leases: { presence: number, turn: number } }} reading `now` in milliseconds since the epoch, and
- *   the board's leases
- * @returns {boolean} true too where there is no record
+ * @returns {number | undefined} until when a receiver of the session the record is about serves, in milliseconds since the
+ *   epoch: when its waiter ended, or else when its waiter's lease lapses; undefined where the record holds neither
  */
-export function hasLeft(record, { now, leases }) {
-  if (record === undefined) return true;
-  if (isLive(record.until, now)) return false;
-  if (record.waiter !== undefined && record.waiterEnded === undefined) return true;
-  const turnEnd = lastTurnEnd(record);
-  const lastSeen = latest(record.waiterEnded, turnEnd);
-  if (lastSeen === undefined) return true;
-  return now >= msOfTime(lastSeen) + (lastSeen === turnEnd ? leases.presence : leases.turn);
+export function servedUntil(record) {
+  const until = record?.waiterEnded ?? record?.until;
+  return until === undefined ? undefined : msOfTime(until);
 }
 
 /**

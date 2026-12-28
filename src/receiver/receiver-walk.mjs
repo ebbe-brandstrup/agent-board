@@ -3,9 +3,9 @@ import { BoardRefusal } from '../refusal.mjs';
 import { requireSessionId } from '../session-id.mjs';
 import { fitsWake, framed, RENEWAL_NOTE, wakeRoom, wakeText } from './frame.mjs';
 import { handOverCommand } from './harness-rows.mjs';
-import { placeOf } from './place.mjs';
+import { placeNow, takenBack } from './place.mjs';
 import { ASKS } from './receiver-asks.mjs';
-import { armedInPlaceOf, armedWaiter, leased, waiterEnded, waiterEndedQuietly } from './waiter.mjs';
+import { armedInPlaceOf, armedWaiter, leased, RENEWALS_PER_LEASE, waiterEnded, waiterEndedQuietly } from './waiter.mjs';
 
 export { ASKS, RECEIVER_WALK } from './receiver-asks.mjs';
 export { armedWaiter, RENEWALS_PER_LEASE } from './waiter.mjs';
@@ -16,6 +16,12 @@ export { armedWaiter, RENEWALS_PER_LEASE } from './waiter.mjs';
  * the longest it waits on after any of those holds.
  */
 export const WAIT_SLICE_MS = 500;
+
+/**
+ * How long a receiver standing by waits between two looks, so how long its conversation can wait for its place once its user
+ * prompted it, or once the one that serves is gone.
+ */
+export const STANDING_BY_MS = 2_000;
 
 const NOW = Object.freeze({ ask: ASKS.time });
 
@@ -86,8 +92,12 @@ const keptReadsUntil = (renewalDue, { deadline }) => ({ ask: ASKS.keptReads, unt
  *
  * **A receiver whose row keeps its run for its harness process stands by for another conversation of that process**, as
  * `placeOf` says: where it is not to serve, or no longer, it hands nothing over, holds nothing of the member's record
- * and looks again each `WAIT_SLICE_MS`, until it is to arm. Its `timeout` counts from
- * its start while it stands by, and from its arming while it serves.
+ * and looks again each `STANDING_BY_MS`, until it is to arm. Where the one that serves has had no receiver for a presence
+ * lease, as in a long turn, each look can ask its harness about that turn, which costs more, so it looks as often as a waiter
+ * lease is renewed. A board that cannot be reached ends no receiver that stands by, as one holds nothing there: it looks again
+ * until the board answers. Its `timeout` counts from the walk's first ask of the time throughout, standing by and serving.
+ * While it serves, it takes back what a conversation of its process that has left was handed (`takenBack`), once it is armed
+ * and after each renewal of its waiter lease.
  *
  * **A receiver keeps its member's record** (`armedWaiter`): it arms by recording its arming, with its
  * waiter lease of `presence` and its harness process, and renews that waiter lease a
@@ -114,13 +124,16 @@ const keptReadsUntil = (renewalDue, { deadline }) => ({ ask: ASKS.keptReads, unt
  * - `{ ask: ASKS.time }`: the time, in milliseconds.
  * - `{ ask: ASKS.harnessProcess }`: the harness process the session runs in, undefined where it cannot be read.
  * - `{ ask: ASKS.armed }`: the member's armed receiver, undefined where none is armed.
- * - `{ ask: ASKS.presence }`: the member's presence, `{ present, receiver?, session?, harness?, left? }`, from its own record as
+ * - `{ ask: ASKS.presence }`: the member's presence, `{ present, receiver?, session?, harness?, servedUntil? }`, from its own record as
  *   its last write left it, as the board's `ownPresence` reads it.
  * - `{ ask: ASKS.record, event }`: anything, once `event` (`member-events.mjs`) is recorded on the member's record.
  * - `{ ask: ASKS.startRun, session, holder, keptForItsHolder }`: nothing, once a run of `session` is
  *   started, or kept where `keptForItsHolder` and the harness process `holder` holds it.
- * - `{ ask: ASKS.newest, holder }`: the id of the newest conversation of the harness process `holder`, undefined where
- *   none is said to be; asked only where the run is kept for `holder`.
+ * - `{ ask: ASKS.conversations, holder }`: what the board holds of the conversations of the harness process `holder`, as its
+ *   `conversationsUnder` gives it; asked only where the run is kept for `holder`.
+ * - `{ ask: ASKS.says, session, ofItsTurn }`: what the harness says of its conversation `session`: `gone`, where it is no more,
+ *   and, only where `ofItsTurn`, `running` or `idle`, whether a turn runs in it; undefined where it says neither. Asked only
+ *   where the run is kept for a holder.
  * - `{ ask: ASKS.lastWake }`: the time of the member's last wake, undefined where it was never woken.
  * - `{ ask: ASKS.wait, ms }`: nothing, once `ms` milliseconds have passed.
  * - `{ ask: ASKS.keptReads, until }`: anything, once the member's kept reads were asked for, whatever came of it,
@@ -153,6 +166,7 @@ const keptReadsUntil = (renewalDue, { deadline }) => ({ ask: ASKS.keptReads, unt
  * @param {number} input.harnessEnd the board's harness-end lease, as `harnessEnded` watches for it
  * @param {number} input.presence the board's presence lease: the milliseconds each arming and renewal
  *   of the receiver's waiter lease keeps the member present
+ * @param {number} [input.turnLease] the board's turn lease, as `hasLeft` counts it; needed where the run is kept for its holder
  * @param {number} input.interval the board's wake interval: the fewest milliseconds between two
  *   wakes, above 0, as the board's configuration holds it
  * @param {BoardId} input.receiver this receiver's own id
@@ -166,7 +180,7 @@ const keptReadsUntil = (renewalDue, { deadline }) => ({ ask: ASKS.keptReads, unt
  * @throws {BoardRefusal} `bad-record`, before any ask, for a session that is not a `SessionId`; any
  *   failed answer it does not take as the board's answer, a failure to commit a wake included
  */
-export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = false, timeout = Infinity, interval, presence, harnessEnd, receiver }) {
+export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = false, timeout = Infinity, interval, presence, turnLease, harnessEnd, receiver }) {
   requireSessionId(session);
   const startedAt = yield NOW;
   const outcome = { handedOver: [], failed: [] };
@@ -179,8 +193,8 @@ export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = 
   }
   const harnessProcess = yield { ask: ASKS.harnessProcess };
   if (runStart?.keptForItsHolder && harnessProcess === undefined) return { ...outcome, ended: 'harness-process-unknown' };
-  const input = { member, harness, session, runStart, harnessProcess, startedAt, timeout, end, interval, receiver, outcome };
-  if (runStart?.keptForItsHolder) return yield* servedInItsPlace({ ...input, presence, harnessEnd });
+  const input = { member, harness, session, runStart, harnessProcess, startedAt, timeout, end, interval, leases: { presence, turn: turnLease }, receiver, outcome };
+  if (runStart?.keptForItsHolder) return yield* servedInItsPlace({ ...input, harnessEnd });
   const arming = yield* armedWaiter({ session, receiver, presence, harness: harnessProcess, atTurnEnd });
   if (arming === undefined) return { ...outcome, ended: 'not-needed' };
   return yield* servedUntilItEnds({ ...input, arming, harnessEnd });
@@ -190,21 +204,35 @@ export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = 
  * Serves the session whenever the receiver has the member's place among its process's conversations (`placeOf`), and
  * stands by in between, until it must end.
  */
-function* servedInItsPlace({ presence, harnessEnd, ...input }) {
-  const { session, receiver, harnessProcess: harness, startedAt, timeout, outcome } = input;
+function* servedInItsPlace({ harnessEnd, ...input }) {
+  const { session, receiver, harnessProcess: harness, startedAt, timeout, leases, outcome } = input;
   const own = { session: session.toString(), harness };
+  let seenLeft = 0;
   for (let starting = true; ; starting = false) {
     const ended = endedInItsProcess(yield { ask: ASKS.process });
     if (ended !== undefined) return { ...outcome, ended };
-    const serving = yield { ask: ASKS.presence };
-    if ((yield NOW) >= startedAt + timeout) return { ...outcome, ended: 'timeout' };
-    const place = placeOf({ serving, own, newest: yield { ask: ASKS.newest, holder: harness }, starting });
+    const { place, serving, left } = yield* starting ? placeNow({ own, leases, starting, seenLeft }) : placeOnceReached({ own, leases, seenLeft });
+    seenLeft = left ? seenLeft + 1 : 0;
+    const now = yield NOW;
+    if (now >= startedAt + timeout) return { ...outcome, ended: 'timeout' };
     if (place === 'takes') {
-      const arming = yield* armedInPlaceOf(serving.receiver, { session, receiver, presence, harness });
+      const arming = yield* armedInPlaceOf(serving.receiver, { session, receiver, presence: leases.presence, harness });
       const served = yield* servedUntilItEnds({ ...input, arming, harnessEnd });
       if (served.ended !== 'newer-receiver') return served;
-    } else if (place === 'stands-by') yield { ask: ASKS.wait, ms: WAIT_SLICE_MS };
-    else return { ...outcome, ended: place };
+    } else if (place === 'stands-by') {
+      const unservedForLong = now >= serving.servedUntil + leases.presence;
+      yield { ask: ASKS.wait, ms: Math.min(unservedForLong ? leases.presence / RENEWALS_PER_LEASE : STANDING_BY_MS, startedAt + timeout - now) };
+    } else return { ...outcome, ended: place };
+  }
+}
+
+/** The receiver's place as `placeNow` sees it, or standing by where the board cannot be reached. */
+function* placeOnceReached(look) {
+  try {
+    return yield* placeNow({ ...look, starting: false });
+  } catch (error) {
+    if (!(error instanceof BoardRefusal) || error.code !== 'no-board') throw error;
+    return { place: 'stands-by', serving: {}, left: false };
   }
 }
 
@@ -212,7 +240,7 @@ function* servedInItsPlace({ presence, harnessEnd, ...input }) {
 function* servedUntilItEnds({ arming, harnessEnd, ...input }) {
   const { waiter, renewalDue } = arming;
   yield { ask: ASKS.serving };
-  yield keptReadsUntil(renewalDue, input.end);
+  yield* askedAtEachLease(renewalDue, input);
   let ended;
   try {
     ended = yield* served({ ...input, waiter, renewalDue });
@@ -224,8 +252,14 @@ function* servedUntilItEnds({ arming, harnessEnd, ...input }) {
   return ended;
 }
 
+/** What a receiver asks for beside messages, once armed and after each renewal of its waiter lease; `receiverWalk` says what. */
+function* askedAtEachLease(renewalDue, { end, session, runStart, harnessProcess: harness, leases }) {
+  yield keptReadsUntil(renewalDue, end);
+  if (runStart?.keptForItsHolder) yield* takenBack({ session, harness, leases });
+}
+
 /** Serves the session as the member's armed receiver until the receiver must end; `receiverWalk` says how. */
-function* served({ member, harness, session, runStart, harnessProcess, startedAt, end, interval, receiver, waiter, renewalDue: firstRenewalDue, outcome }) {
+function* served({ member, harness, session, runStart, harnessProcess, startedAt, end, interval, leases, receiver, waiter, renewalDue: firstRenewalDue, outcome }) {
   const holder = yield* startedRun(session, runStart, harnessProcess);
   const handOver = HAND_OVERS[harness.handOver.by];
   const { deadline, renews } = end;
@@ -239,7 +273,7 @@ function* served({ member, harness, session, runStart, harnessProcess, startedAt
     if (now >= deadline) return { ...outcome, ...(renews ? yield* handOver.atLongestWait({ harness, session, holder, lastWake }) : { ended: 'timeout' }) };
     if (now >= renewalDue) {
       renewalDue = yield* leased(waiter, 'renewed');
-      yield keptReadsUntil(renewalDue, end);
+      yield* askedAtEachLease(renewalDue, { end, session, runStart, harnessProcess, leases });
       now = yield NOW;
     }
     const { sleep, look } = pauseBefore({ now, deadline, renewalDue, wakeFrom });

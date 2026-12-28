@@ -76,7 +76,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     startRun: async (member, session) => {
       for (const key of [...recorded]) if (key.startsWith(`${session}/`)) recorded.delete(key);
     },
-    newestConversation: async () => undefined,
+    conversationsUnder: async () => ({ prompted: [], holding: [] }),
     commitWake: async (member, { session, ids, at }) => {
       if (commitFailure !== undefined) throw commitFailure;
       if (ids.some((id) => recorded.has(`${session}/${id}`))) return false;
@@ -317,16 +317,16 @@ test("a receiver given the harness process to watch runs where it was started, w
   const watched = [];
   const { io } = ioWhoseReadsFail([], { prompt: '', event: CODEX_START });
   const effectsOf = io.receiverEffects;
-  const { exitCode, value } = await codexHook({ ...io, receiverEffects: (how) => { watched.push(how); return effectsOf(); } }, '--timeout', '1000', '--harness-process', JSON.stringify(CODEX_PROCESS));
-  assert.deepEqual([exitCode, value.ended, watched], [0, 'timeout', [{ watching: CODEX_PROCESS }]]);
+  const { exitCode, value } = await codexHook({ ...io, receiverEffects: ({ watching }) => { watched.push(watching); return effectsOf(); } }, '--timeout', '1000', '--harness-process', JSON.stringify(CODEX_PROCESS));
+  assert.deepEqual([exitCode, value.ended, watched], [0, 'timeout', [CODEX_PROCESS]]);
 });
 
 test("a claude receiver, whose harness does not wait on its hooks, runs where it was started and watches its own ancestry", async () => {
   const watched = [];
   const { io } = ioWhoseReadsFail([], { prompt: '', event: { session_id: SESSION, hook_event_name: 'SessionStart', source: 'startup' } });
   const effectsOf = io.receiverEffects;
-  const { value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--timeout', '1000'], { ...io, receiverEffects: (how) => { watched.push(how); return effectsOf(); } });
-  assert.deepEqual([value.ended, watched], ['timeout', [{ watching: undefined }]]);
+  const { value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--timeout', '1000'], { ...io, receiverEffects: ({ watching }) => { watched.push(watching); return effectsOf(); } });
+  assert.deepEqual([value.ended, watched], ['timeout', [undefined]]);
 });
 
 test("a codex hook in a session no member's prints nothing on standard output, starting no receiver", async () => {
