@@ -138,8 +138,7 @@ describe("a started forwarder's output", () => {
       await eventually(signal, () => isStopped(first), Boolean, 'the first forwarder stops inside its first renewal, having claimed the board');
       assert.deepEqual([await startOutputsLeft(board), (await stat(path.join(board.folder, FORWARDER_LOG))).isFile()], [[], true]);
     } finally {
-      posting?.kill('SIGKILL');
-      await board.close();
+      await allInTurn([() => posting?.kill('SIGKILL'), board.close]);
     }
   });
 });
@@ -167,9 +166,7 @@ describe('a command stopped while the forwarder it started claims the board', ()
       const said = await eventually(signal, () => linesSaid(path.join(board.folder, FORWARDER_LOG)), (lines) => lines.length > 0, "the forwarder's first line in the board's output file");
       assert.deepEqual(said[0], { forwarding: board.folder });
     } finally {
-      run?.kill('SIGKILL');
-      await held.close();
-      await board.close();
+      await allInTurn([() => run?.kill('SIGKILL'), held.close, board.close]);
     }
   });
 });

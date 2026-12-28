@@ -17,7 +17,7 @@ import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardProcesses, signalAll } from './support/places/local/started-forwarders.mjs';
 import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
 import { CRITICS_POSTS, criticsUnread, fixtureIn, leasedPids, markedPid, postDelivered, postOn, successorOf, theOneForwarder } from './support/places/local/started-forwarder-cases.mjs';
-import { isRunning, isStopped, runBoard, runCommand, startWatched, valueOf } from './support/places/run-board.mjs';
+import { allInTurn, isRunning, isStopped, runBoard, runCommand, startWatched, valueOf } from './support/places/run-board.mjs';
 import { THIS_HOST } from '../src/harness-process.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
@@ -186,8 +186,7 @@ describe("a forwarder that finds the record held by a process its lapsed lease d
       assert.ok(waiting.includes(answer.value.id), 'the post waited undelivered while the process held the record');
       await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the post is delivered once the process has let the record go');
     } finally {
-      await outsider?.stop();
-      await board.close();
+      await allInTurn([() => outsider?.stop(), board.close]);
     }
   });
 });
@@ -200,13 +199,7 @@ describe('a forwarder a command started that has not claimed the board within on
     await board.grant(GRANTS);
     held = await heldForwarderEnv(await newScratch());
   });
-  afterEach(async () => {
-    try {
-      await held.close();
-    } finally {
-      await board.close();
-    }
-  });
+  afterEach(() => allInTurn([() => held.close(), () => board.close()]));
   const heldEnv = () => envOver(board.envOf(), held.env);
 
   test('claims once it runs and delivers the post that started it, which was answered queued', async ({ signal }) => {

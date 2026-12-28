@@ -237,9 +237,8 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     },
     close: async () => {
       closing.abort();
-      for (const holder of holders) letGo(holder);
-      holders.clear();
       await allInTurn([
+        ...[...holders].map((holder) => () => letGo(holder)),
         () => rm(config, { force: true }),
         closeToNewForwarders,
         () => stopAll(forwarders.splice(0)),
@@ -282,8 +281,8 @@ function heldNow(holder, against) {
 }
 
 /** Ends the hold. It wrote nothing, so it rolls back, which unlike a commit cannot wait on another connection's read. */
+/** Closes a connection that holds the record, which lets it go. */
 function letGo(holder) {
-  holder.exec('ROLLBACK');
   holder.close();
 }
 

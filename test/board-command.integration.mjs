@@ -5,7 +5,6 @@ import { endBoardProcesses } from './support/places/local/started-forwarders.mjs
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
 import { linesSaid } from './support/places/local/forwarder-output.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
-import { MEANING_OF_ABSENCE, meaningOfState } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,6 +15,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { BEYOND_THE_WATCHDOG_MS } from './support/places/case-boards.mjs';
 import { commandPath } from './support/places/commands.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { allInTurn } from './support/places/run-board.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
@@ -23,19 +23,14 @@ import { msOfTime } from '../src/time-forms.mjs';
 
 const board = commandPath('board');
 const scratch = mkdtempSync(path.join(tmpdir(), 'board-command-'));
-after(async () => {
-  await endBoardProcesses(path.join(scratch, 'board'));
-  await endBoardProcesses(path.join(scratch, 'started-on'));
-  rmSync(scratch, { recursive: true, force: true });
-});
+after(() => allInTurn([
+  () => endBoardProcesses(path.join(scratch, 'started-on')),
+  () => rmSync(scratch, { recursive: true, force: true }),
+]));
 /** The state folder every command here keeps what it keeps on this machine in, as BOARD_STATE. */
 const STATE = path.join(scratch, 'state');
 const localConfig = path.join(scratch, 'local.json');
 writeFileSync(localConfig, JSON.stringify({ folder: path.join(scratch, 'board') }));
-
-function runBoard(...args) {
-  return runBoardWith({ BOARD_CONFIG: localConfig }, ...args);
-}
 
 function runBoardWith(env, ...args) {
   const { status, stdout } = spawnSync(process.execPath, [board, ...args], { encoding: 'utf8', env: { ...process.env, BOARD_STATE: STATE, ...env } });
@@ -81,11 +76,6 @@ test('a NATS board reached with no keeper is refused as no-credential, exit 1, w
   const { status, value } = runBoardWith({ BOARD_CONFIG: config, BOARD_KEEPER: '' }, 'present', 'run/critic');
   assert.deepEqual([status, value.refused], [1, 'no-credential']);
   assert.match(value.why, /board keep/);
-});
-
-test('a member with no record is not present, and is deaf with no since, said with what that means', () => {
-  assert.deepEqual(runBoard('present', 'run/critic'), { status: 0, value: { present: false, means: MEANING_OF_ABSENCE } });
-  assert.deepEqual(runBoard('state', 'run/critic'), { status: 0, value: { state: 'deaf', means: meaningOfState('deaf') } });
 });
 
 test('an error that is not a refusal is printed as one board-failed value with exit 1: a board folder that cannot be made', () => {

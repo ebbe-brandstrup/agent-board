@@ -272,8 +272,7 @@ describe('a receiver that leaves the ask of a kept read waiting', () => {
       const outcome = JSON.parse(ended.stdout);
       assert.deepEqual([ended.status, outcome.handedOver.includes(waiting.id), outcome.ended], [0, true, 'handed-over'], 'it ended while the forwarder was still held, within the watchdog');
     } finally {
-      await letGo?.();
-      await board.close();
+      await allInTurn([() => letGo?.(), board.close]);
     }
   });
 });

@@ -16,7 +16,7 @@ import { msOfTime } from '../src/time-forms.mjs';
 import { steppedClock, virtualClock } from './support/values/clock.mjs';
 import { BEYOND_THE_WATCHDOG_MS } from './support/places/case-boards.mjs';
 import { commandPath } from './support/places/commands.mjs';
-import { isRunning } from './support/places/run-board.mjs';
+import { allInTurn, isRunning } from './support/places/run-board.mjs';
 import { boardProcesses, endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
@@ -25,13 +25,7 @@ const newScratch = scratchFolders('board-starter-');
 const AS_ROOT = userInfo().uid === 0 && 'root may write in every folder, whatever its owner or mode';
 const started = [];
 const helds = [];
-afterEach(async () => {
-  try {
-    for (const held of helds.splice(0)) await held.close();
-  } finally {
-    for (const root of started.splice(0)) await endBoardProcesses(root);
-  }
-});
+afterEach(() => allInTurn([...helds.splice(0).map((held) => held.close), ...started.splice(0).map((root) => () => endBoardProcesses(root))]));
 /** The held-forwarder fixture for a case, closed with the case (`heldForwarderEnv`). */
 const heldForThisCase = async () => {
   const held = await heldForwarderEnv(await newScratch());

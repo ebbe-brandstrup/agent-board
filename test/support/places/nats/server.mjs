@@ -173,10 +173,7 @@ async function startedServer({ proofWait = PROOF_WAIT_S, line = MAX_CONTROL_LINE
       await killed(server.started);
       server = await launched(folder);
     },
-    stop: async () => {
-      await killed(server.started);
-      await rm(folder, { recursive: true, force: true });
-    },
+    stop: () => allInTurn([() => killed(server.started), () => rm(folder, { recursive: true, force: true })]),
   };
 }
 

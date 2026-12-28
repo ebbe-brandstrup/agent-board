@@ -80,6 +80,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
   let keepers = new Map();
   let forwarders = [];
   let first;
+  const allClosed = (each) => allInTurn([...each.values()].map((keeper) => keeper.close));
   const keeperOf = (member) => keepers.get(member) ?? keepers.get(first);
   const envOf = (member) => ({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state'), BOARD_KEEPER: keeperOf(member)?.socket ?? '' });
   const runAs = async (member, args, input) => valueOf(await runBoard(args, envOf(member), input));
@@ -124,13 +125,13 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
           issued.set(id, await keep(await credentialFrom(credential, { account: server.account })));
         }
       } catch (error) {
-        for (const keeper of issued.values()) await keeper.close();
+        await allClosed(issued);
         throw error;
       }
       const replaced = keepers;
       keepers = issued;
       first = [...issued.keys()][0];
-      for (const keeper of replaced.values()) await keeper.close();
+      await allClosed(replaced);
     },
     writeGrantsText: (name, text) => writeAtomically(path.join(grantsFolder, `${name}.json`), text, systemTiming.clock.now),
     removeGrantsTable: (name) => rm(path.join(grantsFolder, `${name}.json`)),

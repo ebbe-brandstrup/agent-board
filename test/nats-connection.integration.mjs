@@ -112,11 +112,11 @@ async function keeperNeverSigning(t, { jwt, user }) {
   });
   const own = path.join(folder, 'keeper.sock');
   await new Promise((resolve) => server.listen(own, resolve));
-  t.after(async () => {
+  t.after(() => new Promise((resolve) => {
+    server.close(resolve);
     for (const connection of held) connection.destroy();
-    await new Promise((resolve) => server.close(resolve));
-    await rm(folder, { recursive: true, force: true });
-  });
+  }));
+  t.after(() => rm(folder, { recursive: true, force: true }));
   return own;
 }
 

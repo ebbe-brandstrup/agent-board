@@ -15,7 +15,7 @@ import { EMPTY_WAKE_RECORD } from '../src/wake-record.mjs';
 import { ASKS, requestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { longestMemberId, MemberId } from '../src/member-id.mjs';
-import { isStopped, runBoard, valueOf } from './support/places/run-board.mjs';
+import { allInTurn, isStopped, runBoard, valueOf } from './support/places/run-board.mjs';
 import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { startStoppedAtNoForm } from './support/places/local/stopped-reader.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
@@ -181,9 +181,7 @@ test("a command that found a new board's folder naming no form, held there while
     const answer = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     assert.equal(answer.refused, undefined, JSON.stringify(answer));
   } finally {
-    command.kill('SIGCONT');
-    await command.stop();
-    await endBoardProcesses(root);
+    await allInTurn([command.stop, () => endBoardProcesses(root)]);
   }
 });
 

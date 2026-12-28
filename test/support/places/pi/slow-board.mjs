@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { mkdir, open, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { runProcess } from '../run-board.mjs';
+import { allInTurn, runProcess } from '../run-board.mjs';
 import { eventually } from '../../values/watchdog.mjs';
 
 /**
@@ -27,9 +27,7 @@ export async function slowBoardAtShutdown(scratch) {
     env: { NODE_OPTIONS: `--import=${probeIn(folder)}` },
     stopped,
     letGo: (signal) => eventually(signal, () => wroteAByte(go), Boolean, 'the held board-state waits on its pipe, and is written its byte'),
-    close: async () => {
-      for (const pid of await stopped()) killedIfThere(pid);
-    },
+    close: async () => allInTurn((await stopped()).map((pid) => () => killedIfThere(pid))),
   };
 }
 

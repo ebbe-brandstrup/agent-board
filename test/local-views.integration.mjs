@@ -7,7 +7,7 @@ import { LAPSES_ONLY_WHEN_TOLD } from './support/places/case-boards.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
 import { startForwarderStoppingBeforeTheMark, startStoppedReader } from './support/places/local/stopped-reader.mjs';
-import { isStopped, startWatched } from './support/places/run-board.mjs';
+import { allInTurn, isStopped, startWatched } from './support/places/run-board.mjs';
 import { commandPath } from './support/places/commands.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
@@ -58,7 +58,6 @@ describe("the local board's published views, which members read in place of the 
       const { value: facts } = await board.run(['facts', during.id, '--as', MEMBERS.critic]);
       assert.equal(typeof facts.delivered, 'string');
     } finally {
-      reader.kill('SIGCONT');
       await reader.stop();
     }
   });
@@ -82,9 +81,7 @@ describe("the local board's published views, which members read in place of the 
       const { value: facts } = await board.run(['facts', id, '--as', MEMBERS.critic]);
       assert.equal(typeof facts.delivered, 'string', 'the recipient is shown the post delivered');
     } finally {
-      forwarder.kill('SIGCONT');
-      await forwarder.stop();
-      await posting.stop();
+      await allInTurn([forwarder.stop, posting.stop]);
     }
   });
 });

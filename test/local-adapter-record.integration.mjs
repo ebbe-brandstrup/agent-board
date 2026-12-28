@@ -18,6 +18,7 @@ import { meaningOfQueued, newFact, newPost } from '../src/records.mjs';
 import { ASKS, parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { boardFolderInThisForm } from '../src/local/folder-opening.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
+import { allInTurn } from './support/places/run-board.mjs';
 import { withoutBoardEntry } from './support/values/local/without-board-entry.mjs';
 import { boundedClock, systemTiming, virtualClock } from './support/values/clock.mjs';
 import { timingOf } from '../src/timing.mjs';
@@ -70,7 +71,6 @@ test('a read while another connection holds the record answers at once from the 
     const facts = await openLocalBoard(root, timingOn(clock), context).port.facts(critic, id);
     assert.equal(facts.delivered, timeText(START));
   } finally {
-    holder.exec('ROLLBACK');
     holder.close();
   }
   assert.deepEqual(clock.slept, []);
@@ -129,7 +129,6 @@ test("a board whose first ask for a forwarder fails, as where the board's forwar
     await chmod(folder.forwarderLease, 0o755);
     assert.deepEqual(await board.present(critic), { present: false });
   } finally {
-    await chmod(folder.forwarderLease, 0o755);
-    await endBoardProcesses(root);
+    await allInTurn([() => chmod(folder.forwarderLease, 0o755), () => endBoardProcesses(root)]);
   }
 });

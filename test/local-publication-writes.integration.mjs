@@ -10,6 +10,7 @@ import { readLastPage, readMark, readViews } from '../src/local/view-reads.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { ALL_OF_IT, criticsFirstPage, CRITICS_POSTS, FIRST, SECOND, boardWithOnePost, builder, critic, garbled, isThere, namesIn, publicationStamp, postOf, readByAMember, versionFileOf } from './support/places/local/published-board.mjs';
+import { allInTurn } from './support/places/run-board.mjs';
 
 /*
  * The local publication, against a real record and real folders: what a publication writes and in what order, what
@@ -182,8 +183,7 @@ test('neither a publication nor a check writes a view while another connection h
     await checkNext(folder, record, undefined, { now: publicationStamp });
     assert.deepEqual(await readByAMember(folder), ALL_OF_IT);
   } finally {
-    another.close();
-    record.close();
+    await allInTurn([another.close, record.close]);
   }
 });
 

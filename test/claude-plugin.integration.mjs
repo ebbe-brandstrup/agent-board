@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { doorPath } from './support/places/commands.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
-import { startWatched } from './support/places/run-board.mjs';
+import { allInTurn, startWatched } from './support/places/run-board.mjs';
 import { harnessEvent } from './support/values/harness-events.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 
@@ -66,8 +66,7 @@ describe('the Claude Code plugin on a local board', () => {
       const record = await eventually(signal, () => board.memberRecord(critic), (held) => held.waiterEnded !== undefined || held.ended !== undefined, "the receiver sees its harness process's end");
       assert.deepEqual([record.ended !== undefined, (await stateOf()).state], [true, 'offline']);
     } finally {
-      harness.kill('SIGKILL');
-      killGroupIfStill(Number(String(wrapper).trim()));
+      await allInTurn([() => harness.kill('SIGKILL'), () => killGroupIfStill(Number(String(wrapper).trim()))]);
     }
   });
 });

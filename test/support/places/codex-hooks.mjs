@@ -1,6 +1,6 @@
 import { createInterface } from 'node:readline';
 import { eventually, NO_CASE } from '../values/watchdog.mjs';
-import { runProcess, startWatched } from './run-board.mjs';
+import { allInTurn, runProcess, startWatched } from './run-board.mjs';
 
 /**
  * A stand-in for a Codex process that runs hooks as Codex 0.170.0 was measured to: each through
@@ -8,13 +8,13 @@ import { runProcess, startWatched } from './run-board.mjs';
  * event on standard input, and the hook counted as ended once it has exited and both its outputs
  * have closed. A hook still running when the case says its timeout has come has its whole process
  * group ended with SIGKILL, as Codex ends it; a hook that ended before leaves what it started
- * running. It runs until it is killed, as Codex's process does while its session lasts.
+ * running, and has nothing to end. It runs until it is killed, as Codex's process does while its session lasts.
  */
 const STAND_IN = `const { spawn } = require('node:child_process');
 let hook;
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   const { command, input, timedOut } = JSON.parse(line);
-  if (timedOut) { if (hook) process.kill(-hook.pid, 'SIGKILL'); return; }
+  if (timedOut) return void (hook && killGroup(hook.pid));
   hook = spawn('/bin/sh', ['-c', command], { stdio: ['pipe', 'pipe', 'pipe'], detached: true });
   const printed = { stdout: '', stderr: '' };
   hook.stdout.on('data', (chunk) => { printed.stdout += chunk; });
@@ -25,6 +25,10 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
     process.stdout.write(JSON.stringify({ status, signal, ...printed }) + '\\n');
   });
 });
+/* A hook that has ended is no group to kill, though this process has yet to be told of its exit. */
+function killGroup(pid) {
+  try { process.kill(-pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+}
 setInterval(() => {}, 60_000);`;
 
 /**
@@ -53,13 +57,13 @@ export async function startCodex({ env, cwd }) {
       return answer;
     },
     timeOut,
-    end: async () => {
-      timeOut();
-      await running;
-      codex.kill('SIGKILL');
-      await codex.exited;
-      await endReceiversWatching(codex.pid);
-    },
+    end: () => allInTurn([
+      timeOut,
+      () => running,
+      () => codex.kill('SIGKILL'),
+      () => codex.exited,
+      () => endReceiversWatching(codex.pid),
+    ]),
   };
 }
 

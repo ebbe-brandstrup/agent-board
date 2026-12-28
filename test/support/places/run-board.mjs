@@ -11,6 +11,8 @@ import { stoppedInEveryThread } from '../values/process-states.mjs';
 import { helpArgsFor, isAccountedFor } from '../values/named-refusals.mjs';
 import { processIdentity, THIS_HOST } from '../../../src/harness-process.mjs';
 
+export { allInTurn } from '../values/in-turn.mjs';
+
 /**
  * Runs `board` with `args` in `env`, with `input.stdin`, where given, on its standard input.
  *
@@ -394,24 +396,4 @@ async function childrenOf(pid) {
 export async function stopAll(stoppable) {
   const failed = (await Promise.allSettled(stoppable.map((one) => one.stop()))).find(({ status }) => status === 'rejected');
   if (failed !== undefined) throw failed.reason;
-}
-
-/**
- * Runs every step of a cleanup, one after another in the order given, whatever the steps before it
- * did, so a step that throws does not leave the later ones undone, such as a board whose port fails
- * to close still having its forwarders stopped.
- *
- * @param {(() => unknown)[]} steps
- * @throws the first failure among them, once every step has run
- */
-export async function allInTurn(steps) {
-  const failures = [];
-  for (const step of steps) {
-    try {
-      await step();
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  if (failures.length > 0) throw failures[0];
 }

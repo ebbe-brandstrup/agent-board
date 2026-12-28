@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { letGoOfReader, makeNamedPipe } from '../named-pipe.mjs';
+import { allInTurn } from '../run-board.mjs';
 
 /**
  * What a case gives a board's commands to hold the first forwarder they start before it runs
@@ -31,11 +32,13 @@ export async function heldForwarderEnv(scratch) {
       if ((await pidIn(marker)) === undefined) return;
       await letGoOfReader(signal, `${marker}.go`, 'the held forwarder waits on its pipe, and is let go');
     },
-    close: async () => {
-      await rename(folder, closed).catch((error) => { if (error?.code !== 'ENOENT') throw error; });
-      const held = await pidIn(path.join(closed, 'marker'));
-      if (held !== undefined) killedIfThere(held);
-    },
+    close: () => allInTurn([
+      () => rename(folder, closed).catch((error) => { if (error?.code !== 'ENOENT') throw error; }),
+      async () => {
+        const held = await pidIn(path.join(closed, 'marker')) ?? await pidIn(marker);
+        if (held !== undefined) killedIfThere(held);
+      },
+    ]),
   };
 }
 

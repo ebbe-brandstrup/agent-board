@@ -244,7 +244,6 @@ test('a decision waits on its clock for a record another connection holds howeve
   try {
     await record.decide(() => recorded(post(P1, 'let go', 0), fact('delivered', P1, 0)));
   } finally {
-    if (holder.isTransaction) holder.exec('ROLLBACK');
     holder.close();
   }
   assert.ok(clock.now() >= start + ONE_MINUTE);
@@ -276,7 +275,6 @@ test('a decision waiting for a record another connection holds ends, recording n
   try {
     await assert.rejects(record.decide(() => recorded(post(P1, 'never', 0), fact('delivered', P1, 0))), (error) => error.name === 'AbortError');
   } finally {
-    holder.exec('ROLLBACK');
     holder.close();
   }
   assert.deepEqual([record.post(P1), record.commitNumber()], [undefined, 0]);
@@ -294,7 +292,6 @@ test('a decision whose commit finds a reader still reading waits for it, and is 
   try {
     await record.decide(() => recorded(post(P1, 'after the reader', 0), fact('delivered', P1, 0)));
   } finally {
-    if (reader.isTransaction) reader.exec('ROLLBACK');
     reader.close();
   }
   assert.equal(record.post(P1).text, 'after the reader');
