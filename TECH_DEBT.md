@@ -573,6 +573,14 @@ receiver loads, since one given through the environment stops every command of t
 session learns why it cannot be woken; its senders are told either way. Revisit when Codex is seen to end a hook
 otherwise, or when the fixture takes an installation of the case's own for another reason.
 
+## The cases of the hook commands rest on the step's own time limit
+
+A hook's command gives up on the board after 5 s, `STEP_WAIT_MS`, a constant no configuration sets. The one case that runs each such
+command across its real boundary, for `board-read`, `board-state`, `board-turn` and `board-agy-hook`, reads a command that gave up
+as a failure, so it fails where a sound board takes longer than that to answer. The slowest answer measured took 1.2 s, on a machine under load,
+and the full gate passed at a load average of 136 on 16 cores. Closing it takes a way to hand the command its limit, which only a test would use.
+Revisit if one of them fails that way.
+
 ## No gate checks the paths the probes under `probes/` run
 
 The probes are run by hand, never by a gate, so a test fixture a probe runs by its path can be moved or removed with
@@ -873,6 +881,15 @@ hand-over (`lastInReach`), 15 minutes at the defaults, also where the turn is at
 one conversation, each tool call would renew the turn's claim and hold the fact back. The read is recorded once it comes, and
 stands beside the fact. Rejected: a turn claim for each conversation in the wake record, a write per tool call for a case that
 takes a turn of a quarter of an hour in a conversation its user has left. Revisit when that is seen in real use.
+
+## agy drops a message handed over while it ends a failed turn
+
+agy shows its model what a background command printed once the command ends. Where that falls while the `Stop` hook of a turn
+that failed on a model error still runs, and the hook lets the turn end, agy holds the message back until its user's next
+prompt. Seen on agy 1.6.4 with the hook held open for 9 s. The hook takes well under a second, so the
+moment is short, and the member reads `deaf` afterwards, so its senders are told. A second look for messages as the hook ends would
+only shorten the moment. Closing it takes a mark that a turn is ending, which receivers wait on, and something to clear the mark once
+agy is idle, where agy runs no hook. Revisit when agy runs one there, or if a session is seen deaf this way.
 
 ## Every conversation of an agy process keeps a receiver of its own
 

@@ -244,3 +244,11 @@ is read whole from standard input. They are being restored. The other behaviours
   told nothing until the hang ends, as the forwarder judges reach by the serving conversation's run alone. With it goes the second rate of
   looking while standing by.
 - **Trial run of the full gate** on `6539852` beside 48 busy processes: passed in 1043 s, load average 136 at its end on 16 cores.
+
+## 2026-12-28: a hung conversation's sender is told, and three limits are written down
+
+- **A message is judged by the run it was handed to,** whichever conversation serves. On real agy the sender is told 29.5 s after the hand-over, with
+  the leases shortened, where nothing came in 74 s before.
+- **A receiver standing by looks at the board every 2 s, always;** only the look at agy's list is slower.
+- **Three limits are in the documents for the captain to accept:** agy drops a message handed over while it ends a failed turn; an `Interrupt` hook of
+  Codex's slower than about 3 s leaves the member `working`; and the cases of the hook commands rest on the product's fixed 5 s.

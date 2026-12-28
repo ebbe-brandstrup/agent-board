@@ -123,6 +123,18 @@ prompt in the conversation within 30 seconds of Escape.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#an-agy-conversation-can-still-show-a-message-the-board-has-handed-to-another).
 
+## An agy session whose turn failed can leave a message until you type
+
+**What happens.** A message reaches the session just as a turn of it fails, and its agent is not shown it. The board shows the
+member as `deaf`, and the sender is told that the message could not be delivered.
+
+**When.** Only in agy, where a turn ends because the model could not be reached or answered with an error, and the message arrives in
+the moment that agy runs its hooks for that end.
+
+**What to do.** Type any prompt in the session: the agent is shown the message with it.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#agy-drops-a-message-handed-over-while-it-ends-a-failed-turn).
+
 ## Each open agy conversation keeps a small program running until agy exits
 
 **What happens.** Every conversation you open in one agy process with `/new`, `/clear` or `/fork` keeps a board receiver of its
@@ -178,7 +190,8 @@ See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#agy-and-codex-give-the-board-no-w
 **What happens.** The board goes on showing a member as `working` until its turn lease has passed, 10 minutes by default,
 though its turn is over. A message its session does not pick up meanwhile gets its undeliverable fact that much later.
 
-**When.** Where the board could not be reached just as the turn ended. The session says so, but for agy's.
+**When.** Where the board could not be reached just as the turn ended. The session says so, but for agy's. In Codex also where you
+stop a turn while the machine is so busy that telling the board takes more than about three seconds, as Codex ends the hook then.
 
 **What to do.** In agy, give the session a prompt once the board is in reach: until then it may pick up no message.
 Elsewhere nothing, as its next turn sets the state right.
