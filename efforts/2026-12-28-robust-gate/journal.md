@@ -272,3 +272,4 @@ Five full gates on `184797b`, two of them beside 48 busy processes: three passed
   unreliable. A wait now asks again where the server says that it failed, rather than that it refuses, and gives up with the server's own words after
   the connection lease. The answer was taken from a real server whose folder for listeners was closed to writes: status 500, code 10012. The
   views a listing makes are kept in memory, so they cannot meet it.
+- Each new case was seen red on a deliberate break, six breaks in all.
