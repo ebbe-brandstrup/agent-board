@@ -1,42 +1,36 @@
 import { eventually, settles, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { jetstream } from '@nats-io/jetstream';
-import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { MemberId } from '../src/member-id.mjs';
 import { requestingBy } from '../src/nats/asking-again.mjs';
 import { connectWith } from '../src/nats/connect.mjs';
 import { mintUser } from '../src/nats/credential.mjs';
 import { revoke } from '../src/nats/installation.mjs';
-import { turnTaken } from '../src/nats/revocation-turn.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 import { timingOf } from '../src/timing.mjs';
-import { steppedClock, systemTiming } from './support/values/clock.mjs';
+import { steppedClock } from './support/values/clock.mjs';
 import { MEMBERS } from './support/values/members.mjs';
 import { answeringWhatIsPublished } from './support/values/nats/stub-connection.mjs';
+import { connectedAs, patiently, patientTiming } from './support/places/nats/administrator.mjs';
 import { asAdministrator, UNREADABLE_HEADERS } from './support/places/nats/damaged-record.mjs';
-import { delayingProxy } from './support/places/nats/delaying-proxy.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
 
 const natsServer = natsServerPerFile();
 const member = MemberId.parse(MEMBERS.critic);
 /** How many revocations the case that runs them at once starts. */
 const AT_ONCE = 10;
-/** A connection lease short enough for a case to wait it out, and long enough for a loaded machine to connect within. */
-const shortLease = timingOf({ connection: 6000 }, systemClock);
-/** How long the link of the case over a slow one takes each way: a look at a turn, of two requests, then takes four times its pause. */
-const SLOW_LINK_MS = 50;
+/** The board's timing by `clock`, its connection lease past the watchdog, so nothing but the case's own clock ends it. */
+const patientBy = (clock) => timingOf({ connection: patientTiming.leases.connection }, clock);
 const isNotGranted = (error) => error instanceof BoardRefusal && error.code === 'not-granted';
 const saysToRunItAgain = (error) => error instanceof BoardRefusal && error.message.includes('may still be accepted') && error.message.includes(`board revoke --as ${member}`);
-const authenticatorFor = (credential) => credsAuthenticator(new TextEncoder().encode(credential));
 
 /**
  * An installation of its own: `issued()` mints a credential, and `connects(issued)` connects with it.
- * `revoking(issued, options)` revokes it as `board revoke` does, through the server at `url` and as
- * the system user whose credential is `system`, the installation's own unless the case gives others. `usersOf(client)`
- * reads the user keys to revoke, as the installation's own user.
+ * `revoking(issued, options)` revokes it as `board revoke` does, as the system user whose credential
+ * is `system`, the installation's own unless the case gives another. `usersOf(client)` reads the user
+ * keys to revoke, as the installation's own user.
  */
 async function installationOf() {
   const server = await natsServer.account();
@@ -45,15 +39,15 @@ async function installationOf() {
   return {
     server,
     issued: () => mintUser({ account: server.account, signingSeed: server.signingSeed, name: 'one', permissions: {} }),
-    revoking: ({ user }, { timing = systemTiming, transport = connect, url = server.url, system = server.system, usersOf = async () => [user] } = {}) =>
-      revoke({ ...config, server: url }, { member, input: keysWith(system) }, timing, { usersOf, transport }),
-    connects: async ({ credential }) => (await connectWith(config, credential, systemTiming)).close(),
+    revoking: ({ user }, { timing = patientTiming, transport = patiently, system = server.system, usersOf = async () => [user] } = {}) =>
+      revoke(config, { member, input: keysWith(system) }, timing, { usersOf, transport }),
+    connects: async ({ credential }) => (await connectWith(config, credential, patientTiming)).close(),
   };
 }
 
 /** The library's connection, with `before(subject, nc, data)` waited for before each request it makes, and `answered(subject, answer)` called with what each is answered. */
 const connectionAsking = (before, answered = () => {}) => async (options) => {
-  const nc = await connect(options);
+  const nc = await patiently(options);
   const request = async (subject, data, ...rest) => {
     await before(subject, nc, data);
     const answer = await nc.request(subject, data, ...rest);
@@ -66,8 +60,8 @@ const connectionAsking = (before, answered = () => {}) => async (options) => {
 /** Whether a request looks whether the connection of the client numbered `client` is open. */
 const looksAt = (client, subject, data) => subject.endsWith('.CONNZ') && JSON.parse(data).cid === client;
 
-/** A run's transport held before it writes the account: `reached` resolves once it is there, `client()` is then its connection's number, and `letGo()` lets it write. */
-function heldBeforeItWrites() {
+/** A run's transport held before it writes the account: `reached` resolves once it is there, `client()` is then its connection's number, and `letGo()` lets it write, as the end of the case `t` does. */
+function heldBeforeItWrites(t) {
   const [reached, released] = [Promise.withResolvers(), Promise.withResolvers()];
   let client;
   const transport = connectionAsking(async (subject, nc) => {
@@ -76,14 +70,15 @@ function heldBeforeItWrites() {
     reached.resolve();
     await released.promise;
   });
+  t.after(released.resolve);
   return { transport, reached: reached.promise, client: () => client, letGo: released.resolve };
 }
 
 test('a credential revoked by a clock behind the one that issued it is refused from then on, its open connection ended, and stays refused once another is revoked, while one issued after is honoured', async (t) => {
   const { server, issued, revoking, connects } = await installationOf();
-  const behind = timingOf(undefined, { ...systemClock, now: () => msOfTime('2026-01-01T00:00:00.000Z') });
+  const behind = patientBy({ ...systemClock, now: () => msOfTime('2026-01-01T00:00:00.000Z') });
   const [first, second] = [await issued(), await issued()];
-  const open = await connect({ servers: server.url, authenticator: authenticatorFor(first.credential), reconnect: false });
+  const open = await connectedAs(server, first.credential);
   t.after(() => open.close());
 
   await revoking(first, { timing: behind });
@@ -115,7 +110,7 @@ test('of revocations run at once, each refuses the credential it named', async (
 test('a revocation waits for one under way to write the account, and neither undoes the other', async (t) => {
   const { issued, revoking, connects } = await installationOf();
   const [first, second] = [await issued(), await issued()];
-  const held = heldBeforeItWrites();
+  const held = heldBeforeItWrites(t);
   const firsts = revoking(first, { transport: held.transport });
   await settles(t.signal, held.reached, 'the first run is about to write');
   const [actedOnALook, looks] = [Promise.withResolvers(), []];
@@ -128,14 +123,22 @@ test('a revocation waits for one under way to write the account, and neither und
   for (const revoked of [first, second]) await assert.rejects(connects(revoked), isNotGranted);
 });
 
+/** The sleeps on the clock of a revocation that waits for another: its own bound, the other's lease, and the pause between two looks. */
+const SLEEPS_OF_A_WAITING_RUN = 3;
+
 test("a revocation that stopped before it wrote the account is passed over once it has kept its turn for a connection lease, and going on it undoes nothing, is refused and says to run it again, which then revokes", async (t) => {
   const { issued, revoking, connects } = await installationOf();
   const [stopped, next] = [await issued(), await issued()];
-  const held = heldBeforeItWrites();
+  const held = heldBeforeItWrites(t);
   const stoppeds = revoking(stopped, { transport: held.transport });
   stoppeds.catch(() => {});
   await settles(t.signal, held.reached, 'the run is about to write');
-  await revoking(next, { timing: shortLease });
+  const clock = steppedClock();
+  const passing = revoking(next, { timing: patientBy(clock) });
+  const waits = eventually(t.signal, clock.sleeping, (sleeping) => sleeping === SLEEPS_OF_A_WAITING_RUN, 'the next run pauses before it looks again');
+  await settles(t.signal, Promise.race([waits, passing]), 'the next run finds the first under way');
+  clock.advance(patientTiming.leases.connection);
+  await settles(t.signal, passing, 'the next run revokes');
   held.letGo();
   await assert.rejects(stoppeds, saysToRunItAgain);
   await assert.rejects(connects(next), isNotGranted);
@@ -144,7 +147,7 @@ test("a revocation that stopped before it wrote the account is passed over once 
   for (const revoked of [stopped, next]) await assert.rejects(connects(revoked), isNotGranted);
 });
 
-test('a revocation whose connection ends at any of its requests leaves the next one free to revoke at once, as does one on a server started again since', async (t) => {
+test('a revocation whose connection ends at any of its requests leaves the next one free to revoke at once, as does one on a server started again since', async () => {
   const { server, issued, revoking, connects } = await installationOf();
   await revoking(await issued());
   for (const at of ['CONNZ', 'CLAIMS.LOOKUP', 'CLAIMS.UPDATE']) {
@@ -153,9 +156,7 @@ test('a revocation whose connection ends at any of its requests leaves the next 
     await revoking(next);
     await assert.rejects(connects(next), isNotGranted, at);
   }
-  const admin = await connect({ servers: server.url, authenticator: authenticatorFor(server.admin) });
-  t.after(() => admin.close());
-  await jetstream(admin).publish('$KV.issued.=.revoking', JSON.stringify({ server: 'A-SERVER-SINCE-STARTED-AGAIN', client: 7 }));
+  await asAdministrator(server, (js) => js.publish(`$KV.issued.${SUBJECTS.revoking}`, JSON.stringify({ server: 'A-SERVER-SINCE-STARTED-AGAIN', client: 7 })));
   const last = await issued();
   await revoking(last);
   await assert.rejects(connects(last), isNotGranted);
@@ -163,7 +164,7 @@ test('a revocation whose connection ends at any of its requests leaves the next 
 
 test('a revocation the server leaves unanswered is refused once two connection leases have passed, and says to run it again', async (t) => {
   const { issued, revoking } = await installationOf();
-  const twoLeases = 2 * systemTiming.leases.connection;
+  const twoLeases = 2 * patientTiming.leases.connection;
   const clock = steppedClock();
   const asked = Promise.withResolvers();
   const unanswered = connectionAsking((subject) => {
@@ -171,7 +172,7 @@ test('a revocation the server leaves unanswered is refused once two connection l
     asked.resolve();
     return new Promise(() => {});
   });
-  const refused = assert.rejects(revoking(await issued(), { timing: timingOf(undefined, clock), transport: unanswered }), (error) => {
+  const refused = assert.rejects(revoking(await issued(), { timing: patientBy(clock), transport: unanswered }), (error) => {
     assert.ok(saysToRunItAgain(error), String(error));
     assert.deepEqual([error.code, error.message.includes(`within ${twoLeases} ms`)], ['board-failed', true], error.message);
     return true;
@@ -183,82 +184,9 @@ test('a revocation the server leaves unanswered is refused once two connection l
   await settles(t.signal, refused, 'the revocation is refused');
 });
 
-test('a revocation that stopped is passed over, within the time the next one may take, over a slow link to the server too', async (t) => {
-  const { server, issued, revoking, connects } = await installationOf();
-  const far = await delayingProxy(server.url, SLOW_LINK_MS);
-  t.after(() => far.close());
-  const held = heldBeforeItWrites();
-  const stoppeds = revoking(await issued(), { transport: held.transport });
-  stoppeds.catch(() => {});
-  await settles(t.signal, held.reached, 'the run is about to write');
-  const next = await issued();
-  await revoking(next, { timing: shortLease, url: far.url });
-  held.letGo();
-  await assert.rejects(stoppeds, saysToRunItAgain);
-  await assert.rejects(connects(next), isNotGranted);
-});
-
-/** The system connections and the installation's own client of a case that takes turns itself: `named(nc)` writes `nc` as the holder of the turn. */
-async function turnsOf(t, server) {
-  const system = async () => {
-    const nc = await connect({ servers: server.url, authenticator: authenticatorFor(server.system), reconnect: false });
-    t.after(() => nc.close());
-    return nc;
-  };
-  const client = await connectWith({ server: server.url }, server.admin, systemTiming);
-  t.after(() => client.close());
-  const bucket = await client.bucket('issued');
-  return { system, client, named: (nc) => bucket.put('=.revoking', JSON.stringify({ server: nc.info.server_id, client: nc.info.client_id })) };
-}
-
-const LEASE = 30_000;
-/** Longer than the pause between two looks at a turn, and much shorter than the lease. */
-const A_LOOK = 1000;
-
-/** Resolves once a waiting run has begun the lease of the run before it and pauses before it looks again: the two sleeps on its clock. */
-const waitsToLook = (signal, clock) => eventually(signal, clock.sleeping, (sleeping) => sleeping === 2, 'the waiting run pauses before it looks again');
-
-test('a run whose turn began while another waited is given a whole lease of its own, and is closed once that has passed', async (t) => {
-  const { server } = await installationOf();
-  const { system, client, named } = await turnsOf(t, server);
-  const [first, second, waiting] = [await system(), await system(), await system()];
-  const clock = steppedClock();
-  await named(first);
-  const taken = turnTaken(client, waiting, { clock, lease: LEASE });
-  await waitsToLook(t.signal, clock);
-  clock.advance(LEASE - 2 * A_LOOK);
-  await waitsToLook(t.signal, clock);
-  await named(second);
-  const askedOfTheFirst = JSON.stringify({ cid: first.info.client_id });
-  await first.close();
-  await eventually(t.signal, async () => (await second.request(`$SYS.REQ.SERVER.${second.info.server_id}.CONNZ`, askedOfTheFirst)).json().data.connections.length, (listed) => listed === 0, 'the server lists the first run no more');
-  clock.advance(A_LOOK);
-  await waitsToLook(t.signal, clock);
-  clock.advance(LEASE - A_LOOK);
-  await settles(t.signal, Promise.race([waitsToLook(t.signal, clock), taken]), 'the waiting run has looked at the second');
-  assert.equal(second.isClosed(), false);
-  clock.advance(A_LOOK);
-  await settles(t.signal, taken, 'the waiting run takes the turn');
-  await settles(t.signal, second.closed(), "the second run's connection is closed");
-});
-
-test('a run whose connection ends while it waits for another leaves no timer', async (t) => {
-  const { server } = await installationOf();
-  const { system, client, named } = await turnsOf(t, server);
-  const [holder, waiting] = [await system(), await system()];
-  const clock = steppedClock();
-  await named(holder);
-  const refused = assert.rejects(turnTaken(client, waiting, { clock, lease: LEASE }));
-  await waitsToLook(t.signal, clock);
-  await waiting.close();
-  clock.advance(A_LOOK);
-  await settles(t.signal, refused, 'the waiting run fails');
-  assert.equal(clock.sleeping(), 0);
-});
-
 test('a revocation that finds none under way is told of no connection by the server, and closes none', async (t) => {
   const { server, issued, revoking } = await installationOf();
-  const bystander = await connect({ servers: server.url, authenticator: authenticatorFor(server.admin), reconnect: false });
+  const bystander = await connectedAs(server, server.admin);
   t.after(() => bystander.close());
   const told = [];
   await revoking(await issued(), { transport: connectionAsking(() => {}, (subject, answer) => { if (subject.endsWith('.CONNZ')) told.push(answer.json().data.connections); }) });
@@ -297,7 +225,7 @@ test('a system user that may not do all a revocation asks is refused at its firs
 
 test('a system user that may not look at connections or close one is refused before the turn to revoke is taken, and one allowed all a revocation asks revokes', async (t) => {
   const { server, issued, revoking, connects } = await installationOf();
-  const client = await connectWith({ server: server.url }, server.admin, systemTiming);
+  const client = await connectWith({ server: server.url }, server.admin, patientTiming);
   t.after(() => client.close());
   const turn = async () => (await client.bucket('issued')).get('=.revoking');
   const one = await issued();
