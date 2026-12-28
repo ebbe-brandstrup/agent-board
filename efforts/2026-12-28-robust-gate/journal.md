@@ -208,3 +208,11 @@ Two rulings on the agy findings:
 - **A receiver started while the views are made again arms at once and waits as an armed one does.** The wake record is tidied of read
   messages later, which is all that had needed the views at a start.
 - **Left, not measured:** a receiver stopped while it counts a long backlog on a slow link finishes the count first.
+
+## 2026-12-28: test guards restored, and every cleanup reached
+
+- **The recorder's wiring and a NATS post's time to give up** have their cases again, each seen red.
+- **Every cleanup of a case, a suite and a file runs whatever the one before it did.** `node:test` runs no `after` hook past one that fails,
+  which was cause 3 of the six readings in its general form, so the test module that every case is declared through now sees to it.
+- **The port suite's deadline case** runs on a clock that the case steps.
+- After the merge 2274 unit cases pass. The 586 cases of the board's integration files had passed on the merge before it.
