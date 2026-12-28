@@ -26,3 +26,30 @@ morning.
 Six independent readers, a slice each, told to establish each finding by holding one step back until the case fails:
 started forwarders; the local store and views; NATS doors; harness and command doors; flows and harness runs; the board port
 suites with the fixtures everything rests on.
+
+## 2026-12-28: what the readings share
+
+Four of six readings are in: started forwarders, NATS doors, harness and command doors, the port suites. Nearly every
+finding was made to happen by holding one step back. They share four causes.
+
+- **A real time limit runs while the case still has to reach its step.** By far the widest: short forwarder leases, a
+  command's `--timeout`, and limits of the NATS client library's own that nobody wrote down.
+- **One process's progress is taken as proof of another's,** or a state that passes is waited for.
+- **Cleanup that a failing case does not reach,** which leaves processes behind and hides the first failure.
+- **A fixture does by hand, less well, what the board already does:** a grants table written in place, a port let go and
+  taken again.
+
+**Chosen: the case brings the moment about by an event;** a length no assertion rests on lies beyond the watchdog, and a rule
+that a core holds is a unit case on a virtual clock.
+Rejected: longer limits, which only move the load at which a case fails.
+
+**Faults of the board found on the way:**
+
+- A forwarder connecting to a NATS server that accepts and never answers took two minutes to end after SIGTERM. Being fixed.
+- After a NATS server restarts, a message answered as delivered is missing from `inbox --unread` for 45 to 136 ms, in 8
+  restarts of 9. Being fixed.
+- A grants table read while it is written in place refuses a post for good, once in 150 posts with the table rewritten every
+  10 ms. The board's rule is that a broken table grants nothing, so changing it is the captain's choice.
+- `board-receive --timeout T` can take about 2T where its forwarder is slow. Which reading its contract supports is being looked at.
+
+**A reader went wrong:** one early stub claimed that signalled process ids had been reused. The reader withdrew it.
