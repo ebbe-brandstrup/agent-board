@@ -76,7 +76,9 @@ const keptReadsUntil = (renewalDue, { deadline }) => ({ ask: ASKS.keptReads, unt
  * given no time left (a `timeout` of 0 or less), which ends it at its timeout, or its row keeps its
  * run for its harness process and that process cannot be read, since a wake of such a run must name
  * the process holding it; where the process is gone nobody is there to wake, and the messages go to
- * the next run. It ends,
+ * the next run. It ends at its timeout only once the board has answered it, so one whose time was over before then
+ * asks the board for the member's presence, which changes nothing there, and a board it cannot reach refuses it
+ * `no-board`, whichever step the time ran out in; a local board, a folder it reads, answers it whatever the time. It ends,
  * handing nothing more over, once a newer receiver is armed for the member or none is, once its
  * session has ended, once it is asked to stop, at its timeout or at its row's longest wait; it
  * checks each before every look and again before committing a wake. A row that hands over by
@@ -170,7 +172,10 @@ export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = 
   const endedFirst = endedInItsProcess(yield { ask: ASKS.process });
   if (endedFirst !== undefined) return { ...outcome, ended: endedFirst };
   const end = endOf({ longestWait: harness.longestWait, startedAt, timeout });
-  if (timeout <= 0) return { ...outcome, ended: 'timeout' };
+  if (timeout <= 0) {
+    yield { ask: ASKS.presence };
+    return { ...outcome, ended: 'timeout' };
+  }
   const harnessProcess = yield { ask: ASKS.harnessProcess };
   if (runStart?.keptForItsHolder && harnessProcess === undefined) return { ...outcome, ended: 'harness-process-unknown' };
   const input = { member, harness, session, runStart, harnessProcess, startedAt, timeout, end, interval, receiver, outcome };
@@ -190,8 +195,8 @@ function* servedInItsPlace({ presence, harnessEnd, ...input }) {
   for (let starting = true; ; starting = false) {
     const ended = endedInItsProcess(yield { ask: ASKS.process });
     if (ended !== undefined) return { ...outcome, ended };
-    if ((yield NOW) >= startedAt + timeout) return { ...outcome, ended: 'timeout' };
     const serving = yield { ask: ASKS.presence };
+    if ((yield NOW) >= startedAt + timeout) return { ...outcome, ended: 'timeout' };
     const place = placeOf({ serving, own, newest: yield { ask: ASKS.newest, holder: harness }, starting });
     if (place === 'takes') {
       const arming = yield* armedInPlaceOf(serving.receiver, { session, receiver, presence, harness });

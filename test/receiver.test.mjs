@@ -27,6 +27,23 @@ test('a receiver given no time left ends at its timeout without arming, waking n
   assert.deepEqual(asks.filter(({ ask }) => [ASKS.armed, ASKS.record, ASKS.run, ASKS.commit].includes(ask)), [], 'it asked nothing that arms it or wakes the session');
 });
 
+/** What a receiver's time limit can come before, by what it is given: any step of its own, and the reading of its harness process. */
+const LIMIT_COMES_BEFORE = {
+  'it starts': { timeout: 0 },
+  'its harness process is read': { timeout: 50, harnessProcess: (_ask, seen) => { seen.time += 100; return HARNESS; } },
+};
+for (const [step, { timeout, harnessProcess = () => HARNESS }] of Object.entries(LIMIT_COMES_BEFORE)) {
+  test(`a receiver whose time limit comes before ${step} ends as the board's own answer says: refused where the board was never reached, and at its timeout where it was`, async () => {
+    const unreached = () => { throw new BoardRefusal('no-board', 'cannot be reached'); };
+    for (const runStart of [undefined, { keptForItsHolder: true }]) {
+      const input = { harness: HARNESS_ROWS.agy, runStart, timeout };
+      await assert.rejects(walked(input, { harnessProcess, presence: unreached, armed: unreached }), refusedAs('no-board'), JSON.stringify(runStart));
+      const { ended, handedOver } = await walked(input, { harnessProcess });
+      assert.deepEqual([ended, handedOver], ['timeout', []]);
+    }
+  });
+}
+
 test('CAP1 an exit row commits one wake handing each unread message to its session, hands them over in it, oldest first, settles nothing, and ends', async () => {
   const [message, later] = [messageSaying('ready'), messageSaying('later')];
   const asks = [];
