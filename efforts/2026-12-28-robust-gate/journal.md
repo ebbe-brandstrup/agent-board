@@ -133,3 +133,15 @@ its forwarder each quarter of the lease. A case about a stopped or started forwa
   limit a slow connect refuses a message that waits, which the command promises to hand over, and two flows would race a short limit again.
 - **Ruled, and sent back:** past its stop or limit a receiver that had reached the board has one request wait to record its end, not the
   connection lease. A later end is not recorded, and the member's waiter lapses with its lease, as it does for a receiver that is killed.
+
+## 2026-12-28: the last limits on NATS, and views made again whole
+
+- **A listen has 5 s at least to reach the board,** and one in which no look was answered is refused `no-board` in place of "none". A
+  receiver has one request wait past its stop or limit to record its end: 5.0 s where it took 19.4 s with a 20 s connection lease.
+- **Local views, board fault fixed:** views published again are built under a private name, mark included, and take the name `views` in
+  one rename, so none are marked whole while a part is missing. The reviewer's script that removed them live ended whole 40 times of 40,
+  where 8 had ended with a part missing.
+- **Left, in KNOWN_LIMITATIONS:** where another program removes a part of the views in place and no write fails, answers can be short until
+  the forwarder's check repairs it. Publishing all views again costs 73 to 120 ms a commit, as before.
+- **Two guards restored:** the outbox's rewrite of a swept temporary has its case again, and a real connection reset under a post, which the
+  deleted submission file had held alone, has a real-system case in `nats-connection.integration.mjs`.
