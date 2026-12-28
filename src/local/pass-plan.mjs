@@ -18,7 +18,8 @@ export const PASS_ASKS = Object.freeze({ owner: 'owner', list: 'list', take: 'ta
  *
  * `grants` and `userIds` say only where it looks and what it leaves waiting. A decision may be a refusal,
  * which is final, and a request may have been written since they were read, after the grants tables came to
- * allow it. So the grants are read again once every request is taken, and those alone judge them.
+ * allow it. So the grants are read again once every request is taken, and those alone judge them. They judge only
+ * the requests of the members a pass that began with them would look for (`requesters`); another's waits for such a pass.
  *
  * @param {{ grants: import('../grants.mjs').Grants, userIds: Map<string, number>,
  *   record: import('../forwarder/decisions.mjs').RecordLookUp, now: string, sayFault: import('../forwarder/faults-said.mjs').SayFault }} input
@@ -35,7 +36,8 @@ export function* forwardingPass({ grants, userIds, record, now, sayFault }) {
   const entries = yield* requestsTaken({ grants, userIds, record, sayFault });
   if (entries.length === 0) return { taken: 0, decisions: [] };
   const judgedBy = yield { ask: PASS_ASKS.grants };
-  const choiceOf = (entry) => (held) => pastFaults(() => decideRequest({ record: held, ...judgedBy, entry, now }),{ owner: entry.owner, sayFault, otherwise: (fault) => faultedDecision(entry, fault) });
+  const judged = new Set(requesters(judgedBy.grants).map(String));
+  const choiceOf = (entry) => (held) => pastFaults(() => (judged.has(entry.owner.toString()) ? decideRequest({ record: held, ...judgedBy, entry, now }) : { outcome: 'deferred' }), { owner: entry.owner, sayFault, otherwise: (fault) => faultedDecision(entry, fault) });
   const failedInstead = (index, fault) => {
     sayFault(`a request of ${entries[index].owner}`, fault);
     return notTakenDecision(entries[index]);

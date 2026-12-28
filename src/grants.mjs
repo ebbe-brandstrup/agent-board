@@ -223,6 +223,18 @@ export function isDefined(grants, member) {
 }
 
 /**
+ * Whether every grants table could be read as far as saying which members it is of. One that could not, as one
+ * read while it was being written, grants nothing, and may be what defines a member or grants it what the others
+ * do not. So nothing that would be final is decided for want of a grant while there is one.
+ *
+ * @param {Grants} grants
+ * @returns {boolean}
+ */
+export function areReadWhole(grants) {
+  return grants.faults.every(({ members }) => members !== undefined);
+}
+
+/**
  * The rule for who may make a request of the board at all: a member the grants define.
  *
  * @param {Grants} grants

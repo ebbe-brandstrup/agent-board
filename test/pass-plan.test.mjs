@@ -4,7 +4,7 @@ import { RecordUnavailable } from '../src/local/record-hold.mjs';
 import { PASS_ASKS, forwardingPass, requestsTaken } from '../src/local/pass-plan.mjs';
 import { MAX_SERVED_OUTBOX_ENTRIES, outboxOf } from '../src/local/outbox.mjs';
 import { acknowledgeRequest, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
-import { grantsFrom } from '../src/grants.mjs';
+import { grantsFrom, grantsFromTables } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -211,6 +211,13 @@ test("a failure of the record's own ends the pass, as it is of the board and not
   const [id] = idsOf(1);
   const held = new RecordUnavailable(new Error('database is locked'));
   await assert.rejects(onePass({ outboxes: { 'run/builder': { uid: UID, files: [postFile(id, critic)] } }, record: failingAbout(id, held), sayFault: () => {} }), (error) => error === held);
+});
+
+test('a request whose member the grants tables no longer name once it is taken waits for a pass that finds what they say of it, and those beside it are decided', async () => {
+  const outboxes = { 'run/builder': { uid: UID, files: idsOf(1).map((id) => postFile(id, critic)) }, 'run/critic': criticsOutbox };
+  const decided = async (rewritten) => (await onePass({ outboxes, rewritten })).decisions.map(({ outcome }) => outcome);
+  assert.deepEqual(await decided(grantsFrom({ members: { 'run/critic': { address: ['run/*'] } } })), ['deferred', 'refused']);
+  assert.deepEqual(await decided(grantsFromTables([{ name: 'members.json', text: '{ "members": { "run/bui' }])), ['deferred', 'deferred']);
 });
 
 test('a request is judged by the grants tables as they stand once it is taken: a post they came to allow since the pass began is recorded, and one they no longer allow is refused', async () => {

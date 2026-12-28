@@ -1,4 +1,4 @@
-import { isDefined } from '../grants.mjs';
+import { areReadWhole, isDefined } from '../grants.mjs';
 import { harnessLives } from '../harness-process.mjs';
 import { outcomeOf } from '../outcomes.mjs';
 import { BoardRefusal } from '../refusal.mjs';
@@ -100,7 +100,7 @@ export function awaitedMessages({ posted: toldOf, isPartWay }) {
  *
  * What it observes of a recipient: its record, read as none where it cannot be read; whether the
  * record's harness process lives, as `here` sees it; its wake record, or why that cannot be read; and
- * whether the grants define it. A member's record or a wake record that cannot be read is said to
+ * whether the grants define it, or one of their tables that could not be read may (`areReadWhole`). A member's record or a wake record that cannot be read is said to
  * `sayFault` and decided as the core decides it, so none holds up the decision for another message.
  *
  * @param {UndeliverableStore} store
@@ -140,7 +140,7 @@ async function observedRecipients(store, messages, { grants, here, sayFault, pro
     const memberRecord = said(await store.memberRecordOf(to), `the record of ${to}`, sayFault);
     const wakes = said(await store.wakeRecordOf(to), `the wake record of ${to}`, sayFault);
     const record = 'record' in memberRecord ? memberRecord.record : undefined;
-    observed.set(to.toString(), { record, harnessLives: await harnessLives(record?.harness, here), wakes, granted: isDefined(grants, to) });
+    observed.set(to.toString(), { record, harnessLives: await harnessLives(record?.harness, here), wakes, granted: isDefined(grants, to) || !areReadWhole(grants) });
     await progressed();
   }
   return observed;

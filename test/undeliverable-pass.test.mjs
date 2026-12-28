@@ -71,6 +71,14 @@ test('whether a message can be handed to its member is judged by the grants tabl
   assert.deepEqual([await writtenWhere(NO_GRANTS, defining), await writtenWhere(defining, NO_GRANTS)], [0, 1]);
 });
 
+test('no message is undeliverable for want of its recipient in the grants while a table of theirs could not be read, as that table may define it', async () => {
+  const cut = { members: new Map(), faults: [{ table: 'members.json', why: 'it is not JSON', members: undefined }] };
+  const { store, progressed } = boardOfMessages(1);
+  const listening = { ...store, memberRecordOf: async () => ({ record: attached({ until: text(59) }) }) };
+  const timing = { clock: { now: () => at(30) }, leases: { undeliverable: BOUND } };
+  assert.equal(await undeliverableDecided(listening, awaitedMessages(settledRetirements()), { grantsNow: async () => cut, timing, here: NOWHERE, sayFault: () => {}, progressed }), 0);
+});
+
 test('A68 a run says whom each message it finds posted is to, once, as it finds it', async () => {
   const { store, progressed } = boardOfMessages(3);
   const told = [];

@@ -289,6 +289,14 @@ test("a request from a member only a refused table defines is refused as not-gra
   assert.equal(decide(withLoggedPost(), postEntry(builder, P2, postText(critic, 'x')), { given: withRefusedLead }).outcome, 'recorded');
 });
 
+test("a request is refused under no grants a table of which could not be read, as that table may be what allows it, and one the other tables allow is recorded", () => {
+  const team = { name: 'team.json', text: JSON.stringify({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {} } }) };
+  const cut = grantsFromTables([team, { name: 'lead.json', text: '{ "members": { "run/lead": { "addr' }]);
+  const outcomeOfPost = (from, to) => decideByTheRule({ record: withLoggedPost(), grants: cut, entry: postEntry(from, P2, postText(to, 'x')), origin: { verifiedBy: 'credential' }, now }).outcome;
+  assert.deepEqual([outcomeOfPost(lead, critic), outcomeOfPost(critic, builder), outcomeOfPost(builder, critic)], ['deferred', 'deferred', 'recorded']);
+  assert.equal(decide(withLoggedPost(), postEntry(builder, P2, 'not a request'), { given: cut }).outcome, 'refused', 'no grants make a request of it');
+});
+
 test("the recipient's read is recorded by the recipient under the message's read id", () => {
   const decided = decide(withLoggedPost(), readEntry(critic, P1));
   assert.deepEqual(decided.records.map(({ id, fact, about, by, at }) => [id, fact, about.toString(), by.toString(), at]), [[P1.factId('read'), 'read', P1.toString(), 'run/critic', now]]);

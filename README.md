@@ -182,7 +182,9 @@ member no table defines, as one left behind when a member's table is removed, gr
 table stands. A member two tables give different users is defined by neither. Each such fault is printed by the
 forwarder, `{ "grants": { "faults": [...] } }` with each table's name and why, when it first appears and when it is
 put right, and a member it leaves undefined is refused `not-granted` with a reason naming the table, so whoever runs
-the forwarder sees it in its output and the member in its refusal.
+the forwarder sees it in its output and the member in its refusal. A table that is not JSON, as one read while it is
+being saved, does not say whom it concerns: while there is one, a request that has reached the forwarder and that the
+other tables do not allow waits, answered `queued`, and is decided once every table can be read.
 
 **What the board holds and cannot read concerns only those who may read it.** A damaged message keeps its place: a
 listen, a session's wake and a list of posts give `{ "id", "unreadable" }` there, saying why, and go on to the next. A

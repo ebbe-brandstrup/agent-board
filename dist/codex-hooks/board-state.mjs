@@ -4248,6 +4248,9 @@ function filesOf(grants, member) {
 function isDefined(grants, member) {
   return permissionsOfMember(grants, member) !== void 0;
 }
+function areReadWhole(grants) {
+  return grants.faults.every(({ members }) => members !== void 0);
+}
 function refuseUnlessDefined(grants, member) {
   if (isDefined(grants, member)) return;
   const text2 = member.toString();
@@ -7216,7 +7219,7 @@ function decideRequest({ record, grants, entry, origin, now }) {
     return judgement.kind.decide({ ...judgement.judged, now });
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
-    return refusedDecision(entry, error);
+    return areReadWhole(grants) ? refusedDecision(entry, error) : { outcome: "deferred" };
   }
 }
 function decidedBefore(record, entry) {
@@ -7231,7 +7234,7 @@ function decidedBefore(record, entry) {
 function isDeferred({ record, grants, entry, origin }) {
   return decidedBefore(record, entry).decision === void 0 && waitsForLaterPass(judgementOf({ record, grants, entry, origin }));
 }
-var waitsForLaterPass = ({ kind, refusal }) => refusal !== void 0 && kind?.awaited === false;
+var waitsForLaterPass = ({ kind, refusal, mayBeAllowed }) => refusal !== void 0 && (kind?.awaited === false || mayBeAllowed);
 function refusedDecision({ owner, name }, refusal) {
   return { outcome: "refused", owner, name, refusal };
 }
@@ -7247,10 +7250,12 @@ function refusedUnlessDeferred(entry, why) {
 }
 function judgementOf({ record, grants, entry, origin }) {
   let kind;
+  let mayBeAllowed = false;
   try {
     const asked = parseRequestFileName(entry.name);
     kind = kindNamed(asked, entry.name);
     const request = requestIn(entry, kind);
+    mayBeAllowed = !areReadWhole(grants);
     refuseUnlessDefined(grants, entry.owner);
     if (origin.refusal !== void 0) throw origin.refusal;
     const judged2 = { record, grants, owner: entry.owner, verifiedBy: origin.verifiedBy, id: asked.message, attempt: asked.attempt, request };
@@ -7258,7 +7263,7 @@ function judgementOf({ record, grants, entry, origin }) {
     return { kind, judged: judged2 };
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
-    return { kind, refusal: error };
+    return { kind, refusal: error, mayBeAllowed };
   }
 }
 function samePostHeld(record, { owner, name, text: text2 }) {
@@ -7914,7 +7919,8 @@ function* forwardingPass({ grants, userIds, record, now, sayFault }) {
   const entries = yield* requestsTaken({ grants, userIds, record, sayFault });
   if (entries.length === 0) return { taken: 0, decisions: [] };
   const judgedBy = yield { ask: PASS_ASKS.grants };
-  const choiceOf = (entry) => (held) => pastFaults(() => decideRequest2({ record: held, ...judgedBy, entry, now }), { owner: entry.owner, sayFault, otherwise: (fault) => faultedDecision(entry, fault) });
+  const judged2 = new Set(requesters(judgedBy.grants).map(String));
+  const choiceOf = (entry) => (held) => pastFaults(() => judged2.has(entry.owner.toString()) ? decideRequest2({ record: held, ...judgedBy, entry, now }) : { outcome: "deferred" }, { owner: entry.owner, sayFault, otherwise: (fault) => faultedDecision(entry, fault) });
   const failedInstead = (index, fault) => {
     sayFault(`a request of ${entries[index].owner}`, fault);
     return notTakenDecision(entries[index]);
@@ -8904,7 +8910,7 @@ async function observedRecipients(store, messages, { grants, here, sayFault, pro
     const memberRecord = said(await store.memberRecordOf(to), `the record of ${to}`, sayFault);
     const wakes = said(await store.wakeRecordOf(to), `the wake record of ${to}`, sayFault);
     const record = "record" in memberRecord ? memberRecord.record : void 0;
-    observed.set(to.toString(), { record, harnessLives: await harnessLives(record?.harness, here), wakes, granted: isDefined(grants, to) });
+    observed.set(to.toString(), { record, harnessLives: await harnessLives(record?.harness, here), wakes, granted: isDefined(grants, to) || !areReadWhole(grants) });
     await progressed();
   }
   return observed;
