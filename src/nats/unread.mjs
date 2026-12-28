@@ -40,8 +40,8 @@ export function unreadOf(client, member, wakes) {
    * The oldest unread message to the member not handed to `run`, a session's current run as the
    * harness process `holder` holds it, `{ session, holder }`, nor named in `except`, waiting until `deadline` for one; undefined at the deadline, including where the
    * member's views stay in use by its other looks until then. How long it runs past `deadline` does
-   * not grow with the backlog of entries whose messages are no longer unread: past it, a walk begins no
-   * entry's work but its first. It removes every such entry it passes but the newest, so the next look starts past
+   * not grow with the backlog of entries whose messages are no longer unread: past it, a walk begins the
+   * work of two entries at most (`lookWalk`). It removes every such entry it passes but the newest, so the next look starts past
    * them.
    */
   async function next(run, deadline, except) {

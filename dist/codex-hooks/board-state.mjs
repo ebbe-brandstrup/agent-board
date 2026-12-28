@@ -21216,18 +21216,20 @@ function passInSteps({ sayFault, progressed, stopped }) {
 // src/nats/unread-walk.mjs
 var ASKS2 = Object.freeze({ timeLeft: "time-left", noLongerUnread: "no-longer-unread", settle: "settle", post: "post" });
 function* lookWalk(entries, passing) {
-  let worked = false;
+  let [worked, foundEnded] = [false, false];
   const oldestFirst = [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b));
   const newest = oldestFirst.at(-1);
   for (const key of oldestFirst) {
     const address = addressOrUndefined(key);
     if (address !== void 0 && passing.has(address.id.toString())) continue;
     if (worked && !(yield { ask: ASKS2.timeLeft })) return void 0;
-    worked = true;
     if (address === void 0 || (yield { ask: ASKS2.noLongerUnread, address })) {
+      worked ||= foundEnded;
+      foundEnded = true;
       if (key !== newest) yield { ask: ASKS2.settle, key };
       continue;
     }
+    worked = true;
     const found = yield { ask: ASKS2.post, address };
     if (found !== void 0) return found;
   }
