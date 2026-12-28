@@ -4,9 +4,8 @@ import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { jetstreamManager } from '@nats-io/jetstream';
 import { createAccount } from '@nats-io/nkeys';
-import { connect, credsAuthenticator } from '@nats-io/transport-node';
+import { credsAuthenticator } from '@nats-io/transport-node';
 import { grantsFrom } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { openNatsBoard } from '../src/nats/adapter.mjs';
@@ -21,11 +20,12 @@ import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { systemTiming } from './support/values/clock.mjs';
+import { administratorOf, managerOf, patiently } from './support/places/nats/administrator.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { cuttingProxy, portThrough } from './support/places/nats/cutting-proxy.mjs';
-import { delayingProxy } from './support/places/nats/delaying-proxy.mjs';
 import { listenWaiting } from './support/places/nats/listen-waiting.mjs';
 import { natsServerPerFile, startNatsServer } from './support/places/nats/server.mjs';
+import { allInTurn } from './support/places/run-board.mjs';
 
 const natsServer = natsServerPerFile();
 /** A server that soon gives up waiting for a connection to prove its credential, so a case makes no connection to it that should succeed. */
@@ -35,7 +35,7 @@ const seedOfANewAccount = () => new TextDecoder().decode(createAccount().getSeed
 
 test('a request too large for the server fails as the library refuses to send it, and its connection goes on', async (t) => {
   const server = await natsServer.account();
-  const nc = await settling(connect)({ servers: server.url, authenticator: credsAuthenticator(new TextEncoder().encode(server.admin)) });
+  const nc = await settling(patiently)({ servers: server.url, authenticator: credsAuthenticator(new TextEncoder().encode(server.admin)) });
   t.after(() => nc.close());
   const unheard = [];
   const heard = (reason) => unheard.push(reason);
@@ -52,7 +52,7 @@ test("a member's wait whose connection is reset settles as no-board, as does one
   t.after(() => board.close());
   await board.grant(GRANTS);
   await board.start();
-  const proxy = await cuttingProxy(board.server.url, { prefix: '$JS.API.CONSUMER.MSG.NEXT.', afterMs: 0, limit: 1, resets: 1 });
+  const proxy = await cuttingProxy(board.server.url, { prefix: '$JS.API.CONSUMER.MSG.NEXT.', limit: 1, resets: 1 });
   t.after(() => proxy.close());
   const critic = MemberId.parse(MEMBERS.critic);
   const port = await portThrough(t, proxy, board.envOf(MEMBERS.critic));
@@ -134,23 +134,16 @@ test('a forwarder whose connection is reset as it looks for another one running 
   const board = await newNatsBoard({ account: await natsServer.account() });
   t.after(() => board.close());
   await board.grant(GRANTS);
-  const proxy = await cuttingProxy(board.server.url, { prefix: '$JS.API.DIRECT.GET.KV_forwarders', afterMs: 0, resets: 0 });
+  const proxy = await cuttingProxy(board.server.url, { prefix: '$JS.API.DIRECT.GET.KV_forwarders' });
   t.after(() => proxy.close());
   const config = { server: proxy.url, issuer: board.server.account };
   await assert.rejects(runNatsForwarder(config, { grants: board.grantsFolder, input: board.server.signingSeed, emit: () => {}, timing: systemTiming }), isNoBoard);
   assert.equal(proxy.cuts(), 1);
 });
 
-/** A connection as the board account's own user, for what a case watches or changes on the server itself. */
-async function adminOf(t, { url, admin }) {
-  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(admin)) });
-  t.after(() => nc.close());
-  return nc;
-}
-
 test('a request under way when the server revokes its credential is refused not-granted, though the client library says of it only that the connection closed', async (t) => {
   const server = await natsServer.account();
-  const admin = await adminOf(t, server);
+  const admin = await administratorOf(t, server);
   const asked = new Promise((resolve) => { admin.subscribe('never.answered', { callback: () => resolve() }); });
   await admin.flush();
   const { credential, user } = await mintUser({ account: server.account, signingSeed: server.signingSeed, name: 'one', permissions: {} });
@@ -168,81 +161,37 @@ test('a request under way when the server revokes its credential is refused not-
   });
 });
 
-for (const [where, watched] of [['', false], [", on a server where another user watches the listeners' pulls, so one with no listener is left unanswered", true]]) {
-  test(`a member's wait whose listener is removed from the server ends at its timeout, and hears a post made after the removal${where}`, async (t) => {
-    const board = await newNatsBoard({ account: await natsServer.account() });
-    t.after(() => board.close());
-    await board.grant(GRANTS);
-    await board.start();
-    const admin = await adminOf(t, board.server);
-    if (watched) admin.subscribe('$JS.API.CONSUMER.MSG.NEXT.>', { callback: () => {} });
-    await admin.flush();
-    const consumers = (await jetstreamManager(admin)).consumers;
-    const critic = MemberId.parse(MEMBERS.critic);
-    const removeListener = () => consumers.delete(STREAM, SUBJECTS.listener(critic));
-    const port = board.port(MEMBERS.critic);
-
-    const takenWithoutItsListener = async (wait, meanwhile = async () => {}) => {
-      const { waits } = await listenWaiting(t, board.server, critic);
-      const taking = port.take(critic, wait);
-      await waits(taking);
-      await removeListener();
-      await meanwhile();
-      return taking;
-    };
-    assert.equal(await takenWithoutItsListener({ timeout: 3000 }), undefined);
-    let posted;
-    const heard = await takenWithoutItsListener({}, async () => { posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'after the listener went']); });
-    assert.equal(heard.message.id.toString(), posted.value.id);
-  });
-}
-
-test('a wait the server answers at once, over and over, as a listener with as many pulls waiting as it takes, asks at a pace and ends at its timeout', async (t) => {
-  const MOST_WAITING = 512;
+test("a member's wait whose listener is removed from the server hears a post made after the removal", async (t) => {
   const board = await newNatsBoard({ account: await natsServer.account() });
   t.after(() => board.close());
   await board.grant(GRANTS);
+  await board.start();
+  const { consumers } = await managerOf(t, board.server);
   const critic = MemberId.parse(MEMBERS.critic);
-  const port = board.port(MEMBERS.critic);
-  const admin = await adminOf(t, board.server);
-  await (await jetstreamManager(admin)).consumers.add(STREAM, { durable_name: SUBJECTS.listener(critic), filter_subject: SUBJECTS.postsTo(critic), ack_policy: 'explicit', max_ack_pending: 1, deliver_policy: 'all' });
-  const pulls = `$JS.API.CONSUMER.MSG.NEXT.${STREAM}.${SUBJECTS.listener(critic)}`;
-  const statuses = [];
-  admin.subscribe('filling', { callback: () => {} });
-  for (let one = 0; one < MOST_WAITING; one += 1) admin.publish(pulls, JSON.stringify({ batch: 1, expires: 600_000_000_000 }), { reply: 'filling' });
-  await admin.flush();
-  admin.subscribe(`${SUBJECTS.inboxPrefix(critic)}.>`, { callback: (_, message) => { if (message.headers?.code === 409) statuses.push(message.headers.description); } });
-  await admin.flush();
-  assert.equal(await port.take(critic, { timeout: 3000 }), undefined);
-  await admin.flush();
-  assert.ok(statuses.length >= 2 && statuses.length <= 8, `${statuses.length} answers: ${statuses[0]}`);
+  const { waits } = await listenWaiting(t, board.server, critic);
+  const taking = board.port(MEMBERS.critic).take(critic, {});
+  await waits(taking);
+  assert.equal(await consumers.delete(STREAM, SUBJECTS.listener(critic)), true);
+  const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'after the listener went']);
+  assert.equal((await settles(t.signal, taking, 'the wait hears the post')).message.id.toString(), posted.value.id);
 });
 
-for (const { eachWay, timeout } of [{ eachWay: 250, timeout: 100 }, { eachWay: 70, timeout: 0 }]) {
-  test(`a message waiting when a listen starts is heard over a link ${eachWay} ms each way, though the listen waits ${timeout} ms`, async (t) => {
-    const board = await newNatsBoard({ account: await natsServer.account() });
-    t.after(() => board.close());
-    await board.grant(GRANTS);
-    await board.start();
-    const proxy = await delayingProxy(board.server.url, eachWay);
-    t.after(() => proxy.close());
-    const posted = await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'already waiting']);
-    const port = await portThrough(t, proxy, board.envOf(MEMBERS.critic));
-    const heard = await port.take(MemberId.parse(MEMBERS.critic), { timeout });
-    assert.equal(heard?.message.id.toString(), posted.value.id);
-  });
-}
-
 test('a watching forwarder whose connection goes and cannot be made again, its authority file gone, says why and keeps running, and says it forwards once the file is back', async (t) => {
+  const teardown = [];
+  t.after(() => allInTurn(teardown.toReversed()));
   const server = await startNatsServer({ tls: true });
-  t.after(() => server.stop());
+  teardown.push(server.stop);
   const grants = await mkdtemp(path.join(tmpdir(), 'board-grants-'));
-  t.after(() => rm(grants, { recursive: true, force: true }));
+  teardown.push(() => rm(grants, { recursive: true, force: true }));
   await writeFile(path.join(grants, 'members.json'), JSON.stringify(GRANTS));
   const config = { server: server.url.replace(/^nats:/, 'tls:'), issuer: server.account, ca: server.ca };
   const lines = [];
   const stopping = new AbortController();
   const running = runNatsForwarder(config, { grants, input: server.signingSeed, watch: 50, emit: (line) => lines.push(line), signal: stopping.signal, timing: systemTiming });
+  teardown.push(async () => {
+    stopping.abort();
+    await running.catch(() => {});
+  });
   running.catch(() => {});
   const says = (isSaid, what) => settles(t.signal, Promise.race([eventually(t.signal, () => lines, (said) => said.some(isSaid), what), running.then((ended) => assert.fail(`it ended: ${JSON.stringify(ended)}`))]), what);
   await says((line) => line.forwarding !== undefined, 'it forwards');

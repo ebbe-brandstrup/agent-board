@@ -95,15 +95,10 @@ const STARTED_PROCESSES = {
 const CASES = { name: 'node:test', message: 'Declare cases and hooks through `test/support/values/watchdog.mjs`, which gives each one the case limit.' };
 
 /**
- * The test modules whose work is the time, so the rules on the time do not reach them: the watchdog,
- * which holds the bound on every wait, and the stand-in networks, one that cuts a client off a while
- * after its write and one that is slow, each named so a fixture placed beside them gets the rules.
+ * The test module whose work is the time, so the rules on the time do not reach it: the watchdog,
+ * which holds the bound on every wait.
  */
-const TIME_BY_DESIGN = [
-  'test/support/values/watchdog.mjs',
-  'test/support/places/nats/cutting-proxy.mjs',
-  'test/support/places/nats/delaying-proxy.mjs',
-];
+const TIME_BY_DESIGN = ['test/support/values/watchdog.mjs'];
 
 /** The values fixtures that read the clock a unit case moves and hands them, so the rules of a unit file hold for them: the machine's clock is refused, and the case's is not. */
 const ON_A_CLOCK_OF_THE_CASE = ['test/support/values/submission-door.mjs'];
