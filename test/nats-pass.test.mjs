@@ -6,6 +6,8 @@ import { awaitedMessages } from '../src/forwarder/undeliverable-pass.mjs';
 import { grantsFrom, mayPost } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { applyBaseline } from '../src/member-events.mjs';
+import { serialiseMemberRecord } from '../src/member-record.mjs';
 import { forwardOnce } from '../src/nats/forwarding.mjs';
 import { BUCKETS, STREAM } from '../src/nats/layout.mjs';
 import { PASS_ASKS, forwardingPass } from '../src/nats/pass-plan.mjs';
@@ -29,10 +31,10 @@ const failingAsNobodyForesaw = async () => { throw new RangeError('a kind nobody
 /**
  * A forwarder's pass on a board where no request waits and `unread` are messages delivered longer ago than the
  * undeliverable bound. Every answer is as given here throughout, whatever the pass writes: `held` are the facts
- * found of the messages, by subject, and `client` answers in place of these answers. `asked` is each write and each look for
+ * found of the messages, by subject, `memberRecord` is the text of every member's record, and `client` answers in place of these answers. `asked` is each write and each look for
  * a fact, in order; `puts` each write of a key, on the revision it names.
  */
-function aPass({ unread = [], held = [], client = {}, ...given }) {
+function aPass({ unread = [], held = [], memberRecord, client = {}, ...given }) {
   const timing = timingOf(undefined, virtualClock(msOfTime(NOW)));
   const at = timeText(msOfTime(NOW) - 2 * timing.leases.undeliverable);
   const delivered = new Map(unread.map((address) => [SUBJECTS.fact('delivered', address), serialiseRecord(newFact({ fact: 'delivered', about: address.id, by: builder, at }))]));
@@ -44,6 +46,7 @@ function aPass({ unread = [], held = [], client = {}, ...given }) {
     list: async (stream, filters, { most }) => entries.slice(0, most),
     page: async () => [],
     get: async (stream, subject) => {
+      if (stream === `KV_${BUCKETS.presence}`) return memberRecord === undefined ? null : { string: () => memberRecord };
       if (stream === STREAM && !delivered.has(subject)) asked.push(`look ${subject}`);
       const text = delivered.get(subject) ?? (held.includes(subject) ? 'held' : undefined);
       return text === undefined ? null : { string: () => text };
@@ -74,6 +77,20 @@ test('a pass that returns a part of the messages to a retired member writes no u
   const { made, asked } = aPass({ unread: [first, second], held: [SUBJECTS.fact('returned', first)], mostReturned: 1 });
   assert.deepEqual(await made(), RETURNED);
   assert.deepEqual(asked, [`write ${SUBJECTS.fact('returned', first)}`]);
+});
+
+test('a pass judges whom a due message can reach by the grants read once it is found due, so one to a listening member dropped while the pass ran is written undeliverable', async () => {
+  const [longBefore, longAfter] = [-1, 1].map((days) => msOfTime(NOW) + days * 86_400_000);
+  const listening = serialiseMemberRecord(applyBaseline(undefined, { kind: 'heartbeat', at: longBefore, until: longAfter, harnessLives: 'unknown' }));
+  const [defined, dropped] = [{ 'run/builder': {}, 'run/critic': {} }, { 'run/builder': {} }].map((members) => grantsFrom({ members }));
+  const undeliverableAt = SUBJECTS.fact('undeliverable', first);
+  const writtenWhere = async (onceDue) => {
+    const pass = aPass({ unread: [first], memberRecord: listening, grantsNow: async () => (pass.asked.includes(`look ${undeliverableAt}`) ? onceDue : defined) });
+    await pass.made();
+    assert.deepEqual(pass.saidAt(), []);
+    return pass.asked.filter((one) => one.startsWith('write'));
+  };
+  assert.deepEqual([await writtenWhere(defined), await writtenWhere(dropped)], [[], [`write ${undeliverableAt}`]]);
 });
 
 test("a fault of the board's own work in returning is said, and the undeliverable step still runs", async () => {

@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ownFoldersOf } from '../src/local/board-folders.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
@@ -8,8 +8,10 @@ import { writeIntoOutbox } from '../src/local/outbox.mjs';
 import { newFact, newPost } from '../src/records.mjs';
 import { writeInBoard } from './support/places/local/board-writes.mjs';
 import { RecordUnavailable } from '../src/local/record-hold.mjs';
+import { localMemberRecords } from '../src/local/member-records.mjs';
 import { openRecordForWriting } from '../src/local/record-store.mjs';
 import { facts } from '../src/local/shown-messages.mjs';
+import { memberRecordOperations } from '../src/member-records.mjs';
 import { acknowledgeRequest, ASKS, parseRequestFileName, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { systemClock } from '../src/system-clock.mjs';
@@ -58,6 +60,25 @@ test('a forwarder started after another delivered a message that has no outcome 
   assert.equal(await undeliverableStateOf(folder, name), undefined, 'the first left the message without an outcome');
   const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing });
   assert.deepEqual([ended, await undeliverableStateOf(folder, name)], [{ stopped: root }, 'deaf']);
+});
+
+test('a message to a member dropped from the grants while it listens is undeliverable, though they still defined it as the pass that writes so began', async () => {
+  const { root, folder, clock, timing } = await boardOf();
+  const { name } = await writePost(folder);
+  await runForwarder(root, { emit: () => {}, timing });
+  await memberRecordOperations(localMemberRecords(folder, timing), { clock, harnessLives: async () => 'unknown', leases: timing.leases }).heartbeat(critic, 2 * UNDELIVERABLE_MS);
+  clock.advance(UNDELIVERABLE_MS);
+  const onePass = (openRecord) => runForwarder(root, { emit: () => {}, timing, openRecord });
+  await onePass();
+  assert.equal(await undeliverableStateOf(folder, name), undefined, 'the grants define the critic, which listens');
+  await onePass((file, options) => {
+    const record = openRecordForWriting(file, options);
+    return { ...record, facts: (id) => {
+      writeFileSync(path.join(folder.grants, 'members.json'), JSON.stringify({ members: { 'run/builder': {} } }));
+      return record.facts(id);
+    } };
+  });
+  assert.equal(await undeliverableStateOf(folder, name), 'listening');
 });
 
 test('an acknowledgement nobody waits on, lying in an outbox, does not keep an idle forwarder from ending', async () => {

@@ -1,5 +1,11 @@
-import { describe, settles, test } from './support/values/watchdog.mjs';
+import { describe, eventually, settles, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { boardFolder } from '../src/local/board-folder.mjs';
+import { takeForwarderLease } from '../src/local/forwarder-record.mjs';
+import { openLocalBoard } from '../src/local/adapter.mjs';
+import { MemberId } from '../src/member-id.mjs';
+import { timingOf } from '../src/timing.mjs';
+import { steppedClock } from './support/values/clock.mjs';
 import { envOver } from './support/values/command-env.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { LAPSES_ONLY_WHEN_TOLD } from './support/places/case-boards.mjs';
@@ -11,6 +17,9 @@ import { allInTurn, startWatched } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
 const newScratch = scratchFolders('board-started-deadline-');
+
+/** A command's time limit, on a clock the case steps: less than the forwarder lease a start is waited for. */
+const TIME_LIMIT_MS = 1000;
 
 /** Each command with a time limit, and what it prints once that has passed with no message. */
 const TIMED_COMMANDS = {
@@ -36,6 +45,29 @@ describe('a command with a time limit on a board whose forwarder start is held',
         await allInTurn([() => run?.kill('SIGKILL'), held.close, board.close]);
       }
     });
+  }
+});
+
+test("a post is answered queued at its command's deadline, while the start its own ask made is still held", async ({ signal }) => {
+  const board = await newLocalBoard();
+  const held = await heldForwarderEnv(await newScratch());
+  try {
+    await board.grant(GRANTS);
+    await board.allowForwarders();
+    const clock = steppedClock();
+    const timing = timingOf(undefined, clock, { deadline: clock.now() + TIME_LIMIT_MS });
+    const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
+    const { port } = openLocalBoard(board.folder, timing, { running: commandPath('board'), env: envOver(board.envOf(), held.env) });
+    const anothers = await takeForwarderLease(boardFolder(board.folder), { holder: 'another', length: timing.leases.forwarder, pid: '1' }, { clock });
+    await settles(signal, port.present(critic), 'the board opens, asking for no forwarder of its own, as another serves it');
+    await anothers.release();
+    const posting = port.post({ from: builder, to: critic, text: 'to be decided later' });
+    posting.catch(() => {});
+    await eventually(signal, held.pid, (pid) => pid !== undefined, "the post's own ask starts a forwarder");
+    clock.advance(TIME_LIMIT_MS);
+    assert.equal((await settles(signal, posting, 'the post is answered at the deadline')).queued, 'time-limit');
+  } finally {
+    await allInTurn([held.close, board.close]);
   }
 });
 

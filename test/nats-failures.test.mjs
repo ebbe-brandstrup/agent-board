@@ -77,6 +77,12 @@ describe('a failure of the connection to the NATS board', () => {
     assert.deepEqual([refusal.code, refusal.message.includes(SERVER), refusal.message.includes('ECONNREFUSED')], ['no-board', true, true], refusal.message);
   });
 
+  test('a text that is no credential, given for the system account, is refused bad-credential once the server asks for one', async () => {
+    const asked = async ({ authenticator }) => authenticator('a nonce');
+    const refusal = await refusalOf(asSystem({ server: SERVER }, 'not a credentials file', async () => assert.fail('it was reached'), timingOf(undefined, systemClock), { transport: asked }));
+    assert.equal(refusal.code, 'bad-credential', refusal.message);
+  });
+
   for (const [what, error] of [
     ['a connection lost under a flush', new RequestError('connection disconnected')],
     ['a reset socket', socketError('ECONNRESET')],
