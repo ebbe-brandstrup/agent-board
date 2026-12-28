@@ -33,3 +33,20 @@ the hook answers. The board starts agy's next receiver by such a send-back, so a
 messages is left with none after the tenth, and reads `deaf` until its user's next prompt; senders get the undeliverable
 fact. Seen on agy 1.6.4 with messages posted one after another as each was read. Likely only for a member written to
 faster than it answers. The wake could ask for the next receiver itself, which spends no send-back.
+
+## The full gate is brittle: tests fail on trees that change nothing they cover
+
+The full gate failed twice on a branch that changes no program code, in two different integration tests: a message
+counted twice in the agy flow, and `chmod` refused with `ENOENT` in the case of a Codex hook ended at its timeout while
+it arms. The first was a real fault. The suite is not robust until a failing run means a fault: the second case is to be
+understood, and so is every other case that depends on timing or on the order in which a program it starts does things.
+
+## `board post --help` does not say what form `--id` takes
+
+`--id` takes a ULID in capitals, and the help says only `--id <msg>`. A program that posts under an id of its own, to
+make a repeat the same post, cannot learn the form from the command.
+
+## The board's answers carry no version
+
+A program that reads the answers cannot tell whether it understands their form, so it can only compare field names and
+refuse what it does not know. The next release carries the version.
