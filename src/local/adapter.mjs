@@ -61,7 +61,8 @@ import { nextUnread, unreadCount } from './unread.mjs';
  * every wait that needs one: a post's or a read's for the forwarder's decision, which lasts only
  * while the board has a forwarder, and a `take`'s or a `nextUnread`'s for a message, as a listen or
  * a receiver waits, the last two no later than their timeout. Every wait, the opening's included, ends by
- * the command's deadline where it gives one. So a wait ends unanswered only where no
+ * the command's deadline where it gives one, and `close` waits for a launch of a forwarder still under way, so
+ * a command leaves one launched however short its limit. So a wait ends unanswered only where no
  * forwarder could be had, and a long wait has a forwarder started for it whenever none runs. Where
  * the board's last forwarder failed lately (`ForwarderFailed`), a post or a read is answered queued
  * with why, the opening refuses nothing, and a `take` or a `nextUnread` goes on waiting, as it reads
@@ -75,7 +76,8 @@ import { nextUnread, unreadCount } from './unread.mjs';
  *   the file of the command that is running, whose folder holds the `board` entry a forwarder is
  *   started from; the environment the forwarder is started with; and how a recorded harness
  *   process is checked, on this host by default
- * @returns {import('../adapter.mjs').BoardPort} whose `post` and `markRead` write their request and wait for
+ * @returns {{ port: import('../adapter.mjs').BoardPort, close: () => Promise<void> }} `close`, which resolves once
+ *   no launch of a forwarder is under way (`launched`), and the port, whose `post` and `markRead` write their request and wait for
  *   the forwarder's decision for as long as the board has a forwarder (`submission.mjs`): `post`
  *   resolves `{ id, thread }` once the record holds it, or `{ id, queued: 'no-forwarder' }` where no
  *   forwarder could be had, leaving the request for the next to decide, and refuses
@@ -95,7 +97,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
   const timingAndStarter = { timing, starter };
   const waiting = { ...timing, askForForwarder: forwarderAskedForEachSlice(starter, timing) };
   const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives, leases: timing.leases });
-  return asPort(afterOpening(root, starter, timing.clock.now, {
+  const { operations, launched } = afterOpening(root, starter, timing.clock.now, {
     post: (message) => post(folder, message, timingAndStarter),
     take: (member, { timeout } = {}) => take(folder, member, timeout, waiting),
     markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
@@ -136,5 +138,6 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     thread: (reader, id) => threadGiven(folder, reader, id),
     records: (reader, { after } = {}) => readRecords(folder, reader, after),
     mayPost: (member) => grantedToPost(folder, member),
-  }));
+  });
+  return { port: asPort(operations), close: launched };
 }

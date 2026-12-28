@@ -67,7 +67,7 @@ test('a read while another connection holds the record answers at once from the 
   holder.exec('BEGIN EXCLUSIVE');
   const clock = boundedClock(2 * ONE_MINUTE, START);
   try {
-    const facts = await openLocalBoard(root, timingOn(clock), context).facts(critic, id);
+    const facts = await openLocalBoard(root, timingOn(clock), context).port.facts(critic, id);
     assert.equal(facts.delivered, timeText(START));
   } finally {
     holder.exec('ROLLBACK');
@@ -80,7 +80,7 @@ test("a reader that posts to no one is given the records after a position, throu
   const { root, folder, context } = await boardHolding();
   await mkdir(folder.grants, { recursive: true });
   await writeFile(path.join(folder.grants, 'recorder.json'), JSON.stringify({ members: { 'run/recorder': { read: ['run/builder'] } } }));
-  const { records, position } = await openLocalBoard(root, timingOn(boundedClock(2 * ONE_MINUTE, START)), context).records(MemberId.parse('run/recorder'));
+  const { records, position } = await openLocalBoard(root, timingOn(boundedClock(2 * ONE_MINUTE, START)), context).port.records(MemberId.parse('run/recorder'));
   assert.deepEqual([records, typeof position], [[], 'string']);
 });
 
@@ -91,7 +91,7 @@ test("a post under an id the board holds for a post its sender may not read is n
   await writeFile(path.join(folder.grants, 'members.json'), JSON.stringify({ members: { [builder]: { address: [critic] }, [critic]: {}, [outsider]: { address: [critic] } } }));
   const id = BoardId.fresh(systemClock);
   await recordedAndPublished(folder, { id, from: builder, to: critic, text: 'private' });
-  const answer = await openLocalBoard(root, timingOn(boundedClock(2 * ONE_MINUTE, START)), context).post({ from: outsider, to: critic, text: 'mine', id });
+  const answer = await openLocalBoard(root, timingOn(boundedClock(2 * ONE_MINUTE, START)), context).port.post({ from: outsider, to: critic, text: 'mine', id });
   assert.deepEqual(answer, { id, queued: 'no-forwarder', means: meaningOfQueued('post', 'no-forwarder') });
 });
 
@@ -105,7 +105,7 @@ test("a taken message's acknowledgement is a request in its recipient's outbox, 
   await writeFile(path.join(folder.grants, 'members.json'), JSON.stringify({ members: { [builder]: { address: [critic] }, [critic]: {} } }));
   const id = BoardId.fresh(systemClock);
   await recordedAndPublished(folder, { id, from: builder, to: critic, text: 'take me' });
-  const board = openLocalBoard(root, systemTiming, withoutBoardEntry(scratch));
+  const { port: board } = openLocalBoard(root, systemTiming, withoutBoardEntry(scratch));
   const taken = await board.take(critic, { timeout: 0 });
   assert.equal(taken.message.id.toString(), id.toString());
   await taken.ack();
@@ -121,7 +121,7 @@ test("a board whose first ask for a forwarder fails, as where the board's forwar
   const folder = boardFolder(root);
   await mkdir(folder.forwarders, { recursive: true });
   await takeForwarderLease(folder, { holder: 'another', length: 60_000, pid: '1' }, { clock: virtualClock(msOfTime('2100-01-01T00:00:00.000Z')) });
-  const board = openLocalBoard(root, systemTiming, { running: commandPath('board'), env: await withNoForwarder({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(scratch, 'state') }, scratch) });
+  const { port: board } = openLocalBoard(root, systemTiming, { running: commandPath('board'), env: await withNoForwarder({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(scratch, 'state') }, scratch) });
   const critic = MemberId.parse('run/critic');
   try {
     await chmod(folder.forwarderLease, 0o000);

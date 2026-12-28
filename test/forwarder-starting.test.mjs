@@ -1,9 +1,11 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { answerAfterStart, failureAsTold, forwarderArgs, LOOK_MS, mayStartOn, nextLook, recentFailure, refusalOfStart, STARTED_WATCH_MS, startDecision } from '../src/local/forwarder-starting.mjs';
+import { answerAfterStart, failureAsTold, forwarderArgs, LOOK_MS, mayStartOn, nextLook, oneStartAtATime, recentFailure, refusalOfStart, STARTED_WATCH_MS, startDecision } from '../src/local/forwarder-starting.mjs';
 import { forwarderRecord, leaseSlice, releasedRecord } from '../src/forwarder/liveness.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
+import { byTheDeadline } from '../src/local/board-waits.mjs';
+import { boundedClock, otherWorkFirst } from './support/values/clock.mjs';
 
 const NOW = msOfTime('2026-12-08T10:00:00.000Z');
 const LEASE = 4000;
@@ -95,4 +97,53 @@ test('the starter looks at the lease again every LOOK_MS after a start, the last
 test('the starter stops looking once a lease is live or the forwarder it started has ended, whatever time is left', () => {
   assert.equal(nextLook({ live: live('7'), ended: false, startedAt: NOW, now: NOW, lease: LEASE }), undefined);
   assert.equal(nextLook({ live: undefined, ended: true, startedAt: NOW, now: NOW, lease: LEASE }), undefined);
+});
+
+/** A starter whose one start a case moves on: `launch()` ends its launch, and `answer(value)` its wait for the forwarder it launched. */
+function startMovedByHand() {
+  const [launch, answer] = [Promise.withResolvers(), Promise.withResolvers()];
+  let starts = 0;
+  const starter = oneStartAtATime(async (launchIsOver) => {
+    starts += 1;
+    await launch.promise;
+    launchIsOver();
+    return answer.promise;
+  });
+  return { starter, launch: launch.resolve, answer: answer.resolve, starts: () => starts };
+}
+
+test('a command that ends while its start of a forwarder still launches waits for that launch, and not for the forwarder to serve', async () => {
+  const { starter, launch } = startMovedByHand();
+  const clock = boundedClock();
+  assert.equal(await byTheDeadline(starter, { clock, deadline: clock.now() }).ensure(), false);
+  let isLaunched = false;
+  const launched = starter.launched().then(() => { isLaunched = true; });
+  await otherWorkFirst();
+  assert.equal(isLaunched, false);
+  launch();
+  await launched;
+});
+
+test('no launch is waited for where none is under way: before any ask, once an ask is answered, and once one that launched nothing has failed', async () => {
+  const { starter, launch, answer } = startMovedByHand();
+  await starter.launched();
+  const [first, second] = [starter.ensure(), starter.ensure()];
+  launch();
+  answer(true);
+  assert.deepEqual([await first, await second], [true, true]);
+  await starter.launched();
+  const failing = oneStartAtATime(async () => { throw new Error('the lease cannot be read'); });
+  await assert.rejects(failing.ensure(), /the lease cannot be read/);
+  await failing.launched();
+});
+
+test('asks that overlap share one start, and one made after it was answered makes another', async () => {
+  const { starter, launch, answer, starts } = startMovedByHand();
+  const both = [starter.ensure(), starter.ensure()];
+  launch();
+  answer(true);
+  await Promise.all(both);
+  assert.equal(starts(), 1);
+  await starter.ensure();
+  assert.equal(starts(), 2);
 });

@@ -28,11 +28,11 @@ test("finish writes an answer's standard error text to standard error alone, and
 async function stepsOfEnding(outcome) {
   const steps = [];
   const to = { ...recordingProcess(), exit: () => { steps.push(`exits having written ${to.stdout.written.join('')}`); } };
-  await ended({ exitCode: 3, value: { stopped: 'here' }, ...outcome }, { closeBoard: async () => { steps.push('closes the board'); } }, to);
+  await ended({ exitCode: 3, value: { stopped: 'here' }, ...outcome }, { closeBoard: async ({ gaveUp }) => { steps.push(gaveUp ? 'lets go of a board it gave up on' : 'closes the board'); } }, to);
   return { steps, exitCode: to.exitCode };
 }
 
-test('a command that has answered exits once it has closed its board and written its answer, whatever it left waiting, and one that says it gave up on the board exits without closing it', async () => {
+test('a command that has answered exits once it has closed its board and written its answer, whatever it left waiting, and one that gave up on the board lets go of it as a board it gave up on', async () => {
   assert.deepEqual(await stepsOfEnding({}), { steps: ['closes the board', 'exits having written {"stopped":"here"}\n'], exitCode: 3 });
-  assert.deepEqual(await stepsOfEnding({ gaveUp: true }), { steps: ['exits having written {"stopped":"here"}\n'], exitCode: 3 });
+  assert.deepEqual(await stepsOfEnding({ gaveUp: true }), { steps: ['lets go of a board it gave up on', 'exits having written {"stopped":"here"}\n'], exitCode: 3 });
 });

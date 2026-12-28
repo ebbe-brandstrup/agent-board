@@ -55,7 +55,7 @@ const STOPPING = {
  * `closeBoard` lets it go. The board is given this command's file and this process's environment, which a local
  * board starts its forwarder from (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
  *
- * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, keptReads: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, begunTurns: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, clock: import('./system-clock.mjs').Clock, closeBoard: () => Promise<void> }}
+ * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, keptReads: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, begunTurns: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, clock: import('./system-clock.mjs').Clock, closeBoard: (how: { gaveUp: boolean }) => Promise<void> }}
  */
 export function processIo() {
   makeTerminalOutputsNow();
@@ -83,7 +83,7 @@ export function processIo() {
   return {
     board,
     port: async (limit) => (await board(limit)).port,
-    closeBoard: async () => { await opened?.close().catch(() => {}); },
+    closeBoard: async (how) => { await opened?.close(how).catch(() => {}); },
     clock: systemClock,
     keptReads: async (member) => keptReadsIn(config(), member),
     begunTurns: async (member) => begunTurnsIn(config(), member),
@@ -173,18 +173,19 @@ const THIS_PROCESS = {
 
 /**
  * Ends a command run as its outcome says: closes the board, finishes, and ends the process once both
- * standard outputs are written. Whatever the run left under way by then is work nobody waits on, such as
- * the start of a forwarder a wait gave up on or a connect the server has not answered, so it never holds
- * the process, or a harness waiting for the process to end. A run that says it gave up on the board
- * (`gaveUp`), as a read step whose deadline came while the board had not answered, does not close it:
- * closing waits for a connection still being made.
+ * standard outputs are written. Closing a local board waits for the launch of a forwarder still under way, so
+ * one is launched whatever the run gave up on. Whatever else the run left under way by then is work nobody
+ * waits on, such as a wait for that forwarder to serve or a connect the server has not answered, so it never
+ * holds the process, or a harness waiting for the process to end. A run that says it gave up on the board
+ * (`gaveUp`), as a read step whose deadline came while the board had not answered, closes it as such, which on a
+ * NATS board waits for nothing, as closing would wait for a connection still being made.
  *
  * @param {import('./command.mjs').Outcome} outcome
- * @param {{ closeBoard: () => Promise<void> }} io
+ * @param {{ closeBoard: (how: { gaveUp: boolean }) => Promise<void> }} io
  * @param {typeof THIS_PROCESS} [to] where the command finishes, this process unless given
  */
 export async function ended(outcome, io, to = THIS_PROCESS) {
-  if (outcome.gaveUp !== true) await io.closeBoard();
+  await io.closeBoard({ gaveUp: outcome.gaveUp === true });
   finish(outcome, to);
   await Promise.all([to.stdout, to.stderr].map((stream) => new Promise((resolve) => stream.write('', resolve))));
   to.exit();

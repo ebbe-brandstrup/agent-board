@@ -177,7 +177,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     removeGrantsTable: (name) => rm(path.join(folder, 'grants', `${name}.json`)),
     allowForwarders: () => letForwardersRun(true),
     afterAPass: (marker) => afterAPass(board, marker),
-    port: (timing = timingOf(given, systemTiming.clock)) => openLocalBoard(folder, timing, { running: commandPath('board'), env }),
+    port: (timing = timingOf(given, systemTiming.clock)) => openLocalBoard(folder, timing, { running: commandPath('board'), env }).port,
     present: async (member) => (await (presencePort ??= board.port()).present(MemberId.parse(member))).present,
     memberRecord: (member) => memberRecordOf(folder, MemberId.parse(member)),
     handedTo: async (member, session) => {

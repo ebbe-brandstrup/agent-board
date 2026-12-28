@@ -5,7 +5,7 @@ import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { LAPSES_ONLY_WHEN_TOLD } from './support/places/case-boards.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
-import { firstLine } from './support/places/local/started-forwarder-cases.mjs';
+import { firstLine, theOneForwarder } from './support/places/local/started-forwarder-cases.mjs';
 import { commandPath } from './support/places/commands.mjs';
 import { allInTurn, startWatched } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
@@ -36,5 +36,18 @@ describe('a command with a time limit on a board whose forwarder start is held',
         await allInTurn([() => run?.kill('SIGKILL'), held.close, board.close]);
       }
     });
+  }
+});
+
+test('a listen whose time limit has passed before a forwarder could serve leaves one that serves the board', async ({ signal }) => {
+  const board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
+  try {
+    await board.grant(GRANTS);
+    await board.allowForwarders();
+    const { status, value } = await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '0']);
+    assert.deepEqual([status, value], [0, { none: true }]);
+    await theOneForwarder(signal, board);
+  } finally {
+    await board.close();
   }
 });

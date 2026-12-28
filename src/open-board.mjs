@@ -35,7 +35,7 @@ function forwardingOnNats(config, timing) {
  * adapter does not take the running command's file, which a local board starts its forwarder from.
  */
 const ADAPTERS = {
-  local: ({ folder }, { env, running, timing }) => ({ port: openLocalBoard(folder, timing, { env, running }), forward: forwardingLocally(folder, timing), where: folder, view: defaultViewOf(folder), close: async () => {} }),
+  local: ({ folder }, { env, running, timing }) => ({ ...openLocalBoard(folder, timing, { env, running }), forward: forwardingLocally(folder, timing), where: folder, view: defaultViewOf(folder) }),
   nats: (config, { env, timing }) => {
     const { port, close } = openNatsBoard(config, env, timing);
     const installation = { issue: (request) => issue(config, request, timing), revoke: (request) => revoke(config, request, timing), provision: (request) => provision(config, request, timing) };
@@ -53,8 +53,9 @@ const ADAPTERS = {
  *   the shared submission and the local board's asks for a forwarder read it there; and the signal that
  *   stops the command, where it takes one, which the board's timing holds too, as `signal` or `finishingStop` (`Timing`)
  * @returns {{ port: import('./adapter.mjs').BoardPort, forward?: Function, keep?: Function, installation?: object, where: string, view?: string,
- *   close: () => Promise<void>, wakeInterval: number, timing: import('./timing.mjs').Timing, deadline: number }}
- *   the configured board, with its wake interval, its timing (the clock and the length of each
+ *   close: (how?: { gaveUp?: boolean }) => Promise<void>, wakeInterval: number, timing: import('./timing.mjs').Timing, deadline: number }}
+ *   the configured board, with what lets go of it as its command ends, `gaveUp` where the command gave up on it before
+ *   it answered, its wake interval, its timing (the clock and the length of each
  *   lease) and the command's deadline on that clock, `Infinity` where it has none
  */
 export function openBoard(config, { env, clock, running, timeout, signal, finishingStop }) {
