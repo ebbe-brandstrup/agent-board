@@ -48,7 +48,8 @@ A reviewer of the whole branch reads each of these flows against the change, not
 | --- | --- |
 | `ownPresence` answers more | agy's hooks, pi's turn-end receiver (`armingGrounds`), a receiver's place among conversations (`placeOf`), on both boards |
 | `needsItsOwnReceiver` by attachment | pi's turn end while its next turn has begun, or where the last end was not recorded; agy at every trigger |
-| agy is asked before any model call, and its turn is recorded before the hook reads | several conversations in one process, a resumed conversation, a `/btw`, a turn begun by another background command, the filing of a turn that holds several messages |
+| agy is asked before any model call, and its turn is recorded before the hook reads | several conversations in one process, a conversation taken up in a new process after one that recorded no end, whose first request comes to nothing, a `/btw`, a turn begun by another background command, the filing of a turn that holds several messages |
+| the turn's record and the read of the member share the hook's one deadline | a board slow to answer: a call that gives up asks nothing, and the next one asks |
 | every answer gains a field | `board keep`, which reads `board issue`, by hand and in `probes/release.mjs`; every test that compares an answer whole; documents that show an answer |
 | `board keep` refuses an answer of another version | a credential kept in a file from an earlier build; an onboarding script that pipes `issue` into `keep` |
 
@@ -146,15 +147,17 @@ test('a session in a turn needs its own receiver where none is attached for it, 
   the agent started last, and whether agy has yet to say that it ended.
 - Produces, in `reach-decision.mjs`:
   - `REACH_TRIGGERS = ['session-start', 'first-model-call', 'later-model-call', 'turn-end', 'failed-turn-end']`.
-  - `seenNow(kept, { task, armed }) → { task, armed, before }`: what a hook has seen, from what the hook before it kept and what it reads now. `task` is the
-    receiver task started last and `armed` the record's receiver, each `null` where there is none. `before` is the receiver last seen attached while an earlier task was the last
-    started: `kept.before` where the task is the same, `kept.armed` where it is another, `null` with nothing kept.
-  - `lastReceiver({ presence, here, seen, startedRuns }) → 'runs' | 'ended-untold' | 'none'`. `startedRuns` is `lastStarted`'s `runs`, false where this agy process never told the
-    agent to start one (`wasTold`, as today).
-    - `'none'` where `startedRuns` is false.
+  - `seenNow(kept, { run, task, armed }) → { run, inherited, task, armed, before }`: what a hook has seen, from what the hook before it kept and what it reads now. `run` is the conversation
+    in its agy process (`runKeyOf`), `task` the receiver task started last, and `armed` the record's receiver, each of the last two `null` where there is none.
+    - With nothing kept, or kept by another run: `{ run, inherited: task, task, armed, before: null }`.
+    - With the same task: as kept, with `armed` as it is now.
+    - With another task: as kept, with `task` and `armed` as they are now, and `before: kept.armed`.
+    - Where the agy process cannot be read, `run` is given undefined and the kept run stands. A kept record without a run takes the first one read. So one failed look at the process never makes a running receiver an earlier one's.
+  - `lastReceiver({ presence, here, seen, runs }) → 'runs' | 'ended-untold' | 'none'`, `runs` being `lastStarted`'s, false where there is none.
+    - `'none'` where `runs` is false, or `seen.task === seen.inherited`: an earlier process started it.
     - `'ended-untold'` where the record is about this conversation, `receiverEnded`, and `seen.armed !== seen.before`, so that the one that ended is the one started last.
     - `'runs'` otherwise.
-  - `reachDecision({ presence, here, trigger, now, last, seen, startedRuns }) → 'start' | 'nothing'`: `'nothing'` where
+  - `reachDecision({ presence, here, trigger, now, last, seen, runs }) → 'start' | 'nothing'`: `'nothing'` where
     `needsItsOwnReceiver` is false or the table does not ask, then once for one cause against `last`, as today. The table is data:
 
 ```js
@@ -169,7 +172,7 @@ const ASKED_AT = Object.freeze({
 - Produces, in `receiver-command.mjs`: `startInstruction(command)` for a session's start and a model call, and `stopInstruction(command)` for a turn's
   end. Both open with the text of today up to the command line; the first closes `Then go on with what you were doing.`, the second
   `Then end your turn.`
-- The conversation's own record gains `seen`. Each hook that asks `reachDecision` computes it, and writes the record where it changed, whether or not it asks for a receiver.
+- `wasTold` goes, as `inherited` answers what it stood for. The conversation's own record gains `seen`. Each hook that asks `reachDecision` computes it, and writes the record where it changed, whether or not it asks for a receiver.
 
 | Criterion | What holds | Case | Baseline |
 | --- | --- | --- | --- |
@@ -181,6 +184,7 @@ const ASKED_AT = Object.freeze({
 | A6 | a later model call asks, records nobody as prompted, and gives the request that lets the agent go on | `agy-hooks` | red first: it answers `{}` |
 | A7 | a turn's end with the notice still to come answers `{}`; the same at the end of a turn that failed sends back | `agy-hooks` | red first: the first is sent back |
 | A8 | a call asked while its receiver's end was still untold, which then fails before agy shows that end, is sent back | `reach-decision`, over `seenNow` | red first: there is no `seenNow` |
+| A11 | a receiver an earlier agy process started counts as none, though the transcript tells no end of it: asked for at the first call, and again at the turn's end where that call failed or came to nothing, and after the next prompt | `reach-decision`, over `seenNow` | red in the pass: `inherited` left out |
 | A9 | a receiver the agent has started and that has not attached yet is not asked for again, though the record holds the end of the one before it | `reach-decision`, over `seenNow` | red first, as A8 |
 | A10 | the hook records the turn's start and then reads the member's record, and still asks where no receiver is attached | `agy-hooks` | red first: the order is the other |
 
@@ -195,25 +199,29 @@ const ASKED = {
 };
 const own = { present: true, receiverAttached: false, session: 'conversation-b', harness: THIS_PROCESS };
 const LAST_RECEIVER = {
-  runs: { presence: { ...own, receiverEnded: false }, startedRuns: true },
-  'ended-untold': { presence: { ...own, receiverEnded: true }, startedRuns: true },
-  none: { presence: { ...own, receiverEnded: true }, startedRuns: false },
+  runs: { presence: { ...own, receiverEnded: false }, runs: true },
+  'ended-untold': { presence: { ...own, receiverEnded: true }, runs: true },
+  none: { presence: { ...own, receiverEnded: true }, runs: false },
 };
 
 test('agy is asked for a receiver by what its last one does and the moment its hook runs at', () => {
   for (const [does, facts] of Object.entries(LAST_RECEIVER)) {
-    const answered = TRIGGERS.map((trigger) => reachDecision({ ...facts, here, trigger, now: at('r2', 2, 'run-1'), last: at('r1', 1, 'run-1'), seen: { task: 't2', armed: 'r2', before: 'r1' } }));
+    const answered = TRIGGERS.map((trigger) => reachDecision({ ...facts, here, trigger, now: at('r2', 2, 'run-1'), last: at('r1', 1, 'run-1'), seen: { run: 'run-1', inherited: null, task: 't2', armed: 'r2', before: 'r1' } }));
     assert.deepEqual(answered, ASKED[does], does);
   }
 });
 
 test('whose end the record holds is told by which receiver was attached while an earlier one was the last started', () => {
-  const ended = (armed, seen) => lastReceiver({ presence: { ...own, receiverEnded: true, receiver: armed }, here, seen, startedRuns: true });
-  const first = seenNow(undefined, { task: 't1', armed: 'r1' });
-  const again = seenNow(first, { task: 't1', armed: 'r1' });
-  const next = seenNow(again, { task: 't2', armed: 'r1' });
-  const attached = seenNow(next, { task: 't2', armed: 'r2' });
+  const ended = (armed, seen) => lastReceiver({ presence: { ...own, receiverEnded: true, receiver: armed }, here, seen, runs: true });
+  const run = 'run-1';
+  const opened = seenNow(undefined, { run, task: null, armed: null });
+  const first = seenNow(opened, { run, task: 't1', armed: 'r1' });
+  const again = seenNow(first, { run, task: 't1', armed: 'r1' });
+  const next = seenNow(again, { run, task: 't2', armed: 'r1' });
+  const attached = seenNow(next, { run, task: 't2', armed: 'r2' });
   assert.deepEqual([ended('r1', first), ended('r1', again), ended('r1', next), ended('r2', attached)], ['ended-untold', 'ended-untold', 'runs', 'ended-untold']);
+  const takenUp = seenNow(attached, { run: 'run-2', task: 't2', armed: 'r2' });
+  assert.deepEqual([ended('r2', takenUp), ended('r2', seenNow(takenUp, { run: 'run-2', task: 't2', armed: 'r2' }))], ['none', 'none']);
 });
 ```
 
@@ -241,28 +249,31 @@ test('whose end the record holds is told by which receiver was attached while an
 - Consumes: Task 2's triggers, `seenNow` and decision.
 - Produces, in `agyProcess`: a turn is a run of model calls.
   - Each call asks the hooks, then takes in every notice that came before it, then answers. A notice that comes while a turn runs joins it as the next call.
-    A call whose agent starts a receiver is followed by another call.
+    A call whose agent runs a tool is followed by another call: starting a receiver is one, and so is answering a message, which is a `board post`.
   - A turn's end that sends back is followed by a call of the same turn. After ten send-backs in one turn the turn ends whatever the hooks say.
   - `fails(name)` makes the conversation's next model call fail: nothing it showed is read, its turn ends as `failed-turn-end`, and where that does not send back,
     notices that have come are held until `prompts(name)`.
   - `sentBack` lists, a turn each, how often it was sent back.
+  - `restartsWith` keeps the receiver tasks the transcript holds, those of the process that ended included, and none of their ends.
+  - `opens(name, { answersInText: true })` makes an agent that answers a message shown with no request beside it in plain text, so no call follows; `postsAsAHookRuns()` makes such a message.
   - `opens(name, { leavesTheRequest: true })` makes an agent that answers a message alone and starts its receiver only at the next call.
 - Produces, in `answerTo`: a turn with a tool's result, no frame to reply to and the receiver's request in what it was shown starts the receiver, where it answered `DONE`.
 
 | Criterion | What holds | Case | Baseline |
 | --- | --- | --- | --- |
 | S1 | twenty messages, each posted as the last is read, are all read, a receiver runs, and no turn was sent back | new unit file | red in the pass: `later-model-call` taken out of both rows of `ASKED_AT` and `turn-end` added to `ended-untold`, so only a turn's end asks as it did: ten in one turn, and no receiver |
-| S2 | over seeded runs of posts, prompts and single failed calls, no idle conversation is without a receiver, every message is read, and no turn is sent back ten times | new unit file | red in the pass: `failed-turn-end` taken out of the `ended-untold` row |
+| S6 | an agent that answers in plain text a message shown with no request beside it is sent back once, and a receiver then runs | new unit file | red in the pass: `turn-end` taken out of the `none` row |
+| S2 | over seeded runs of posts, prompts, single failed calls and agy ended and taken up again, its first call failing, stopped with Escape and then prompted, or neither, no idle conversation is without a receiver, every message is read, and no turn is sent back ten times | new unit file | red in the pass: `failed-turn-end` taken out of the `ended-untold` row |
 | S3 | the same as S1 for an agent that leaves the request for the next call | new unit file | red in the pass: the later call not asked |
 | S4 | the model starts the receiver on a tool's result that carries the request | `scripted-model` | red first: `DONE` |
-| S5 | real agy: twelve messages, each posted as the last is read, are all read, no turn's end asked for a receiver, nothing typed | `agy.flow` | observed on agy 1.6.4: the session is `deaf` after the tenth send-back (journal) |
+| S5 | real agy: twelve messages, each posted as the last is read, are all read, no turn's end asked for a receiver, nothing typed | `agy.flow` | observed on agy 1.6.4: a turn's end asks for each receiver, and at one tenth send-back or the next the session is left `deaf` (journal) |
 
 - [ ] **Step 1: extend the simulation,** and see every case of `test/agy-conversations.test.mjs` hold on it before writing a new one.
 - [ ] **Step 2: write S1 to S4.** S2 draws each run's steps from a generator seeded by the run's number, which the failure names. A run never fails two calls in a row:
   a failed call is followed by a post that is read before the next failure.
 
 ```js
-test('an agent that does as asked stays in reach through any run of posts, prompts and single failed calls', () => {
+test('an agent that does as asked stays in reach through any run of posts, prompts, single failed calls and take-ups', () => {
   const wrong = Array.from({ length: 500 }, (_, seed) => ({ seed, left: leftWrongAfter(stepsOf(seed)) })).filter(({ left }) => left.length > 0);
   assert.deepEqual(wrong.slice(0, 3), []);
 });
@@ -273,9 +284,9 @@ test('an agent that does as asked stays in reach through any run of posts, promp
 - [ ] **Step 4: write S5** in the reachability group of `test/flows/agy.flow.mjs`, after the resume case. For each of twelve posts, wait for its `read` fact before the next. Then
   assert that each was handed over once, that the member becomes `listening`, and that nothing the model was asked since the first post holds a line that is `Then end your turn.`, which
   only a turn's end says. The case writes that line by hand, as a flow imports nothing under `src/`, and first sees the request a model call makes, `Then go on with what you were doing.`, in one of those turns, so
-  a change of wording fails it.
+  a change of wording fails it. That check comes last, so the board of before fails on what it does and not on its words.
 - [ ] **Step 5: run it on the board of before and of now.** `BOARD_TEST_WATCHDOG_MS=120000 node --test --test-name-pattern='without a pause' test/flows/agy.flow.mjs`,
-  first in a scratch worktree with `src/` and `plugins/` of the merge base, where it must fail on a post that is never read, then here, where it passes. Then the whole file here.
+  first in a scratch worktree with `src/` and `plugins/` of the merge base, where it must fail, on the line only a turn's end says, or earlier on a post that is never read, then here, where it passes. Then the whole file here.
   It is a real-system case, as only agy shows when it ends a turn: name it in TESTING.md, with the simulation's new abilities in the fixture's row.
 - [ ] **Step 6: quick gate, commit, break pass.**
 
@@ -283,7 +294,7 @@ test('an agent that does as asked stays in reach through any run of posts, promp
 
 **Files:**
 - Create: `src/answer-version.mjs`, `test/answer-version.test.mjs`, `test/nats-keeping.test.mjs`
-- Modify: `src/command.mjs`, `src/subcommands.mjs`, `src/nats/keeping.mjs`, `src/thread-answers.mjs`, `src/member-list.mjs`, `src/forwarder/submission.mjs`, `src/local/threads.mjs`, `src/nats/threads.mjs`
+- Modify: `src/command.mjs`, `src/subcommands.mjs`, `src/nats/keeping.mjs`, `src/thread-answers.mjs`, `src/member-list.mjs`, `src/records.mjs`, `src/forwarder/submission.mjs`, `src/local/threads.mjs`, `src/nats/threads.mjs`
 - Modify: `test/support/places/run-board.mjs`, `test/support/places/local/forwarder-output.mjs`, `test/support/places/nats/installation.mjs`, and the cases that compare an answer whole
 - Modify: `test/nats-doors.integration.mjs`, `test/flows/onboarding.flow.mjs` (hand `keep` the line `issue` printed, through `issued`)
 - Modify: `docs/cli-reference.md`, `docs/local-and-nats.md` (where a credential is kept)
@@ -300,7 +311,7 @@ test('an agent that does as asked stays in reach through any run of posts, promp
   - `VERSION_NOTED`, for each subcommand: `` Each value carries `version`, which `board --help` explains. ``
 - `runCommand(args, io)` answers with its value versioned, and gives the subcommand an `io` whose `emit` prints a versioned value and which is otherwise the one it was given
   (`Object.create(io, …)`, so nothing is read from it before a subcommand asks). `runSingleCommand`, which the doors share, is not changed. A contract inside a refusal carries no version of its own.
-- `SUBCOMMANDS` is made with `VERSION_NOTED` added to each row's `prints`, in one place.
+- `notingTheVersion(rows) → rows`, in `answer-version.mjs`, adds `VERSION_NOTED` to each row's `prints`. `SUBCOMMANDS` is `commandTable(notingTheVersion({ … }))`.
 - What a command prints is composed in one pure function each, so the held forms are made by what a board uses: `listingGiven({ threads, next, labels, asked })` (both boards' `threads`),
   `answerOfListing(page)`, `answerOfThread(posts)`, `answerOfMembers(members)`, `answerOfFinish(thread, marked)`, `answerOfReopen(thread, marked)`.
 - `valueOf` and `linesSaid` give what `board` printed without its version, and throw where a value carries none. The NATS installation gains `issued(member, signingSeed) → Promise<string>`, the line
@@ -314,8 +325,8 @@ test('an agent that does as asked stays in reach through any run of posts, promp
 | --- | --- | --- | --- |
 | V1 | an answer, a refusal, a bad invocation, a contract and an emitted line each carry `version: 1` first | `answer-version` | observed: `board post --help` prints `usage, does, prints, refuses` |
 | V2 | a door's answer and contract carry none | `answer-version`, over `READ` and `STATE` | green; broken in the pass |
-| V3 | `board --help` states the rule, and every subcommand's `prints` ends with the note, one added to the table included | `self-explaining` | red first |
-| V4 | the held forms | `answer-version` | red in the pass: rename `lastFrom` in `threadFor`, then add a member state |
+| V3 | `board --help` states the rule, and every subcommand's `prints` ends with the note, that of a row made for the case and given to `notingTheVersion` included | `self-explaining` | red first |
+| V4 | the held forms | `answer-version` | red in the pass: rename `lastFrom` in `threadFor`; give `unread` as text; rename `successor` in a returned fact; add a member state |
 | V5 | `isUnderstood` is false for another number, `"1"`, no version, a list and `null` | `answer-version` | red first |
 | V6 | the real command prints it | `valueOf`, in every integration case that runs `board`, as it throws for a value with none | red first: once `valueOf` asks for it, before `runCommand` adds it |
 | K1 | an issued credential of this version is taken, one with a field nobody knows included | `nats-keeping` | observed: `bad-credential`, `does not take version` |
@@ -329,35 +340,47 @@ test('an agent that does as asked stays in reach through any run of posts, promp
 const RAISE_IT = 'the form of an answer changed: where a reader written for the number before could be wrong, raise ANSWER_VERSION in src/answer-version.mjs, and write the new form here';
 const HELD = {
   version: 1,
-  threads: ['means', 'next', 'threads', 'total'],
-  total: ['threads', 'unread'],
-  aThread: ['effort', 'filings', 'finished', 'first', 'id', 'kind', 'last', 'lastFrom', 'participants', 'project', 'unread'],
-  filings: ['agent', 'aside', 'default', 'unfiled'],
-  aParticipant: ['effort', 'id', 'project', 'retiredTo', 'role', 'since', 'state'],
-  thread: ['posts'],
-  aPostInAThread: ['at', 'attachments', 'effort', 'facts', 'fields', 'filedBy', 'from', 'id', 'kind', 'project', 'recordedBy', 'replyTo', 'text', 'thread', 'to', 'verifiedBy'],
-  facts: ['answered', 'delivered', 'filed', 'read', 'returned', 'undeliverable'],
-  members: ['means', 'members'],
-  aMember: ['effort', 'files', 'id', 'project', 'recorded', 'retiredTo', 'role', 'since', 'state'],
-  posted: ['id', 'thread'],
-  waiting: ['id', 'means', 'queued', 'why'],
-  read: ['read'], finish: ['finished'], reopen: ['reopened'],
-  heartbeat: [['present', 'until'], ['means', 'present'], ['means', 'present', 'retiredTo', 'until']],
-  unreadable: ['id', 'unreadable'],
-  refusal: ['refused', 'why'],
+  threads: 'means:object next:text threads:list total:object',
+  'threads total': 'threads:number unread:number',
+  'a thread': 'effort:text filings:object finished:boolean first:text id:text kind:text last:text lastFrom:text participants:list project:text unread:number',
+  'its filings': 'agent:number aside:number default:number unfiled:number',
+  'a participant': 'effort:text id:text project:text retiredTo:text role:text since:text state:text',
+  thread: 'posts:list',
+  show: 'at:text attachments:list effort:text fields:object filedBy:text from:text id:text kind:text project:text recordedBy:text replyTo:text text:text thread:text to:text verifiedBy:text',
+  'its facts, in a thread': 'answered:text delivered:text filed:object read:text returned:object undeliverable:object',
+  filed: 'at:text by:text thread:text',
+  returned: 'at:text means:text successor:text',
+  undeliverable: 'at:text means:text since:text state:text',
+  members: 'means:object members:list',
+  'a member': 'effort:text files:object id:text project:text recorded:boolean retiredTo:text role:text since:text state:text',
+  'its files': 'at:text seen:text',
+  unreadable: 'id:text unreadable:text',
+  post: 'id:text thread:text',
+  read: 'read:text', finish: 'finished:text', reopen: 'reopened:text',
+  'post, waiting': 'id:text means:text queued:text why:text',
+  'read, waiting': 'means:text queued:text read:text why:text',
+  'finish, waiting': 'finished:text means:text queued:text why:text',
+  'reopen, waiting': 'means:text queued:text reopened:text why:text',
+  heartbeat: 'present:boolean until:text',
+  'heartbeat, absent': 'means:text present:boolean',
+  'heartbeat, retired': 'means:text present:boolean retiredTo:text until:text',
+  'heartbeat, absent and retired': 'means:text present:boolean retiredTo:text',
+  'a refusal': 'refused:text why:text',
   values: {
-    kind: ['aside', 'conversation', 'unfiled'],
-    state: ['deaf', 'listening', 'offline', 'working'],
-    queued: ['no-forwarder', 'unreachable'],
-    verifiedBy: ['credential', 'grants-alone', 'os-user', 'recorded'],
-    filedBy: ['agent', 'aside', 'default', 'unfiled'],
+    kind: 'aside conversation unfiled',
+    state: 'deaf listening offline working',
+    queued: 'no-forwarder unreachable',
+    verifiedBy: 'credential grants-alone os-user recorded',
+    filedBy: 'agent aside default unfiled',
   },
 };
 ```
 
-  Each list is the answer's fields without `version`, which V1 holds. The type of each field is held beside its name where the implementer finds it reads well; the `values` are what the cores give: a state from `stateOf` over a record of each, a kind from `threadFor`
-  over a thread of each, and the source's list of each set, so a value added there fails here. The answers are made from posts and facts by `newPost`, `newFact`, `threadFor`, `threadShown`, `threadsShown`,
-  `withStates` and the functions above. No port is written for the case. Where the source shows a field this list lacks, the list is what is wrong: correct it from the source's contract, once, before the first green run.
+  Each is what an answer with all it can carry prints, field by field, by name and type, as read back from its JSON, without `version`, which V1 holds. A post in a thread is `show`'s with `facts` beside it, held by comparing the
+  two. An undeliverable fact's `state` is one of the member's. The `values` are what the cores give: a state from `stateOf` over a record of each, a kind from `threadFor`
+  over a thread of each, and the source's list of each set, so a value added there fails here. For `queued`, `src/records.mjs` exports `QUEUED_REASONS`, the keys of its
+  `QUEUED_MEANINGS`. The answers are made from posts and facts by `newPost`, `newFact`, `threadFor`, `threadShown`, `threadsShown`,
+  `factAnswer`, `factsAnswered`, `memberListOf`, `withStates`, `answerOfPost`, `answerOfRead`, `answerOfPresence`, `withRetirement` and the functions above. No port is written for the case. Where the source shows a field this list lacks, the list is what is wrong: correct it from the source's contract, once, before the first green run.
   K1 to K3 are cases of `issuedCredential` over text written by hand.
 - [ ] **Step 2: see them fail.** `node --test test/answer-version.test.mjs test/self-explaining.test.mjs test/nats-keeping.test.mjs`
 - [ ] **Step 3: extract the composed answers,** with the unit and port suites green, as a commit of its own.
@@ -408,7 +431,7 @@ test('board post --help says what form --id takes, with an example the board tak
 | E1 | the queue holds none of the three entries this work closes | `grep -nE 'ten messages without a pause|what form .--id. takes|answers carry no version' TODOS.md` prints nothing, exit 1; it prints three headings before |
 | E2 | the documents hold | `node --run check:docs`, exit 0 |
 | E3 | the branch is level with `main` | `git merge-base --is-ancestor main HEAD`, exit 0 |
-| E4 | the full gate passes at the final commit | the gate command the effort's brief names, once |
+| E4 | the full gate passes at the final commit | `node --run full-gate`, or the command an orchestrator's brief gives for it, once, exit 0 |
 
 - [ ] **Step 1: merge `main`** where it has moved, and resolve here.
 - [ ] **Step 2: have the whole branch reviewed** by a fresh reviewer, given the design, this plan, `TESTING.md` and the table under "What the change meets": the diff, and each flow in that table. It reads each

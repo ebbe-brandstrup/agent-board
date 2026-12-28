@@ -51,7 +51,11 @@ what its agent's last receiver is doing:
 
 The first names the receiver the agent *started* last, the second the one that *attached* last, and those differ while a new one is about to
 attach. So the hooks keep, in the conversation's own folder, which receiver they saw attached while an earlier one was the last started. The
-record's receiver is the one the agent started last where it is not that one. What the agent was asked, and when, plays no part in it.
+record's receiver is the one the agent started last where it is not that one.
+
+The transcript also outlives an agy process, and agy never tells the end of a command an earlier process ran. So the hooks keep which receiver was the last
+started when this process first met the conversation. That one is not running, whatever the transcript says, and counts as none. What the agent was
+asked, and when, plays no part in any of this.
 
 | No receiver is attached, and the last one | As a session starts, or before a model call | At a turn's end | At the end of a turn that failed |
 | --- | --- | --- | --- |
@@ -165,7 +169,7 @@ is one the board takes, which a test shows by reading it out of the help.
 
 - **agy's decision:** a unit case for each cell of the table, for a receiver that ends before it attaches, for a conversation that does not serve, and for each reason to ask again.
 - **A simulated agy process,** which the tests have, gains what this effort measured: a message that joins a running turn, ten send-backs
-  in one turn, and a notice held after a failed turn. Over long runs of messages, prompts and single failed calls, each made from a seed the case names, an agent that does as asked
+  in one turn, and a notice held after a failed turn. Over long runs of messages, prompts, single failed calls and agy ended and taken up again, each made from a seed the case names, an agent that does as asked
   is never left idle without a receiver, and never sent back ten times in one turn.
 - **The real agy:** in the full gate, messages posted each as the last is read are all read, with no request made by a turn's
   end and nothing typed. It fails on today's board.

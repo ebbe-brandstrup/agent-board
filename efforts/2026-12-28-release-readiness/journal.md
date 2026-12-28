@@ -90,3 +90,14 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   design says it does.
 - Corrected in the plan: the flow imports nothing under `src/`; the baseline of the simulated run is a break that keeps the new
   triggers; two integration checks that proved again what another case proves are gone.
+
+## 2026-12-28: a second reader of the plan
+
+- **A session taken up again could be left deaf for good.** The transcript keeps the receiver an earlier agy process started and never tells its end.
+  The rule set that aside only until this process had asked once, so where the first request came to nothing, as after a failed call or Escape, the old
+  receiver counted as running from then on. Today's board asks again there. The hooks now keep which receiver was the last started
+  when the process first met the conversation, and the question "was it asked" is gone from the rule.
+- **What the two readers found is one thing:** each hole sat where a request that was made stood for a fact about a receiver. Every such stand-in is now
+  gone, and the simulated runs take in a process that ends and is taken up, which they left out.
+- The held forms now hold `show`, what is inside a fact, waiting answers and types. A message answered with `board post` is
+  followed by another call in the simulation, as in agy.
