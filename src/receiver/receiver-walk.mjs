@@ -127,7 +127,8 @@ const keptReadsUntil = (renewalDue, { deadline }) => ({ ask: ASKS.keptReads, unt
  *   by the time `until` at the latest.
  * - `{ ask: ASKS.next, session, holder, timeout, except }`: the oldest unread message to the member not
  *   handed to `session`'s run nor in `except`, waiting up to `timeout` milliseconds; undefined where none comes.
- * - `{ ask: ASKS.count, session, holder }`: how many unread messages wait for `session`'s run.
+ * - `{ ask: ASKS.count, session, holder }`: how many unread messages wait for `session`'s run; undefined where the
+ *   board cannot tell now, which the receiver takes as having found none, so it commits nothing and looks again.
  * - `{ ask: ASKS.commit, session, ids, at, follows, holder }`: whether the board committed the wake.
  *
  * Every ask of `session`'s run names `holder`, the harness process the run is kept for where the row
@@ -251,7 +252,9 @@ function* served({ member, harness, session, runStart, harnessProcess, startedAt
     const gathered = yield* gatheredWake({ member, harness, session, holder, first });
     const endedWhileGathering = yield* whyItMustEnd(receiver);
     if (endedWhileGathering !== undefined) return { ...outcome, ended: endedWhileGathering };
-    const waitingAfter = Math.max(0, (yield { ask: ASKS.count, session, holder }) - gathered.length);
+    const waitingNow = yield { ask: ASKS.count, session, holder };
+    if (waitingNow === undefined) continue;
+    const waitingAfter = Math.max(0, waitingNow - gathered.length);
     const at = yield NOW;
     if (!(yield { ask: ASKS.commit, session, ids: gathered.map(({ id }) => id.toString()), at, follows: lastWake, holder })) {
       ({ lastWake, wakeFrom } = yield* afterRefusedCommit({ followed: lastWake, at, interval }));

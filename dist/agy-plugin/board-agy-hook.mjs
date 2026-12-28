@@ -6500,7 +6500,9 @@ function* served({ member, harness, session, runStart, harnessProcess, startedAt
     const gathered = yield* gatheredWake({ member, harness, session, holder, first });
     const endedWhileGathering = yield* whyItMustEnd(receiver);
     if (endedWhileGathering !== void 0) return { ...outcome2, ended: endedWhileGathering };
-    const waitingAfter = Math.max(0, (yield { ask: ASKS2.count, session, holder }) - gathered.length);
+    const waitingNow = yield { ask: ASKS2.count, session, holder };
+    if (waitingNow === void 0) continue;
+    const waitingAfter = Math.max(0, waitingNow - gathered.length);
     const at = yield NOW2;
     if (!(yield { ask: ASKS2.commit, session, ids: gathered.map(({ id }) => id.toString()), at, follows: lastWake2, holder })) {
       ({ lastWake: lastWake2, wakeFrom } = yield* afterRefusedCommit({ followed: lastWake2, at, interval }));
@@ -9887,7 +9889,7 @@ async function nextUnread(folder, member, run2, timeout2, except, waiting) {
 }
 async function unreadCount(folder, member, run2) {
   const own = await definedMembersFolders(folder, member);
-  return readViews(folder, async (views) => (await waitingFor(views, own, run2, /* @__PURE__ */ new Set())).length);
+  return unlessTheViewsCannotBeRead(() => readViews(folder, async (views) => (await waitingFor(views, own, run2, /* @__PURE__ */ new Set())).length), void 0);
 }
 async function firstWaiting(folder, own, run2, except) {
   return readViews(folder, async (views) => {

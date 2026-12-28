@@ -7608,7 +7608,7 @@ async function nextUnread(folder, member, run2, timeout2, except, waiting) {
 }
 async function unreadCount(folder, member, run2) {
   const own = await definedMembersFolders(folder, member);
-  return readViews(folder, async (views) => (await waitingFor(views, own, run2, /* @__PURE__ */ new Set())).length);
+  return unlessTheViewsCannotBeRead(() => readViews(folder, async (views) => (await waitingFor(views, own, run2, /* @__PURE__ */ new Set())).length), void 0);
 }
 async function firstWaiting(folder, own, run2, except) {
   return readViews(folder, async (views) => {

@@ -3,7 +3,7 @@ import { handedItem, readOrStandIn } from '../unreadable.mjs';
 import { handedTo } from '../wake-record.mjs';
 import { definedMembersFolders } from './board-folders.mjs';
 import { firstFound } from './board-waits.mjs';
-import { readViews } from './view-reads.mjs';
+import { readViews, unlessTheViewsCannotBeRead } from './view-reads.mjs';
 import { readWakeRecord } from './wake-records.mjs';
 
 /**
@@ -24,10 +24,16 @@ export async function nextUnread(folder, member, run, timeout, except, waiting) 
   return post === undefined ? undefined : handedItem(post);
 }
 
-/** @returns {Promise<number>} how many unread messages `nextUnread` would give the run now, one after another */
+/**
+ * It waits for no view: a receiver asks it between finding a message and committing its wake, where it still
+ * renews its lease and heeds its stop, and the look it makes next waits for the views as every look does.
+ *
+ * @returns {Promise<number | undefined>} how many unread messages `nextUnread` would give the run now, one after another;
+ *   undefined where a view it reads is lost or damaged, as while the forwarder makes them again
+ */
 export async function unreadCount(folder, member, run) {
   const own = await definedMembersFolders(folder, member);
-  return readViews(folder, async (views) => (await waitingFor(views, own, run, new Set())).length);
+  return unlessTheViewsCannotBeRead(() => readViews(folder, async (views) => (await waitingFor(views, own, run, new Set())).length), undefined);
 }
 
 /** The oldest unread post to the member that the run was not handed and `except` does not name; undefined for none. */

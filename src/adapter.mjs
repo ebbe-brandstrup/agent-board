@@ -77,7 +77,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   not count: only a read or a return settles a message here.
  * - `unreadCount(member, session, holder?)` resolves to how many messages `nextUnread` would give the
  *   current run of `session`, as `holder` holds it, now, one after another: those to the member that are
- *   unread and were not handed to the run.
+ *   unread and were not handed to the run; `undefined` where the board cannot tell now, as a local board cannot while
+ *   its views are lost or damaged.
  * - `startRun(member, session, { holder, keptForItsHolder, newestOfItsProcess })` resolves once a new run of the member's
  *   `session` has started: the run was handed nothing, so `nextUnread` for it gives again each
  *   message that is unread. Where `keptForItsHolder` and the run is held by the

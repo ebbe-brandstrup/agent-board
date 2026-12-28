@@ -85,7 +85,7 @@ const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
  * `{ time, looks, commits }`, the time, how many looks it has begun and how many commits it has asked
  * for. `process` answers whether the receiver is stopped or its session has ended, running by
  * default; `armed`, the member's armed receiver, `RECEIVER` by default; `lastWake`, the member's last
- * wake, none by default; `commit`, whether a wake is committed, as it is by default; `facts`, a
+ * wake, none by default; `count`, how many messages wait for the run, those a look would give by default; `commit`, whether a wake is committed, as it is by default; `facts`, a
  * message's facts, unread by default; `run`, a command's status, 0 by default; `harnessProcess`, the
  * harness process the session runs in, `HARNESS` by default; `newest`, the newest conversation of that process, none by
  * default; `presence`, the member's presence as the
@@ -100,7 +100,7 @@ const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
  */
 export async function walked(input, observations = {}, asks = []) {
   const { unread = [], process = () => RUNNING, armed = () => RECEIVER, lastWake = () => undefined, commit = () => true } = observations;
-  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), harnessProcess = () => HARNESS, presence = () => ({ present: false }), record = () => {}, release = () => {}, newest = () => undefined, next } = observations;
+  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), harnessProcess = () => HARNESS, presence = () => ({ present: false }), record = () => {}, release = () => {}, newest = () => undefined, next, count = () => waiting().length } = observations;
   const handed = new Set();
   const seen = { time: 0, looks: 0, commits: 0 };
   const waiting = (except = []) => unread.filter(({ id, arrivesAt = 0 }) => arrivesAt <= seen.time && !handed.has(id.toString()) && !except.map(String).includes(id.toString()));
@@ -124,7 +124,7 @@ export async function walked(input, observations = {}, asks = []) {
       seen.looks += 1;
       return (next ?? look)(ask, seen);
     },
-    [ASKS.count]: () => waiting().length,
+    [ASKS.count]: count,
     [ASKS.commit]: (ask) => {
       const committed = commit(ask, seen);
       seen.commits += 1;

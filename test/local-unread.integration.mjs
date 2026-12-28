@@ -59,4 +59,12 @@ describe("the local board's unread posts to a member", () => {
     await port.releaseHandOver(critic, { session, ids: [id] });
     assert.equal(await port.commitWake(critic, { session, ids: [id], at: at + 2, follows: at + 1 }), true);
   });
+
+  test('how many messages wait for a run is not known while the views cannot be read, and is no refusal', async () => {
+    await post('one');
+    assert.equal(await port.unreadCount(critic, session), 1);
+    await board.stop();
+    await rm(boardFolder(board.folder).views.root, { recursive: true });
+    assert.equal(await port.unreadCount(critic, session), undefined);
+  });
 });

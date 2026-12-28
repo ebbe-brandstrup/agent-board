@@ -123,6 +123,19 @@ test('a wake each of whose messages the board holds read once it is committed ha
   assert.deepEqual(commits(asks).map(({ ids: held }) => held), [ids(message)]);
 });
 
+test('a receiver whose board cannot tell how many messages wait, as while its views are made again, commits nothing then, and hands the message over once the board can', async () => {
+  const message = messageSaying('found as the views were set aside');
+  const asks = [];
+  let counts = 0;
+  const count = () => {
+    counts += 1;
+    return counts === 1 ? undefined : 1;
+  };
+  const { handedOver, ended } = await walked({ harness: HARNESS_ROWS.claude }, { unread: [message], count }, asks);
+  assert.deepEqual([handedOver, ended], [ids(message), 'handed-over']);
+  assert.deepEqual(asks.map(({ ask }) => ask).filter((ask) => [ASKS.count, ASKS.commit].includes(ask)), [ASKS.count, ASKS.count, ASKS.commit]);
+});
+
 test('a receiver leaves out of its wake a message whose read the board holds once the wake is committed, and hands the rest', async () => {
   const [readMeanwhile, next] = [messageSaying('read by its session as this receiver took it'), messageSaying('next')];
   const facts = (ask) => (ask.id.equals(readMeanwhile.id) ? { delivered: 'then', read: 'later' } : { delivered: 'then' });

@@ -85,7 +85,8 @@ import { nextUnread, unreadCount } from './unread.mjs';
  *   or `{ recorded: false, queued }` with the same reasons. A command that reads, `take`, `facts`,
  *   `show`, `posts`, `inbox`, `records`, `nextUnread` and `unreadCount`, answers at once from the last views,
  *   whatever holds the record, and a board nothing has been published for answers as one that holds
- *   nothing; such a read refuses `bad-record` for a view the forwarder did not publish. A post, a
+ *   nothing; such a read refuses `bad-record` for a view the forwarder did not publish, but `unreadCount`,
+ *   which answers `undefined`. A post, a
  *   read and a listen or a receiver's wait meeting such a view still write their request or wait,
  *   as the forwarder decides from the record and publishes the view again. A
  *   post, a read or an acknowledgement is refused `outbox-full`, writing nothing, where the member's
