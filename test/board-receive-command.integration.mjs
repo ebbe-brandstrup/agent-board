@@ -134,6 +134,7 @@ describe('board-receive on a local board', () => {
     await eventually(signal, () => isStopped(receiver), Boolean, 'the receiver stops itself once it has handled its first SIGHUP');
     process.kill(receiver, 'SIGHUP');
     dying.kill('SIGKILL');
+    await settles(signal, dying.exited, 'the harness is gone before the receiver looks for it');
     process.kill(receiver, 'SIGCONT');
     await eventually(signal, () => isRunning(receiver), (running) => !running, 'the receiver ends');
     assert.equal(typeof (await criticsRecord()).ended, 'string');
@@ -201,7 +202,7 @@ describe('board-receive on a local board', () => {
     const during = await agyReceiver(env(), 'during-the-failure', MEMBERS.orchestrator);
     started.push(during);
     await eventually(signal, () => board.present(MEMBERS.orchestrator), (present) => present, 'the receiver started during the failure makes its member present');
-    const listening = runCommand('board', ['listen', '--as', builder, '--timeout', '120000'], env());
+    const listening = runCommand('board', ['listen', '--as', builder], env());
     await copyFile(putBack, record);
     const forBuilder = (await board.run(['post', '--from', critic, '--to', builder, 'for the listen'])).value;
     const forOrchestrator = (await board.run(['post', '--from', critic, '--to', MEMBERS.orchestrator, 'once it is put back'])).value;
