@@ -216,3 +216,10 @@ Two rulings on the agy findings:
   which was cause 3 of the six readings in its general form, so the test module that every case is declared through now sees to it.
 - **The port suite's deadline case** runs on a clock that the case steps.
 - After the merge 2274 unit cases pass. The 586 cases of the board's integration files had passed on the merge before it.
+
+## 2026-12-28: every deleted case checked by a break
+
+The reviewer broke the source behind each case that this branch had deleted or narrowed, 54 breaks in all. Four more behaviours had lost their
+only guard, each a wiring whose rule a unit case holds: that a forwarder reads the grants anew before it calls a message undeliverable, that a
+local read keeps to its command's deadline while a forwarder starts, that `provision` refuses text that is no credential, and that a long text
+is read whole from standard input. They are being restored. The other behaviours went red, but for a few breaks that proved nothing.
