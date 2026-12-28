@@ -1,7 +1,7 @@
 import { describe, test, beforeEach, afterEach, eventually } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
-import { connect, credsAuthenticator, headers } from '@nats-io/transport-node';
+import { headers } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { a22State } from './support/places/a22-state.mjs';
 import { boardPortSuite } from './support/places/board-port-suite.mjs';
@@ -14,6 +14,7 @@ import { threadsSuite } from './support/places/threads-suite.mjs';
 import { membersSuite } from './support/places/members-suite.mjs';
 import { threadReadsSuite } from './support/places/thread-reads-suite.mjs';
 import { damagesOnServer, damageFact, placeDamaged } from './support/places/nats/damaged-record.mjs';
+import { asTheAccount } from './support/places/nats/administrator.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { memberRecordOf, recordedAsDecided, returnedAppended, undeliverableAppended, wakeRecordAsTheForwarderReadsIt } from './support/places/nats/decided-records.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
@@ -38,6 +39,7 @@ async function openNatsBoard(options) {
   const board = await newNatsBoard({ ...options, account: await natsServer.account() });
   return {
     portAs: (member, command) => board.port(member, timingFor(command)),
+    isAWaitForAPost: (longest, timeout) => longest > timeout / 2,
     holdDelivery: () => board.holdDelivery(),
     grant: (table, name) => board.grant(table, name),
     writeTable: (name, table) => board.writeGrantsText(name, JSON.stringify(table)),
@@ -81,15 +83,6 @@ function unreadKeys(server) {
     const { state } = await (await jetstreamManager(nc)).streams.info(`KV_${BUCKETS.unread}`, { subjects_filter: `${prefix}>` });
     return Object.keys(state.subjects ?? {}).map((subject) => subject.slice(prefix.length));
   });
-}
-
-async function asTheAccount({ url, admin }, work) {
-  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(admin)) });
-  try {
-    return await work(nc);
-  } finally {
-    await nc.close();
-  }
 }
 
 function named(name) {
@@ -177,9 +170,9 @@ describe("a retired member's messages on NATS, returned by a forwarder that ende
   });
 });
 
-/** The timing a command opens the board with: the machine's clock, and the deadline its time limit sets from now, where it has one. */
+/** The timing a command opens the board with: its clock, the machine's by default, and the deadline its time limit sets from now, where it has one. */
 function timingFor(command) {
   if (command === undefined) return undefined;
-  const { clock } = systemTiming;
-  return timingOf(undefined, clock, { deadline: clock.now() + command.timeLimit });
+  const { timeLimit, clock = systemTiming.clock } = command;
+  return timingOf(undefined, clock, timeLimit === undefined ? undefined : { deadline: clock.now() + timeLimit });
 }
