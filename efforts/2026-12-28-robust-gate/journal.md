@@ -260,3 +260,15 @@ stands by look every 2 s, while an answer from agy's list is held for 10 s, let 
 Escape in a long turn a post could go to a conversation prompted earlier. I had asked for that change to be rid of a second rate, and the second
 rate was what kept the two in step. It is reverted. The model of agy ran with a lease so short that the two rates were equal, so a case at the default
 leases now holds it, seen red on the reverted commit.
+
+## 2026-12-28: five counted runs, two failures, both the board's
+
+Five full gates on `184797b`, two of them beside 48 busy processes: three passed and two failed. Neither failure was a test's own.
+
+- **A forwarder on NATS said it forwards before anybody could list whom they may address.** A member that asked at once was refused
+  `not-granted`. The local board readies itself before it says so; the NATS board had left that step empty. It now publishes the lists there, so
+  the guarantee is the board's and no case waits for it. Reproduced by stopping the forwarder at the moment it says it forwards.
+- **A listener made again while the server still removes the last one was refused.** `TECH_DEBT.md` held this, to be revisited if it made the gate
+  unreliable. A wait now asks again where the server says that it failed, rather than that it refuses, and gives up with the server's own words after
+  the connection lease. The answer was taken from a real server whose folder for listeners was closed to writes: status 500, code 10012. The
+  views a listing makes are kept in memory, so they cannot meet it.

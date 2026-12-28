@@ -1,20 +1,27 @@
+import { JetStreamApiError } from '@nats-io/jetstream';
 import { nanos, NoRespondersError } from '@nats-io/nats-core';
 import { isUnansweredInTime } from './asking-again.mjs';
 import { answeredAsStored } from './stored-messages.mjs';
 
+/** The least status of an answer that says the server failed at what it was asked, rather than that it refuses the request. */
+const SERVER_FAILED = 500;
+
 /**
  * Asks once for a consumer to be made, or to be given `config` where it is there already. Its caller
- * states it again where the server left it unanswered, since only the caller knows how long it may wait.
+ * states it again where the server left it unanswered or failed at it, since only the caller knows how
+ * long it may wait. The server fails at one stated while it still removes another of that name, which passes.
  *
- * @returns {Promise<boolean>} whether the server answered within the time a request waits; where it
- *   did not, the consumer may or may not be as stated
+ * @returns {Promise<{ stated: boolean, failure?: Error }>} whether the server says it is as stated; where it
+ *   does not, the consumer may or may not be, and `failure` is the server's own, where it gave one
+ * @throws what the server refused the request with, or the connection raised
  */
 export async function stateConsumer(askingOnce, stream, config) {
   try {
     await askingOnce.consumers.addOrUpdate(stream, config);
-    return true;
+    return { stated: true };
   } catch (error) {
-    if (isUnansweredInTime(error)) return false;
+    if (isUnansweredInTime(error)) return { stated: false };
+    if (error instanceof JetStreamApiError && error.status >= SERVER_FAILED) return { stated: false, failure: error };
     throw error;
   }
 }

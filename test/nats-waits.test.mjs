@@ -63,7 +63,7 @@ function listenerClient({ pulls = [], clock }) {
     clock,
     stateConsumer: async (stream, config) => {
       calls.made.push(config);
-      return true;
+      return { stated: true };
     },
     pullOne: async (stream, consumer, wait) => {
       calls.waits.push(wait);
@@ -226,6 +226,33 @@ test('a wait whose listener the server left unstated states it again, and hears 
     return statements === 1 ? late(subject, options) : apiReply(LISTENER_STATED);
   } }, clock);
   assert.equal((await take(client, critic, {}, timingOf(undefined, clock))).message.text, 'hello');
+});
+
+const listenerFailedAt = () => apiReply({ type: LISTENER_STATED.type, error: { code: 500, err_code: 10012, description: 'error creating store for consumer' } });
+
+/** A listener's wait of `timeout` on a server that fails to make the listener at the statements `fails(count)` says, by how many it was asked: the text it hears or the failure it ends in, and how long it took. */
+async function waitWhereMakingFails(fails, timeout) {
+  const clock = boundedClock();
+  const post = pulledPost();
+  let statements = 0;
+  const { client } = await memberClient({ answer: (subject) => {
+    if (!isStatement(subject)) return post;
+    statements += 1;
+    return fails(statements) ? listenerFailedAt() : apiReply(LISTENER_STATED);
+  } }, clock);
+  const started = clock.now();
+  const ended = await take(client, critic, { timeout }, timingOf({ connection: 4000 }, clock)).then(({ message }) => message.text, (error) => error.message);
+  return { ended, took: clock.now() - started };
+}
+
+test('a wait whose listener the server fails to make, as while it removes the last one, states it again and hears the message waiting', async () => {
+  assert.deepEqual(await waitWhereMakingFails((count) => count <= 2), { ended: 'hello', took: 1000 });
+});
+
+test("a wait whose listener the server goes on failing to make ends with the server's failure, once that has lasted the connection lease or the wait's time is over", async () => {
+  const always = () => true;
+  const failure = 'error creating store for consumer';
+  assert.deepEqual([await waitWhereMakingFails(always), await waitWhereMakingFails(always, 1500)], [{ ended: failure, took: 4000 }, { ended: failure, took: 1500 }]);
 });
 
 test('a wait with no time looks once, giving the server a quarter of a second to hand a message over', async () => {

@@ -6607,7 +6607,7 @@ function byTheDeadline(starter, { clock, deadline: deadline2 }) {
   return { ...starter, ensure: async () => await untilSettledOrDeadline(starter.ensure(), deadline2, clock) ?? false };
 }
 function afterOpening(root, starter, now, operations) {
-  let opening;
+  let opening2;
   let asked = Promise.resolve();
   const open8 = async () => {
     const asking = Promise.withResolvers();
@@ -6621,8 +6621,8 @@ function afterOpening(root, starter, now, operations) {
       asking.resolve();
     }
   };
-  const opened2 = () => opening ??= open8().catch((error) => {
-    opening = void 0;
+  const opened2 = () => opening2 ??= open8().catch((error) => {
+    opening2 = void 0;
     throw error;
   });
   const afterIt = Object.entries(operations).map(([name, operation]) => [name, async (...args) => {
@@ -20302,12 +20302,14 @@ function withItsHeaders(message) {
 }
 
 // src/nats/listener-consumer.mjs
+var SERVER_FAILED = 500;
 async function stateConsumer(askingOnce, stream, config) {
   try {
     await askingOnce.consumers.addOrUpdate(stream, config);
-    return true;
+    return { stated: true };
   } catch (error) {
-    if (isUnansweredInTime(error)) return false;
+    if (isUnansweredInTime(error)) return { stated: false };
+    if (error instanceof JetStreamApiError && error.status >= SERVER_FAILED) return { stated: false, failure: error };
     throw error;
   }
 }
@@ -22150,6 +22152,11 @@ var PASS_ASKS2 = Object.freeze({
   undeliverable: "undeliverable",
   publishThreads: "publish-threads"
 });
+function* opening() {
+  yield { ask: PASS_ASKS2.followPublished };
+  const grants = yield { ask: PASS_ASKS2.grants };
+  yield { ask: PASS_ASKS2.publishLists, grants };
+}
 function* forwardingPass2() {
   yield { ask: PASS_ASKS2.followPublished };
   const last = yield { ask: PASS_ASKS2.lastWaiting };
@@ -22187,8 +22194,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
       if (await isAnotherRunning()) throw new BoardRefusal("forwarder-running", "a forwarder already runs for this board; its record in the forwarders bucket is live");
       await record.put();
     },
-    open: async () => {
-    },
+    open: (progressed) => connection.whileOpen((client) => listsPublished(client, { grantsNow: () => readGrants(grants), lists, sayFault, progressed })),
     pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce2(client, { grantsNow: () => readGrants(grants), issued, settled, awaited, lists, retirements, mostReturned, sayFault, progressed, stopped }, timing)),
     renew: record.put,
     outlives: isConnectionLost,
@@ -22231,6 +22237,14 @@ async function forwarderRecords(client) {
 }
 var [THE_LISTS, THE_RETIREMENTS] = ["the lists of whom each member may address", "the successors of retired members"];
 var THE_WAITING = "the requests that wait";
+async function listsPublished(client, { grantsNow, lists, sayFault, progressed: report }) {
+  const { step } = passInSteps({ sayFault, progressed: report, stopped: () => false });
+  await answeredWalk(opening(), {
+    [PASS_ASKS2.followPublished]: () => step(THE_LISTS, (progressed) => lists.follow(client, progressed)),
+    [PASS_ASKS2.grants]: () => grantsNow(),
+    [PASS_ASKS2.publishLists]: ({ grants }) => step(THE_LISTS, (progressed) => lists.publish(client, listsGiven(grants), progressed))
+  }, "a forwarder's opening");
+}
 async function forwardOnce2(client, { grantsNow, issued, settled, awaited, lists, retirements, mostReturned, sayFault, progressed: report, stopped }, timing) {
   const { step, decided: decided2, done } = passInSteps({ sayFault, progressed: report, stopped });
   const now = () => timeText(timing.clock.now());
@@ -22680,9 +22694,12 @@ async function posts2(client, reader, from, { after } = {}) {
 async function take2(client, member, { timeout: timeout2 } = {}, { leases, deadline: commandEnds }) {
   const { clock } = client;
   const deadline2 = Math.min(clock.now() + (timeout2 ?? Infinity), commandEnds);
+  let failingSince;
   for (; ; ) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline2);
-    const { answered: answered3, message: pulled } = await lookedOnce(client, member, deadline2, leases.redelivery);
+    const { answered: answered3, failure, message: pulled } = await lookedOnce(client, member, deadline2, leases.redelivery);
+    failingSince = failure === void 0 ? void 0 : failingSince ?? clock.now();
+    if (failure !== void 0 && clock.now() - failingSince >= leases.connection) throw failure;
     const message = pulled === void 0 ? void 0 : itemOf(pulled);
     if (message !== void 0 && !isSettledAsRecorded(message)) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
     if (pulled !== void 0) {
@@ -22691,13 +22708,15 @@ async function take2(client, member, { timeout: timeout2 } = {}, { leases, deadl
     }
     if (clock.now() < paced) await clock.sleep(paced - clock.now());
     if (clock.now() < deadline2) continue;
+    if (failure !== void 0) throw failure;
     if (!answered3) throw new BoardRefusal("no-board", "the board's server left the last look for a message unanswered, over a connection that is open, so whether one waits is not known");
     return void 0;
   }
 }
 async function lookedOnce(client, member, deadline2, redelivery) {
   const config = listenerOf(member, redelivery);
-  if (!await client.stateConsumer(STREAM, config)) return { answered: false };
+  const { stated, failure } = await client.stateConsumer(STREAM, config);
+  if (!stated) return { answered: false, failure };
   const left = deadline2 - client.clock.now();
   return client.pullOne(STREAM, config.durable_name, Math.max(LEAST_PULL_MS, Math.min(PULL_MS, left)));
 }

@@ -222,6 +222,9 @@ async function posts(client, reader, from, { after } = {}) {
  * A wait whose last look the server left unanswered is refused, whatever it answered before, as a message may
  * have come since the last answer.
  *
+ * A server that fails to make the listener, as one still removing the member's last does, is asked again at the
+ * next look, and its failure ends the wait once it has failed so at every look for the connection lease, or at the last.
+ *
  * A message taken is the taker's whatever becomes of its acknowledgement, which is published and
  * flushed to the server rather than asked for and waited on, since the server hands the message again
  * where it did not arrive. What the server hands over that is at no message's subject, or is
@@ -231,17 +234,21 @@ async function posts(client, reader, from, { after } = {}) {
  * @param {object} client a member's client
  * @param {import('../member-id.mjs').MemberId} member the member it is the client of
  * @param {{ timeout?: number }} [wait]
- * @param {{ leases: { redelivery: number }, deadline: number }} timing
+ * @param {{ leases: { redelivery: number, connection: number }, deadline: number }} timing
  * @returns {Promise<{ message: object, ack: () => Promise<void> } | undefined>} undefined where the
  *   wait ends with no message
  * @throws {BoardRefusal} `no-board` where the look it ends with was not answered
+ * @throws the server's failure to make the listener, where the wait ends with it
  */
 export async function take(client, member, { timeout } = {}, { leases, deadline: commandEnds }) {
   const { clock } = client;
   const deadline = Math.min(clock.now() + (timeout ?? Infinity), commandEnds);
+  let failingSince;
   for (;;) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline);
-    const { answered, message: pulled } = await lookedOnce(client, member, deadline, leases.redelivery);
+    const { answered, failure, message: pulled } = await lookedOnce(client, member, deadline, leases.redelivery);
+    failingSince = failure === undefined ? undefined : failingSince ?? clock.now();
+    if (failure !== undefined && clock.now() - failingSince >= leases.connection) throw failure;
     const message = pulled === undefined ? undefined : itemOf(pulled);
     if (message !== undefined && !isSettledAsRecorded(message)) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
     if (pulled !== undefined) {
@@ -250,15 +257,17 @@ export async function take(client, member, { timeout } = {}, { leases, deadline:
     }
     if (clock.now() < paced) await clock.sleep(paced - clock.now());
     if (clock.now() < deadline) continue;
+    if (failure !== undefined) throw failure;
     if (!answered) throw new BoardRefusal('no-board', "the board's server left the last look for a message unanswered, over a connection that is open, so whether one waits is not known");
     return undefined;
   }
 }
 
-/** One look for the member's next message, as `pullOne` gives it; not answered either where the server left the listener's statement so. */
+/** One look for the member's next message, as `pullOne` gives it; not answered either where the server left the listener's statement so or failed at it, with that `failure`. */
 async function lookedOnce(client, member, deadline, redelivery) {
   const config = listenerOf(member, redelivery);
-  if (!(await client.stateConsumer(STREAM, config))) return { answered: false };
+  const { stated, failure } = await client.stateConsumer(STREAM, config);
+  if (!stated) return { answered: false, failure };
   const left = deadline - client.clock.now();
   return client.pullOne(STREAM, config.durable_name, Math.max(LEAST_PULL_MS, Math.min(PULL_MS, left)));
 }

@@ -8,7 +8,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { applyBaseline } from '../src/member-events.mjs';
 import { serialiseMemberRecord } from '../src/member-record.mjs';
-import { forwardOnce } from '../src/nats/forwarding.mjs';
+import { forwardOnce, listsPublished } from '../src/nats/forwarding.mjs';
 import { BUCKETS, STREAM } from '../src/nats/layout.mjs';
 import { PASS_ASKS, forwardingPass } from '../src/nats/pass-plan.mjs';
 import { passInSteps, sideBySide } from '../src/nats/pass-steps.mjs';
@@ -32,7 +32,7 @@ const failingAsNobodyForesaw = async () => { throw new RangeError('a kind nobody
  * A forwarder's pass on a board where no request waits and `unread` are messages delivered longer ago than the
  * undeliverable bound. Every answer is as given here throughout, whatever the pass writes: `held` are the facts
  * found of the messages, by subject, `memberRecord` is the text of every member's record, and `client` answers in place of these answers. `asked` is each write and each look for
- * a fact, in order; `puts` each write of a key, on the revision it names.
+ * a fact, in order; `opened` is what the forwarder does before its first pass, on the same answers; `puts` each write of a key, on the revision it names.
  */
 function aPass({ unread = [], held = [], memberRecord, client = {}, ...given }) {
   const timing = timingOf(undefined, virtualClock(msOfTime(NOW)));
@@ -61,7 +61,7 @@ function aPass({ unread = [], held = [], memberRecord, client = {}, ...given }) 
     grantsNow: async () => CRITIC_RETIRED, issued: { since: async () => [] }, settled, awaited: awaitedMessages(settled), lists: publishedKeys(BUCKETS.addressable), retirements: publishedKeys(BUCKETS.retired),
     sayFault: sayingOnce((line) => lines.push(line)), progressed: async () => {}, stopped: () => false, ...given,
   };
-  return { made: () => forwardOnce(answering, run, timing), asked, puts, saidAt: () => lines.map(({ failed }) => failed?.at) };
+  return { made: () => forwardOnce(answering, run, timing), opened: () => listsPublished(answering, run), asked, puts, saidAt: () => lines.map(({ failed }) => failed?.at) };
 }
 
 const RETURNED = { pass: { recorded: 1, acknowledged: 0, refused: 0 }, faults: [] };
@@ -105,9 +105,10 @@ test("a fault of the board's own work in publishing is said, and the messages ar
   assert.deepEqual([asked.filter((one) => one.startsWith('write')), saidAt()], [[`write ${SUBJECTS.fact('returned', first)}`], ['the lists of whom each member may address', 'the successors of retired members']]);
 });
 
-test('a pass writes the list and the retirement its tables give on what was published as it began, and not on what another forwarder published as it read them', async () => {
+/** A pass whose bucket gains a list and a retirement from another forwarder as this one reads the tables. */
+function passBesideAnother() {
   const published = [{ key: 'run.critic', seq: 4 }];
-  const { made, puts } = aPass({
+  return aPass({
     client: { first: async (stream, filter, from = 1) => {
       const bucket = [BUCKETS.addressable, BUCKETS.retired].find((one) => stream === `KV_${one}`);
       const next = bucket && published.find(({ seq }) => seq >= from);
@@ -118,8 +119,25 @@ test('a pass writes the list and the retirement its tables give on what was publ
       return CRITIC_RETIRED;
     },
   });
+}
+const putsMade = (puts) => puts.map(({ bucket, key, on }) => [bucket, key, on]);
+
+test('a pass writes the list and the retirement its tables give on what was published as it began, and not on what another forwarder published as it read them', async () => {
+  const { made, puts } = passBesideAnother();
   await made();
-  assert.deepEqual(puts.map(({ bucket, key, on }) => [bucket, key, on]), [['addressable', 'run.builder', 0], ['addressable', 'run.critic', 4], ['retired', 'run.critic', 4]]);
+  assert.deepEqual(putsMade(puts), [['addressable', 'run.builder', 0], ['addressable', 'run.critic', 4], ['retired', 'run.critic', 4]]);
+});
+
+test('a forwarder that opens writes the lists its tables give on what was published before it read them, and nothing else', async () => {
+  const { opened, puts, asked } = passBesideAnother();
+  await opened();
+  assert.deepEqual([putsMade(puts), asked], [[['addressable', 'run.builder', 0], ['addressable', 'run.critic', 4]], []]);
+});
+
+test("a fault of the board's own work in publishing the lists as a forwarder opens is said and does not end it", async () => {
+  const { opened, saidAt } = aPass({ client: { bucket: failingAsNobodyForesaw } });
+  await opened();
+  assert.deepEqual(saidAt(), ['the lists of whom each member may address']);
 });
 
 /**

@@ -29,7 +29,7 @@ import { awaitedMessages, undeliverableDecided } from '../forwarder/undeliverabl
 import { natsReturnStore } from './returning.mjs';
 import { natsUndeliverableStore } from './undeliverable.mjs';
 import { THIS_HOST } from '../harness-process.mjs';
-import { PASS_ASKS, forwardingPass } from './pass-plan.mjs';
+import { PASS_ASKS, forwardingPass, opening } from './pass-plan.mjs';
 import { answeredWalk } from '../walk.mjs';
 import { passInSteps, reportedSteps } from './pass-steps.mjs';
 
@@ -42,7 +42,8 @@ const MOST_RETURNED = 20;
 
 /**
  * Runs the NATS board's forwarder, the only writer of the board's record, with the rule and the run
- * every board's forwarder has (`decideRequest`, `runForwarding`), its record in the `forwarders` bucket.
+ * every board's forwarder has (`decideRequest`, `runForwarding`), its record in the `forwarders` bucket. It says it
+ * forwards once it has published whom each member may address (`listsPublished`).
  *
  * It reads the account's signing key on standard input and mints itself a user of its own with the
  * forwarder's permissions, so it holds no credential anywhere else. Each pass looks for the requests that
@@ -101,7 +102,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
       if (await isAnotherRunning()) throw new BoardRefusal('forwarder-running', 'a forwarder already runs for this board; its record in the forwarders bucket is live');
       await record.put();
     },
-    open: async () => {},
+    open: (progressed) => connection.whileOpen((client) => listsPublished(client, { grantsNow: () => readGrants(grants), lists, sayFault, progressed })),
     pass: (progressed, stopped) => connection.whileOpen((client) => forwardOnce(client, { grantsNow: () => readGrants(grants), issued, settled, awaited, lists, retirements, mostReturned, sayFault, progressed, stopped }, timing)),
     renew: record.put,
     outlives: isConnectionLost,
@@ -168,6 +169,22 @@ async function forwarderRecords(client) {
 const [THE_LISTS, THE_RETIREMENTS] = ['the lists of whom each member may address', 'the successors of retired members'];
 /** What a fault met in looking for the requests that wait is said to be at. */
 const THE_WAITING = 'the requests that wait';
+
+/**
+ * Publishes whom each member may address (`opening`). A fault of the publishing's own is said, and the first pass
+ * publishes again what is left, but for the reading of the grants tables, which is thrown.
+ *
+ * @param {object} client a forwarder's client
+ * @param {object} run `grantsNow`, `lists`, `sayFault` and `progressed`, as `forwardOnce` takes them
+ */
+export async function listsPublished(client, { grantsNow, lists, sayFault, progressed: report }) {
+  const { step } = passInSteps({ sayFault, progressed: report, stopped: () => false });
+  await answeredWalk(opening(), {
+    [PASS_ASKS.followPublished]: () => step(THE_LISTS, (progressed) => lists.follow(client, progressed)),
+    [PASS_ASKS.grants]: () => grantsNow(),
+    [PASS_ASKS.publishLists]: ({ grants }) => step(THE_LISTS, (progressed) => lists.publish(client, listsGiven(grants), progressed)),
+  }, "a forwarder's opening");
+}
 
 /**
  * One pass (`forwardingPass`), its asks answered by the server and the grants tables.

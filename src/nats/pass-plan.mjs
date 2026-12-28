@@ -5,6 +5,19 @@ export const PASS_ASKS = Object.freeze({
 });
 
 /**
+ * What a forwarder does before it says it forwards, as the steps it asks for: it publishes whom each member may
+ * address, so a member that asks once the forwarder has said so is not refused for the want of a list. What is
+ * published is followed before the tables are read, as `publishedKeys` asks.
+ *
+ * @returns {Generator<object, void, unknown>} its asks are `forwardingPass`'s of the same names
+ */
+export function* opening() {
+  yield { ask: PASS_ASKS.followPublished };
+  const grants = yield { ask: PASS_ASKS.grants };
+  yield { ask: PASS_ASKS.publishLists, grants };
+}
+
+/**
  * The plan of one pass of the NATS board's forwarder, as the steps it asks for, in the order that keeps what
  * each does true:
  * - What is published of the grants is followed before the tables are read, as `publishedKeys` asks.

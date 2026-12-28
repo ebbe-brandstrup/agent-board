@@ -9,6 +9,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { connectBoard } from '../src/nats/connect.mjs';
 import { credentialFrom, mintUser } from '../src/nats/credential.mjs';
 import { keep } from '../src/nats/keeper.mjs';
+import { runNatsForwarder } from '../src/nats/forwarding.mjs';
 import { BUCKETS, REQUESTS, STREAM } from '../src/nats/layout.mjs';
 import { permissionsFor } from '../src/nats/permissions.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
@@ -231,3 +232,14 @@ function recording(port, exercised) {
     return port[name](...args);
   }]));
 }
+
+test("a member lists whom it may address once the board's forwarder has said it forwards, though the forwarder is stopped as it says so", async (t) => {
+  const board = await newNatsBoard({ account: await natsServer.account() });
+  t.after(() => board.close());
+  await board.grant(GRANTS);
+  const stopping = new AbortController();
+  const config = { server: board.server.url, issuer: board.server.account };
+  const ended = await runNatsForwarder(config, { grants: board.grantsFolder, input: board.server.signingSeed, watch: 50, emit: () => stopping.abort(), signal: stopping.signal, timing: systemTiming });
+  assert.deepEqual(ended, { stopped: config.server });
+  assert.ok((await board.port(MEMBERS.builder).members(builder)).some(({ id }) => id.equals(critic)));
+});
