@@ -77,31 +77,34 @@ const LOOK_PACE_MS = 500;
  * @param {Record<string, string | undefined>} env the environment, for `BOARD_KEEPER`
  * @param {import('../timing.mjs').Timing} timing the clock the port reads, and the stop of the command, where
  *   it gives one, which ends every operation of the port's but a submission with its reason, wherever that waits, and
- *   refuses one begun after it so; `close` then lets go of what they held on the server (`lettingGoBy`)
+ *   refuses one begun after it so; `close` then lets go of what they held on the server (`lettingGoBy`). Its
+ *   deadline and its `stopUntilReached` end the wait for the first connection (`reconnecting`)
  * @param {{ harnessLives?: (recorded: object | undefined) => Promise<'alive' | 'gone' | 'unknown'> }} [checks]
  *   how a recorded harness process is checked; on this host, by default
  * @returns {{ port: import('../adapter.mjs').BoardPort, close: () => Promise<void> }}
  */
 export function openNatsBoard(config, env, timing, { harnessLives = harnessLivesHere } = {}) {
-  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal });
-  /** An operation that settles as a whole once the connection closes. */
-  const as = (operation) => async (...args) => {
+  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.stopUntilReached, deadline: timing.deadline, clock: timing.clock } });
+  /** An operation that settles as a whole once the connection closes. `reachedBy(...args)` is how long it waits for the first connection, where that is not until the command's deadline. */
+  const as = (operation, reachedBy = () => undefined) => async (...args) => {
     if (timing.signal?.aborted) throw stopOfTheRun(timing.signal.reason);
-    return unlessStopped(() => connection.whileOpen((opened) => operation(opened, ...args)), timing.signal);
+    return unlessStopped(() => connection.whileOpen((opened) => operation(opened, ...args), { reachedBy: reachedBy(...args) }), timing.signal);
   };
   /** An operation asked as its first argument, `requireCaller` asked of it first, so the operation itself never asks. */
-  const asCaller = (operation) => as((client, caller, ...asked) => {
+  const asCaller = (operation, reachedBy) => as((client, caller, ...asked) => {
     requireCaller(client, caller);
     return operation(client, caller, ...asked);
-  });
+  }, reachedBy);
   /** A submission, whose door settles each step itself, on the connection as it is then, so it knows whether its request may be written. */
   const submitting = (operation) => async (...args) => operation(await connection.open(), ...args);
+  /** A look for a message that waits already is made whatever the time limit, so one given no time has a request's wait to reach the board in. */
+  const reachedForOneLook = (_member, { timeout } = {}) => (timeout === 0 ? timing.clock.now() + timing.requestWait : undefined);
   const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives });
   const successorOf = as((client, member) => publishedSuccessorOf(client, requireMemberId(member)));
   const lookUps = { memberState: members.memberState, successorOf };
   const port = asPort({
     post: submitting((client, message) => post(client, connection, message, timing)),
-    take: asCaller((client, member, options) => take(client, member, options, timing)),
+    take: asCaller((client, member, options) => take(client, member, options, timing), reachedForOneLook),
     markRead: submitting((client, id, reader) => markRead(client, connection, id, reader, timing)),
     recordInTheLog: submitting((client, member, asked) => recordInTheLog(client, connection, member, asked, timing)),
     heartbeat: members.heartbeat,
@@ -201,13 +204,13 @@ async function posts(client, reader, from, { after } = {}) {
 }
 
 /**
- * The member's next message from its listener, looked for until `timeout` has passed and once at
- * least. Each look states the listener before it pulls, so one removed from the server while the
+ * The member's next message from its listener, looked for until `timeout` has passed, or its command's
+ * deadline where that comes first, as reaching the board took some of the time, and once at least. Each look states the listener before it pulls, so one removed from the server while the
  * wait goes on is made again, and hands over the board's messages to the member from the first.
  *
  * Each request of a look waits for its answer only so long (`requestWait`) and is waited for until
  * then, so a message the server hands over is not left untaken, and nothing is asked once this has
- * answered. So the wait runs past `timeout` by the rest of the look under way as it passes: the
+ * answered. So the wait runs past that end by the rest of the look under way as it passes: the
  * server's answers to a statement and a pull of `LEAST_PULL_MS` at least, 10.25 s at most. A message
  * that waits as the wait begins is heard, whatever `timeout` is, where the server answers in that time.
  *
@@ -220,13 +223,13 @@ async function posts(client, reader, from, { after } = {}) {
  * @param {object} client a member's client
  * @param {import('../member-id.mjs').MemberId} member the member it is the client of
  * @param {{ timeout?: number }} [wait]
- * @param {{ leases: { redelivery: number } }} timing
+ * @param {{ leases: { redelivery: number }, deadline: number }} timing
  * @returns {Promise<{ message: object, ack: () => Promise<void> } | undefined>} undefined where the
  *   wait ends with no message
  */
-export async function take(client, member, { timeout } = {}, { leases }) {
+export async function take(client, member, { timeout } = {}, { leases, deadline: commandEnds }) {
   const { clock } = client;
-  const deadline = timeout === undefined ? Infinity : clock.now() + timeout;
+  const deadline = Math.min(clock.now() + (timeout ?? Infinity), commandEnds);
   for (;;) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline);
     const pulled = await lookedOnce(client, member, deadline, leases.redelivery);

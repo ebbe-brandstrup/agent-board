@@ -4602,7 +4602,7 @@ var SUBCOMMANDS = commandTable({
   },
   listen: {
     form: "--as <id> [--timeout <ms>]",
-    does: "Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. It gives a message whatever became of it, one already read or returned to its sender included, and a message it gave stays unread until its caller marks it read with `board read`, so one that is not marked is returned if <id> is retired; `board facts` says what became of a message. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. On a NATS board the wait may run up to 10.25 seconds past --timeout, and the time to reach the server is not counted in it.",
+    does: "Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. It gives a message whatever became of it, one already read or returned to its sender included, and a message it gave stays unread until its caller marks it read with `board read`, so one that is not marked is returned if <id> is retired; `board facts` says what became of a message. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. The time to reach the board counts in --timeout. On a NATS board, a server not reached by then refuses it `no-board`, --timeout 0 giving the server 5 seconds, and once it is reached the look under way at the limit may take up to 10.25 seconds more.",
     prints: "{ id, from, thread, text, verifiedBy }, with the `project` and `effort` the grants place it under, the `fields` its sender gave it and, as `attachments`, the path of each file sent with it, where it has them; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.",
     refuses: MEMBER_REFUSALS,
     run: async ({ as, timeout: timeout2 }, io2) => listenOnce(await io2.port({ timeout: timeout2 }), as, { timeout: timeout2 })
@@ -5114,8 +5114,8 @@ var DEFAULT_LEASES = Object.freeze({
 var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
 var REFUSAL10 = { code: "bad-config", what: "the board's leases" };
-function timingOf(settings, clock, { deadline: deadline2 = Infinity, signal } = {}) {
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2, ...signal === void 0 ? {} : { signal } });
+function timingOf(settings, clock, { deadline: deadline2 = Infinity, signal, stopUntilReached } = {}) {
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2, ...signal === void 0 ? {} : { signal }, ...stopUntilReached === void 0 ? {} : { stopUntilReached } });
 }
 function checkedLeases(settings) {
   return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL10);
@@ -20921,7 +20921,8 @@ function transportFor(server) {
 }
 
 // src/nats/reconnecting.mjs
-function reconnecting(connect2, where, { signal } = {}) {
+function reconnecting(connect2, where, { signal, untilReached = { deadline: Infinity } } = {}) {
+  let wasReached = false;
   let made;
   let current;
   let closed = false;
@@ -20933,7 +20934,10 @@ function reconnecting(connect2, where, { signal } = {}) {
     if (closed) return Promise.reject(new BoardRefusal("no-board", `the connection to ${where} was closed by its process`));
     if (isOpen()) return made;
     made ??= connect2().then(
-      (client) => current = client,
+      (client) => {
+        wasReached = true;
+        return current = client;
+      },
       (error) => {
         made = void 0;
         throw error;
@@ -20941,11 +20945,21 @@ function reconnecting(connect2, where, { signal } = {}) {
     );
     return made;
   };
-  const open8 = () => !closed && !isOpen() && signal?.aborted ? Promise.reject(stopOfTheRun(signal.reason)) : unlessStopped(connected, signal);
+  const isOver = (deadline2) => deadline2 !== Infinity && untilReached.clock.now() >= deadline2;
+  const firstReached = async (deadline2) => {
+    if (untilReached.signal?.aborted) throw stopOfTheRun(untilReached.signal.reason);
+    const client = isOver(deadline2) ? void 0 : await untilSettledOrDeadline(unlessStopped(connected, untilReached.signal), deadline2, untilReached.clock);
+    if (client === void 0) throw new BoardRefusal("no-board", `the NATS board at ${where} cannot be reached: it had not answered by the command's time limit`);
+    return client;
+  };
+  const open8 = async ({ reachedBy = untilReached.deadline } = {}) => {
+    if (!closed && !isOpen() && signal?.aborted) throw stopOfTheRun(signal.reason);
+    return unlessStopped(closed || wasReached ? connected : () => firstReached(reachedBy), signal);
+  };
   return {
     open: open8,
-    whileOpen: async (work) => {
-      const client = await open8();
+    whileOpen: async (work, reaching) => {
+      const client = await open8(reaching);
       return client.whileOpen(work(client));
     },
     lettingGo: async (work) => {
@@ -20957,7 +20971,8 @@ function reconnecting(connect2, where, { signal } = {}) {
       const closing = made?.then((client) => client.close(), () => {
       });
       const isStillBeingMade = current === void 0;
-      if (isStillBeingMade && signal?.aborted) closing?.catch(() => {
+      const isGivenUp = signal?.aborted || !wasReached && (untilReached.signal?.aborted || isOver(untilReached.deadline));
+      if (isStillBeingMade && isGivenUp) closing?.catch(() => {
       });
       else await closing;
     }
@@ -22384,22 +22399,23 @@ var PULL_MS = 3e4;
 var LEAST_PULL_MS = 250;
 var LOOK_PACE_MS = 500;
 function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harnessLives } = {}) {
-  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal });
-  const as = (operation) => async (...args) => {
+  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.stopUntilReached, deadline: timing.deadline, clock: timing.clock } });
+  const as = (operation, reachedBy = () => void 0) => async (...args) => {
     if (timing.signal?.aborted) throw stopOfTheRun(timing.signal.reason);
-    return unlessStopped(() => connection.whileOpen((opened2) => operation(opened2, ...args)), timing.signal);
+    return unlessStopped(() => connection.whileOpen((opened2) => operation(opened2, ...args), { reachedBy: reachedBy(...args) }), timing.signal);
   };
-  const asCaller = (operation) => as((client, caller, ...asked) => {
+  const asCaller = (operation, reachedBy) => as((client, caller, ...asked) => {
     requireCaller(client, caller);
     return operation(client, caller, ...asked);
-  });
+  }, reachedBy);
   const submitting = (operation) => async (...args) => operation(await connection.open(), ...args);
+  const reachedForOneLook = (_member, { timeout: timeout2 } = {}) => timeout2 === 0 ? timing.clock.now() + timing.requestWait : void 0;
   const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives: harnessLives2 });
   const successorOf2 = as((client, member) => publishedSuccessorOf(client, requireMemberId(member)));
   const lookUps = { memberState: members.memberState, successorOf: successorOf2 };
   const port = asPort({
     post: submitting((client, message) => post2(client, connection, message, timing)),
-    take: asCaller((client, member, options) => take2(client, member, options, timing)),
+    take: asCaller((client, member, options) => take2(client, member, options, timing), reachedForOneLook),
     markRead: submitting((client, id, reader) => markRead2(client, connection, id, reader, timing)),
     recordInTheLog: submitting((client, member, asked) => recordInTheLog2(client, connection, member, asked, timing)),
     heartbeat: members.heartbeat,
@@ -22487,9 +22503,9 @@ async function posts2(client, reader, from, { after } = {}) {
   const place = after === void 0 ? void 0 : (await shownMessage(client, after)).place;
   return (await client.list(STREAM, filter, { after: place })).map(itemOf).filter((item) => item !== void 0);
 }
-async function take2(client, member, { timeout: timeout2 } = {}, { leases }) {
+async function take2(client, member, { timeout: timeout2 } = {}, { leases, deadline: commandEnds }) {
   const { clock } = client;
-  const deadline2 = timeout2 === void 0 ? Infinity : clock.now() + timeout2;
+  const deadline2 = Math.min(clock.now() + (timeout2 ?? Infinity), commandEnds);
   for (; ; ) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline2);
     const pulled = await lookedOnce(client, member, deadline2, leases.redelivery);
@@ -22829,8 +22845,8 @@ var ADAPTERS2 = {
     return { port, forward: forwardingOnNats(config, timing), keep: (options) => runKeeper(config, options), installation, where: config.server, close };
   }
 };
-function openBoard(config, { env, clock, running, timeout: timeout2, signal }) {
-  const timing = timingOf(config.leases, clock, { deadline: timeout2 === void 0 ? Infinity : clock.now() + timeout2, signal });
+function openBoard(config, { env, clock, running, timeout: timeout2, signal, stopUntilReached }) {
+  const timing = timingOf(config.leases, clock, { deadline: timeout2 === void 0 ? Infinity : clock.now() + timeout2, signal, stopUntilReached });
   return { ...ADAPTERS2[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing, deadline: timing.deadline };
 }
 
@@ -23095,7 +23111,7 @@ function processIo() {
   let resolved;
   const boardEnv = () => resolved ??= configFoundFromAnyFolder(process.env, () => process.cwd());
   const config = () => configured ??= readConfig({ env: boardEnv(), platform: process.platform, readFile: readFileSync2, homedir: homedir() });
-  const board = async ({ timeout: timeout2, signal } = {}) => opened2 ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout: timeout2, signal });
+  const board = async ({ timeout: timeout2, signal, stopUntilReached } = {}) => opened2 ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout: timeout2, signal, stopUntilReached });
   let above;
   const harnessAboveThis = () => above ??= harnessAbove(sessionProcessId(), readProcess);
   let identity;
@@ -23140,11 +23156,11 @@ function processIo() {
     receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
       const clock = { now: systemClock.now, sleep: systemClock.sleep };
-      if (watching === void 0) return { ...clock, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput2("stderr")), serving: () => {
+      if (watching === void 0) return { ...clock, stop: stopped, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput2("stderr")), serving: () => {
       }, startedApart: false, starterReads: () => true };
       const watchedNow = async () => processReading({ signalled: stopped.aborted, parentChanged: sessionEnded(), between: "detached", harness: await harnessLives(watching) });
       const starter = starterOf(process.env);
-      return { ...clock, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, "ignore"), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
+      return { ...clock, stop: stopped, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, "ignore"), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
     }
   };
 }
@@ -24196,7 +24212,7 @@ var RECEIVE = harnessDoor({
     "Hands the member's messages to its session as they come: the unread ones this run of the session was not handed yet, oldest first, no oftener than the board's wake interval.",
     `On ${harnessesWhere(({ handOver }) => handOver.by === "exit")} it ends once it has handed some over, and its harness has the next receiver started; on ${harnessesWhere(({ handOver }) => handOver.by === "command")} it goes on.`,
     `On ${harnessesWhere(({ earliestWake }) => earliestWake > 0)} it hands nothing over in its first second, as the harness would show its agent the message twice.`,
-    "It also ends when the session ends or a newer receiver replaces it, and, waking nobody, --timeout milliseconds after the command started.",
+    "It also ends when the session ends or a newer receiver replaces it, and, waking nobody, --timeout milliseconds after the command started, where it had reached the board by then; one that had not is refused `no-board` then.",
     "It records no turn and marks nothing read that a session was shown: the harness's other doors do. As it serves, it asks the board again for each read the member keeps on this machine.",
     `On ${harnessesWhere(receiverReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ session }) => session.from === "argument")} --session names the session; on ${harnessesWhere(({ session }) => session.from === "environment")} the session comes from the environment; on ${harnessesWhere(({ eventName }) => eventName.from === "argument")} --event names the event; on ${harnessesWhere(({ run: run2 }) => run2.from === "argument")} --session-start gives the reason a session started.`,
     `On ${harnessesWhere(({ hook }) => hook.waits)}, which waits for its hooks to end, the hook starts the receiver apart from itself, giving it --harness-process, and ends once that one listens.`
@@ -24232,9 +24248,14 @@ var RECEIVE = harnessDoor({
 async function received(asking, { member, harness, session, runStart, atTurnEnd, timeLeft, effects }, io2) {
   const kept = await io2.keptReads(member);
   if (!runsInBackground(harness, io2.env)) return new Answer(NOT_ARMED);
-  const { port, wakeInterval, timing } = await io2.board({ timeout: timeLeft() });
-  const outcome2 = await receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeLeft(), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
-  return answerFor(outcome2);
+  const { port, wakeInterval, timing } = await io2.board({ timeout: timeLeft(), stopUntilReached: effects.stop });
+  const receiving = receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeLeft(), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
+  try {
+    return answerFor(await receiving);
+  } catch (error) {
+    if (effects.stop?.aborted && error === effects.stop.reason) return new Answer(STOPPED_UNREACHED);
+    throw error;
+  }
 }
 function leftAskingIf(asking, result) {
   if (asking.size === 0) return result;
@@ -24329,6 +24350,7 @@ function refusedValue({ code, message, details }) {
   return { refused: code, why: message, ...details };
 }
 var NOT_ARMED = Object.freeze({ handedOver: [], failed: [], ended: "not-armed" });
+var STOPPED_UNREACHED = Object.freeze({ handedOver: [], failed: [], ended: "stopped" });
 var EXIT_STREAMS = {
   stderr: (value, { status, text: text2 }) => new Answer(value, { exitCode: status, stderr: text2 }),
   stdout: (value, { status, text: text2 }) => new Answer({ ...value, text: text2 }, { exitCode: status }),

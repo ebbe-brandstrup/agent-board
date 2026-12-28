@@ -47,26 +47,28 @@ const LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES
 const REFUSAL = { code: 'bad-config', what: "the board's leases" };
 
 /**
- * @typedef {Readonly<{ clock: import('./system-clock.mjs').Clock, leases: Readonly<Record<keyof typeof DEFAULT_LEASES, number>>, requestWait: number, deadline: number, signal?: AbortSignal }>} Timing
+ * @typedef {Readonly<{ clock: import('./system-clock.mjs').Clock, leases: Readonly<Record<keyof typeof DEFAULT_LEASES, number>>, requestWait: number, deadline: number, signal?: AbortSignal, stopUntilReached?: AbortSignal }>} Timing
  *   the clock everything reads, the length of each lease, how long a NATS request waits for its
  *   answer before it is asked again (`REQUEST_WAIT_MS`), and the deadline of the command the board
  *   is opened for, on that clock, by which every wait the board makes for it ends: `Infinity` for a
  *   command with no time limit; and the signal that stops that command, where it takes one, which
- *   ends each wait on a NATS server
+ *   ends each wait on a NATS server; or, for a command that goes on after its stop to record its end on
+ *   the board, `stopUntilReached`, which ends only the wait to reach a NATS server the first time, before
+ *   which it has nothing there to end
  */
 
 /**
  * @param {Record<string, number> | undefined} settings the lengths a configuration sets, `leases`
  * @param {import('./system-clock.mjs').Clock} clock
- * @param {{ deadline?: number, signal?: AbortSignal }} [command] the command's deadline on `clock`, where it has a
- *   time limit, and the signal that stops it, where it takes one
+ * @param {{ deadline?: number, signal?: AbortSignal, stopUntilReached?: AbortSignal }} [command] the command's deadline on `clock`, where it has a
+ *   time limit, and the signal that stops it, where it takes one, as either of the two
  * @returns {Timing} each lease at its setting, or its default where none is set, the request
  *   wait at `REQUEST_WAIT_MS`, and the command's deadline, `Infinity` where none is given
  * @throws {BoardRefusal} `bad-config` for a lease that is unknown or not a whole number of
  *   milliseconds above 0
  */
-export function timingOf(settings, clock, { deadline = Infinity, signal } = {}) {
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline, ...(signal === undefined ? {} : { signal }) });
+export function timingOf(settings, clock, { deadline = Infinity, signal, stopUntilReached } = {}) {
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline, ...(signal === undefined ? {} : { signal }), ...(stopUntilReached === undefined ? {} : { stopUntilReached }) });
 }
 
 /**

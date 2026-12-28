@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { NoRespondersError, RequestError, TimeoutError } from '@nats-io/nats-core';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { take } from '../src/nats/adapter.mjs';
+import { openNatsBoard, take } from '../src/nats/adapter.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { clientOver } from '../src/nats/board-client.mjs';
 import { listing } from '../src/nats/stream-views.mjs';
@@ -252,4 +252,22 @@ test('a wait for a message that stays empty ends at its timeout on the clock', a
   const { client, calls } = listenerClient({ clock });
   assert.equal(await take(client, critic, { timeout: 2500 }, timingOf(undefined, clock)), undefined);
   assert.deepEqual(calls.waits, [2500, 1500, 500]);
+});
+
+test("a wait ends at its command's deadline, where that comes before the time it was given is over", async () => {
+  const clock = boundedClock();
+  const { client, calls } = listenerClient({ clock });
+  const start = clock.now();
+  assert.equal(await take(client, critic, { timeout: 2500 }, timingOf(undefined, clock, { deadline: start + 1500 })), undefined);
+  assert.deepEqual([calls.waits, clock.now()], [[1500, 500], start + 2000]);
+});
+
+test('past its command\'s deadline a listener given no time still sets out to reach the board, for its one look, and one given some time does not', async () => {
+  const clock = steppedClock();
+  const { port, close } = openNatsBoard({ server: 'nats://127.0.0.1:9' }, { BOARD_KEEPER: '/no/keeper/here' }, timingOf(undefined, clock, { deadline: clock.now() }));
+  const refusedWith = (code) => (error) => error instanceof BoardRefusal && error.code === code;
+  await assert.rejects(port.take(critic, { timeout: 0 }), refusedWith('no-credential'), 'it asked the keeper, which is the first step to the server');
+  await assert.rejects(port.take(critic, { timeout: 1500 }), refusedWith('no-board'));
+  await assert.rejects(port.facts(critic, BoardId.fresh(systemClock)), refusedWith('no-board'));
+  await close();
 });

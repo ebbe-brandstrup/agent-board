@@ -235,7 +235,7 @@ test('what a member is told of a message it may not read, as it replies to it, r
   assert.equal(await answersAbout(await placed(() => ({}))), toldOfIntact[0], 'a message the board does not hold');
 });
 
-test('board-read against a server that accepts and never answers ends by its --timeout, its output whole, telling its user in one sentence that the read is kept and the turn not recorded', async (t) => {
+test('against a server that accepts and never answers each command ends by its --timeout, its output whole: board-read telling its user in one sentence that the read is kept and the turn not recorded, a listen and a receiver refused no-board', async (t) => {
   const { env, keep, run, grants, server } = await installation(t);
   const mute = createServer(() => {});
   mute.listen(0, '127.0.0.1');
@@ -248,18 +248,29 @@ test('board-read against a server that accepts and never answers ends by its --t
   const kept = await keep(JSON.stringify((await run(['issue', '--as', critic, '--grants', grants], server.signingSeed)).value));
   const shown = { id: BoardId.fresh(systemClock), from: builder, text: 'shown while the board is mute', verifiedBy: 'credential' };
   const prompt = `woken by ${frameShown({ id: shown.id, thread: shown.id }, shown)}`;
-  const ended = await runCommand('board-read', ['--as', critic, '--harness', 'claude', '--timeout', '1500'], { ...env, BOARD_CONFIG: config, BOARD_KEEPER: kept.first.keeper, XDG_STATE_HOME: home }, { stdin: harnessEvent('claude', 'UserPromptSubmit', { prompt }) });
+  const asCritic = { ...env, BOARD_CONFIG: config, BOARD_KEEPER: kept.first.keeper, XDG_STATE_HOME: home };
+  const ended = await runCommand('board-read', ['--as', critic, '--harness', 'claude', '--timeout', '1500'], asCritic, { stdin: harnessEvent('claude', 'UserPromptSubmit', { prompt }) });
   assert.equal(ended.status, 0, ended.stderr);
   assert.match(JSON.parse(ended.stdout).systemMessage, /^agent-board: a read of yours is not written yet, as .*; it is kept on this machine and asked for again by itself; for the same reason, the start of your turn was not recorded; the turn's next event that the board records starts it$/, 'ended within the watchdog, its connection lease ten times longer');
+  const listened = await runCommand('board', ['listen', '--as', critic, '--timeout', '1500'], asCritic);
+  assert.deepEqual([listened.status, JSON.parse(listened.stdout).refused], [1, 'no-board'], listened.stderr);
+  const received = await runCommand('board-receive', ['--as', critic, '--harness', 'pi', '--session', 'a-pi-session', '--timeout', '1500'], asCritic);
+  assert.deepEqual([received.status, received.stdout], [1, ''], received.stderr);
+  assert.match(received.stderr, /^board-receive: no-board: .*time limit/);
 });
 
-test('a forwarder and a watching recorder told to stop while a server that accepts and never answers holds their connect say so and end', async (t) => {
+test('a forwarder, a watching recorder and a receiver told to stop while a server that accepts and never answers holds their connect say so and end', async (t) => {
   const { env, keep, run, grants, server } = await installation(t);
   const kept = await keep(JSON.stringify((await run(['issue', '--as', critic, '--grants', grants], server.signingSeed)).value));
   const home = await mkdtemp(path.join(tmpdir(), 'board-nats-mute-'));
   t.after(() => rm(home, { recursive: true, force: true }));
-  const COMMANDS = { board: ['forward', '--watch', '20', '--grants', grants], 'board-recorder': ['--as', critic, '--view', path.join(home, 'view.sqlite'), '--watch', '20'] };
-  for (const [name, args] of Object.entries(COMMANDS)) {
+  const stoppedAt = (url) => ({ stopped: url });
+  const COMMANDS = {
+    board: { args: ['forward', '--watch', '20', '--grants', grants], says: stoppedAt },
+    'board-recorder': { args: ['--as', critic, '--view', path.join(home, 'view.sqlite'), '--watch', '20'], says: stoppedAt },
+    'board-receive': { args: ['--as', critic, '--harness', 'pi', '--session', 'a-pi-session'], says: () => ({ handedOver: [], failed: [], ended: 'stopped' }) },
+  };
+  for (const [name, { args, says }] of Object.entries(COMMANDS)) {
     const mute = createServer(() => {}).listen(0, '127.0.0.1');
     t.after(() => void mute.close());
     await once(mute, 'listening');
@@ -267,13 +278,13 @@ test('a forwarder and a watching recorder told to stop while a server that accep
     const url = `nats://127.0.0.1:${mute.address().port}`;
     await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(env.BOARD_CONFIG, 'utf8')), server: url, leases: { connection: 10 * WATCHDOG_MS } }));
     const connecting = once(mute, 'connection');
-    const started = await startWatched(process.execPath, [commandPath(name), ...args], { env: { ...env, BOARD_CONFIG: config, BOARD_KEEPER: kept.first.keeper }, stdio: ['pipe', 'pipe', 'inherit'] });
+    const started = await startWatched(process.execPath, [commandPath(name), ...args], { env: { ...env, BOARD_CONFIG: config, BOARD_KEEPER: kept.first.keeper, XDG_STATE_HOME: home }, stdio: ['pipe', 'pipe', 'inherit'] });
     t.after(started.stop);
     const printed = textOf(started.child.stdout);
     started.child.stdin.end(server.signingSeed);
     await settles(t.signal, connecting, `${name} connects`);
     started.kill('SIGTERM');
     assert.deepEqual(await settles(t.signal, started.exited, `${name} ends, its connection lease ten times the watchdog`), [0, null]);
-    assert.equal(await printed, `${JSON.stringify({ stopped: url })}\n`);
+    assert.equal(await printed, `${JSON.stringify(says(url))}\n`);
   }
 });

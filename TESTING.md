@@ -128,8 +128,9 @@ shown why the board refused a door, in the session's own window. pi has one more
 while a receiver does not stop, which holds pi open unless the extension lets go.
 
 **A board that accepts a connection and never answers** is a stand-in case, in `nats-doors.integration.mjs`:
-`board-read` given a `--timeout` ends by it, its output whole and the read kept; and a forwarder and a watching
-recorder told to stop while they connect to it end, which only their processes show, as the connect holds one.
+`board-read`, a listen and a receiver given a `--timeout` end by it, their output whole, `board-read` with the read kept
+and the other two refused; and a forwarder, a watching recorder and a receiver told to stop while they connect to it
+end, which only their processes show, as the connect holds one.
 
 **A receiver whose ask of a kept read the board never decides** is a real-system case, in
 `board-receive-command.integration.mjs`: its process ends once it has handed a message over, with the forwarder held.

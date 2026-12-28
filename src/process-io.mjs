@@ -64,7 +64,7 @@ export function processIo() {
   let resolved;
   const boardEnv = () => (resolved ??= configFoundFromAnyFolder(process.env, () => process.cwd()));
   const config = () => (configured ??= readConfig({ env: boardEnv(), platform: process.platform, readFile: readFileSync, homedir: homedir() }));
-  const board = async ({ timeout, signal } = {}) => (opened ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout, signal }));
+  const board = async ({ timeout, signal, stopUntilReached } = {}) => (opened ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout, signal, stopUntilReached }));
   let above;
   const harnessAboveThis = () => (above ??= harnessAbove(sessionProcessId(), readProcess));
   let identity;
@@ -106,10 +106,10 @@ export function processIo() {
     receiverEffects: ({ watching } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
       const clock = { now: systemClock.now, sleep: systemClock.sleep };
-      if (watching === undefined) return { ...clock, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput('stderr')), serving: () => {}, startedApart: false, starterReads: () => true };
+      if (watching === undefined) return { ...clock, stop: stopped, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput('stderr')), serving: () => {}, startedApart: false, starterReads: () => true };
       const watchedNow = async () => processReading({ signalled: stopped.aborted, parentChanged: sessionEnded(), between: 'detached', harness: await harnessLives(watching) });
       const starter = starterOf(process.env);
-      return { ...clock, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, 'ignore'), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
+      return { ...clock, stop: stopped, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, 'ignore'), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
     },
   };
 }

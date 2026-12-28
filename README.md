@@ -543,7 +543,7 @@ their user or, at a prompt, their agent is to be told.
 
 `board-receive --timeout` ends the receiver quietly after that many milliseconds, waking nothing, where that comes
 before its row's longest wait. The time counts from the command's start, so opening
-the board and arming are part of it; a receiver its hook starts apart from itself counts from its own start. It is never needed for a
+the board and arming are part of it; a board not reached by then is refused `no-board`. A receiver its hook starts apart from itself counts from its own start. It is never needed for a
 harness's limit, which the row already knows, and it never makes a receiver renew. `board-read` waits on the board for
 5 seconds at most, or for `--timeout` where that is shorter: a read whose request is on the board by then is printed
 queued and left for the forwarder, and any other is kept and asked for again.

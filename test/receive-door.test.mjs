@@ -155,7 +155,29 @@ test("a receiver's --timeout counts from the command's start, so what comes befo
   const limits = [];
   const slow = { ...io, clock, keptReads: async (member) => { clock.advance(400); return io.keptReads(member); }, board: async (limit) => { limits.push(limit); return io.board(limit); } };
   const { value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--timeout', '1000'], slow);
-  assert.deepEqual([value.ended, limits, records.at(-1).kind, records.at(-1).at], ['timeout', [{ timeout: 600 }], 'waiter-ended', 600]);
+  assert.deepEqual([value.ended, limits.map(({ timeout }) => timeout), records.at(-1).kind, records.at(-1).at], ['timeout', [600], 'waiter-ended', 600]);
+});
+
+/** A `board-receive` whose stop comes as it first asks the board, which answers that ask by throwing what `failure(stop)` gives. */
+async function stoppedAtItsFirstAsk(failure) {
+  const { io, records } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '' });
+  const stop = new AbortController();
+  const ownPresence = async () => { stop.abort(); throw failure(stop.signal); };
+  const given = [];
+  const board = async (limit) => { given.push(limit); const opened = await io.board(limit); return { ...opened, port: { ...opened.port, ownPresence, recordBaseline: ownPresence } }; };
+  const outcome = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], { ...io, board, receiverEffects: (how) => ({ ...io.receiverEffects(how), stop: stop.signal }) });
+  return { outcome, records, given, stop };
+}
+
+test('a receiver told to stop before it reached the board ends saying it was stopped, having given the board its stop for that wait alone', async () => {
+  const { outcome, records, given, stop } = await stoppedAtItsFirstAsk((signal) => signal.reason);
+  assert.deepEqual([outcome.exitCode, outcome.value, records], [0, { handedOver: [], failed: [], ended: 'stopped' }, []]);
+  assert.deepEqual(given, [{ timeout: undefined, stopUntilReached: stop.signal }]);
+});
+
+test('a refusal that meets a receiver as it is told to stop is told as the refusal it is', async () => {
+  const { outcome } = await stoppedAtItsFirstAsk(() => new BoardRefusal('no-board', 'the server went away'));
+  assert.deepEqual(outcome.value, { refused: 'no-board', why: 'the server went away' });
 });
 
 test("a receiver records its arming with a waiter lease of the board's presence lease before it looks, and its waiter ended as it ends", async () => {
