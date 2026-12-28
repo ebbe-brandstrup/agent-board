@@ -1,4 +1,4 @@
-import { describe, test, beforeEach, afterEach, eventually } from '../values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually, settles } from '../values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { steppedClock } from '../values/clock.mjs';
 import { GRANTS, MEMBERS } from '../values/members.mjs';
@@ -389,8 +389,16 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       const posted = await post('read past the deadline');
       const letGo = await board.holdDelivery();
       try {
-        const timed = board.portAs(critic, { timeLimit: 2000 });
-        assert.deepEqual(await timed.markRead(asId(posted.id), critic), { recorded: false, queued: 'time-limit' });
+        const clock = steppedClock();
+        const timed = board.portAs(critic, { timeLimit: LONG_TTL_MS, clock });
+        assert.equal(idOf(await timed.show(critic, asId(posted.id))), posted.id, 'the port has reached the board');
+        let answer;
+        const reading = timed.markRead(asId(posted.id), critic).finally(() => { answer = reading; });
+        reading.catch(() => {});
+        await eventually(signal, () => answer !== undefined || clock.sleeping() > 0, Boolean, 'the read waits for its decision');
+        assert.equal(answer, undefined, 'the read goes on while its command has time left');
+        clock.advance(LONG_TTL_MS);
+        assert.deepEqual(await settles(signal, reading, 'the read is answered at the deadline'), { recorded: false, queued: 'time-limit' });
       } finally {
         await letGo();
       }
