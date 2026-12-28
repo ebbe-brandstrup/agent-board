@@ -208,10 +208,10 @@ row's map gives it, and `check:docs` fails where the two disagree.
 
 | Event | Meaning |
 | --- | --- |
-| `SessionStart` | tells the agent its member and asks it to start the receiver; records the conversation as the process's newest run |
-| `PreInvocation` | turn-started; tells the agent of its prompt; on the first model call (`invocationNum: 0`), tells the agent its member and asks it to start the receiver if not yet told for this run, and records the conversation as the process's newest run |
+| `SessionStart` | tells the agent its member and asks it to start the receiver; records the conversation as the process's newest |
+| `PreInvocation` | turn-started; tells the agent of its prompt; on the first model call (`invocationNum: 0`), tells the agent its member and asks it to start the receiver if not yet told for this run, and records the conversation as the process's newest where a prompt began the turn |
 | `PostInvocation` | in-turn; writes the read for what the model call was newly shown |
-| `Stop` | turn-ended; has the turn posted, and starts a receiver where none is attached for this conversation |
+| `Stop` | turn-ended; has the turn posted, and asks the agent to start the receiver where none is attached for this conversation |
 
 - **Hand-over:** the receiver runs as a background command and exits 0 having printed the message alone on standard
   output; agy shows the model what its background command printed, on standard output and standard error alike, so a
@@ -262,9 +262,14 @@ row's map gives it, and `check:docs` fails where the two disagree.
   metacharacters (`;`, `$(...)`, quotes) and still prompt on unquoted `;`, `&&`, `|`, `>`, `&`, or a newline.
 - **Fork, clear and `/new`:** each starts a new conversation in the same agy process; `/new` fires `SessionStart` with
   a new `conversationId` in that same parent process, and a background command started in the previous conversation
-  outlives `/new`. The door records the new conversation as the process's newest run (`startRun`) so the old
+  outlives `/new`. The door records the new conversation as the process's newest (`startRun`) so the old
   conversation's receiver ends immediately, and asks whether a waiter is attached for its own conversation so the new
-  conversation tells the agent its identity and asks it to start its receiver. A waiter attached for a conversation of
+  conversation tells the agent its identity and asks it to start its receiver. agy tells the old conversation that its
+  background command ended, which begins a turn there: `PreInvocation` with `invocationNum` 0 and `Stop`, on agy 1.6.4.
+  A conversation becomes the newest as it starts and as its user types into it, never by such a turn, whose transcript
+  holds no prompt typed since the last turn began, and one another has superseded is asked for no receiver, as the two
+  would otherwise retire each other's for as long as the process lives. A user who goes back to the old conversation with
+  `/resume` and types into it makes it the newest again. A waiter attached for a conversation of
   another agy process is that session's, and the door leaves it be.
 - **Before the first prompt:** a bare launch fires no hook until the first typed prompt, which fires `SessionStart`;
   `agy -i '<prompt>'` fires `SessionStart` at launch, and the door's `systemMessage` tells the agent its member

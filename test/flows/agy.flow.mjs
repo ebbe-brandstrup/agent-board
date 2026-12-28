@@ -17,8 +17,9 @@ const { builder, critic } = MEMBERS;
 const installed = installedHarness('agy');
 const newScratch = scratchFolders('board-agy-parity-');
 
-const sendBackRecord = (harness, session) =>
-  path.join(harness.folders.home, '.gemini', 'antigravity-cli', 'brain', session, 'scratch', 'agent-board-send-back.json');
+/** What the plugin keeps of what it told the agent of the conversation `session`, in the conversation's own folder. */
+const toldIn = async (harness, session) =>
+  JSON.parse(await readFile(path.join(harness.folders.home, '.gemini', 'antigravity-cli', 'brain', session, 'scratch', 'agent-board-send-back.json'), 'utf8'));
 
 describe('agy parity: launch reachability (A22), resume reachability (A23) and /new supersession (A25)', { skip: installed.leftOut }, () => {
   let board;
@@ -48,16 +49,15 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and /
   const becomes = (signal, state) => eventually(signal, stateNow, (now) => now === state, `${critic} is ${state}`);
   const noReceiverLeft = (signal) => eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 0, 'no receiver runs once the harness has ended');
 
-  test('A22 launching agy with -i arms its receiver during the first turn via SessionStart without Stop send-back, and a post is handed once and answered', async ({ signal }) => {
+  test('A22 launching agy with -i has its agent told to start its receiver as the session starts, and a post is handed once and answered', async ({ signal }) => {
     window = await harness.start(['-i', 'hello'], { firstPrompt: null });
     await becomes(signal, 'listening');
     session = await sessionNow();
     assert.ok(session, 'the member record names the session');
     await eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 1, 'one receiver runs for the session');
-    const record = JSON.parse(await readFile(sendBackRecord(harness, session), 'utf8'));
-    assert.equal(record.startTold?.trigger, 'session-start', `expected SessionStart (session-start) trigger in send-back record: ${JSON.stringify(record)}`);
-    assert.equal(record.stopTold, undefined, `expected no Stop send-back needed: ${JSON.stringify(record)}`);
-    launchRunKey = record.startTold.runKey;
+    const { startTold } = await toldIn(harness, session);
+    assert.equal(startTold?.trigger, 'session-start');
+    launchRunKey = startTold.runKey;
 
     const posted = await post('a22 launch wake');
     const facts = await eventually(signal, () => factsOf(posted), ({ answered }) => answered !== undefined, `message ${posted.id} is answered`);
@@ -66,7 +66,7 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and /
     await becomes(signal, 'listening');
   });
 
-  test('A23 resuming agy with --conversation arms its receiver via PreInvocation without Stop send-back, and a post is handed once under the same conversation id', async ({ signal }) => {
+  test('A23 resuming agy with --conversation has its agent told to start its receiver before the first model call, and a post is handed once under the same conversation id', async ({ signal }) => {
     await harness.exit(window);
     await becomes(signal, 'offline');
     await noReceiverLeft(signal);
@@ -74,11 +74,9 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and /
     window = await harness.resume(session);
     await becomes(signal, 'listening');
     assert.equal(await sessionNow(), session, 'resumed under the same conversation id');
-    const record = JSON.parse(await readFile(sendBackRecord(harness, session), 'utf8'));
-    assert.ok(record.startTold?.runKey, `resumed run recorded startTold.runKey: ${JSON.stringify(record)}`);
-    assert.notEqual(record.startTold.runKey, launchRunKey, 'startTold recorded for the new process run');
-    assert.equal(record.startTold.trigger, 'first-model-call', `expected PreInvocation (first-model-call) trigger on resume: ${JSON.stringify(record)}`);
-    assert.notEqual(record.stopTold?.runKey, record.startTold.runKey, `expected no Stop send-back on resumed run: ${JSON.stringify(record)}`);
+    const { startTold } = await toldIn(harness, session);
+    assert.notEqual(startTold.runKey, launchRunKey, 'the agent was told again, for the new process');
+    assert.equal(startTold.trigger, 'first-model-call');
 
     const posted = await post('a23 resume wake');
     await eventually(signal, () => factsOf(posted), ({ answered }) => answered !== undefined, `message ${posted.id} is answered`);
@@ -87,7 +85,7 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and /
     await becomes(signal, 'listening');
   });
 
-  test('A25 /new in a live agy process exits the old conversation receiver on its own with no message sent, arms a new receiver, and hands a post once to the new conversation', async ({ signal }) => {
+  test("A25 /new in a live agy process ends the old conversation's receiver with no message sent, and the old conversation, whose agent hears of that end, starts none again; the new conversation's receiver serves, and a post is handed once to it", async ({ signal }) => {
     await becomes(signal, 'listening');
     const [oldPid] = await eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 1, 'one receiver runs before /new');
     const oldSession = await sessionNow();
@@ -95,13 +93,17 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and /
     await window.type('before-new-marker');
     await eventually(signal, () => window.screen(), (shown) => shown.includes('before-new-marker'), 'marker prompt appears in pane before /new');
     await becomes(signal, 'listening');
+    const toldBefore = await toldIn(harness, oldSession);
+    const answeredBefore = harness.model.turns.length;
+    const askedInTheOld = () => harness.model.turns.slice(answeredBefore).filter(({ text }) => text.includes(oldSession));
 
     await window.type('/new');
     await eventually(signal, () => window.screen(), (shown) => !shown.includes('before-new-marker'), 'agy clears the old conversation pane after /new');
     await window.type('hello in new conversation');
 
     await eventually(signal, () => isRunning(oldPid), (running) => !running, `old receiver ${oldPid} exits on its own after /new`);
-    await eventually(signal, sessionNow, (now) => now !== undefined && now !== oldSession, 'member record switches to the new conversation');
+    const newSession = await eventually(signal, sessionNow, (now) => now !== undefined && now !== oldSession, 'member record switches to the new conversation');
+    await eventually(signal, askedInTheOld, (turns) => turns.length > 0, "the old conversation's agent is asked about its receiver's end");
     await becomes(signal, 'listening');
     const receivers = await eventually(signal, () => harness.receivers(), (pids) => pids.length === 1 && pids[0] !== oldPid, 'a new receiver runs for the new conversation');
     assert.notEqual(receivers[0], oldPid);
@@ -110,6 +112,9 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and /
     await eventually(signal, () => factsOf(posted), ({ answered }) => answered !== undefined, `message ${posted.id} is answered`);
     assert.equal(harness.model.handOvers(posted.id), 1, 'message handed once to the new conversation');
     await becomes(signal, 'listening');
+    assert.equal(await sessionNow(), newSession);
+    assert.deepEqual(askedInTheOld().map(({ decision }) => decision), [{ text: 'OK' }], 'the old conversation was asked about the end of its receiver alone, and started none');
+    assert.deepEqual(await toldIn(harness, oldSession), toldBefore, 'nothing told the old conversation to start a receiver');
   });
 });
 
