@@ -8072,11 +8072,12 @@ function inTransaction(database, work) {
 }
 
 // src/local/pass-plan.mjs
-var PASS_ASKS = Object.freeze({ owner: "owner", list: "list", take: "take", progressed: "progressed", decide: "decide" });
+var PASS_ASKS = Object.freeze({ owner: "owner", list: "list", take: "take", progressed: "progressed", grants: "grants", decide: "decide" });
 function* forwardingPass({ grants, userIds, record, now, sayFault }) {
   const entries = yield* requestsTaken({ grants, userIds, record, sayFault });
   if (entries.length === 0) return { taken: 0, decisions: [] };
-  const choiceOf = (entry) => (held) => pastFaults(() => decideRequest2({ record: held, grants, userIds, entry, now }), { owner: entry.owner, sayFault, otherwise: (fault) => faultedDecision(entry, fault) });
+  const judgedBy = yield { ask: PASS_ASKS.grants };
+  const choiceOf = (entry) => (held) => pastFaults(() => decideRequest2({ record: held, ...judgedBy, entry, now }), { owner: entry.owner, sayFault, otherwise: (fault) => faultedDecision(entry, fault) });
   const failedInstead = (index, fault) => {
     sayFault(`a request of ${entries[index].owner}`, fault);
     return notTakenDecision(entries[index]);
@@ -8911,28 +8912,34 @@ function settledRetirements() {
     isPartWay: (to) => partWay.has(to.toString())
   };
 }
-var RETURN_ASKS = Object.freeze({ unread: "unread", append: "append" });
+var RETURN_ASKS = Object.freeze({ unread: "unread", grants: "grants", append: "append" });
 function* returningPass({ grants, settled, now, most = Infinity }) {
   const retired = retiredMembers(grants);
   settled.forgetAllBut(retired);
   const unsettled = settled.toLookAt(retired);
   if (unsettled.length === 0) return 0;
   const unread = yield { ask: RETURN_ASKS.unread, members: unsettled.map(({ member }) => member), most };
-  const written = yield { ask: RETURN_ASKS.append, decided: returnsOf(unread, { retired: unsettled, now }) };
-  if (unread.length < most) unsettled.forEach(settled.settle);
-  else settled.leavePartWay(unsettled);
+  const stillRetired = unread.length === 0 ? unsettled : retirementsAmong(unsettled, yield { ask: RETURN_ASKS.grants });
+  const written = yield { ask: RETURN_ASKS.append, decided: returnsOf(unread, { retired: stillRetired, now }) };
+  if (unread.length < most) stillRetired.forEach(settled.settle);
+  else settled.leavePartWay(stillRetired);
   return written;
+}
+function retirementsAmong(lookedFor, grants) {
+  const members = new Set(lookedFor.map(({ member }) => member.toString()));
+  return retiredMembers(grants).filter(({ member }) => members.has(member.toString()));
 }
 function returnsOf(unread, { retired, now }) {
   const successors = new Map(retired.map(({ member, successor }) => [member.toString(), successor]));
-  return unread.map((message) => {
+  return unread.filter(({ to }) => successors.has(to.toString())).map((message) => {
     const { id, to } = message;
     return { fact: newFact({ fact: "returned", about: id, by: to, at: now, successor: successors.get(to.toString()) }), message };
   });
 }
-function returnedToSenders(store, { grants, settled, now, most, progressed }) {
+function returnedToSenders(store, { grants, grantsNow, settled, now, most, progressed }) {
   return answeredWalk(returningPass({ grants, settled, now, most }), {
     [RETURN_ASKS.unread]: ({ members, most: bound }) => store.unreadOf(members, progressed, bound),
+    [RETURN_ASKS.grants]: () => grantsNow(),
     [RETURN_ASKS.append]: ({ decided: decided2 }) => store.append(decided2, progressed)
   }, "a pass over the retired members");
 }
@@ -9015,10 +9022,11 @@ function awaitedMessages({ posted: toldOf, isPartWay }) {
     return read2;
   }
 }
-async function undeliverableDecided(store, awaited, { grants, timing, here, sayFault, progressed }) {
+async function undeliverableDecided(store, awaited, { grantsNow, timing, here, sayFault, progressed }) {
   const [now, bound] = [timing.clock.now(), timing.leases.undeliverable];
   const messages = await awaited.due(store, { now, bound, sayFault, progressed });
-  const observed = await observedRecipients(store, messages, { grants, here, sayFault, progressed });
+  if (messages.length === 0) return 0;
+  const observed = await observedRecipients(store, messages, { grants: await grantsNow(), here, sayFault, progressed });
   const facts3 = undeliverableFacts({ messages, observedOf: (member) => observed.get(member.toString()), now, bound });
   const byId = new Map(messages.map((message) => [followedKey(message), message]));
   const decided2 = facts3.map((fact) => ({ fact, message: byId.get(followedKey({ id: fact.about })) }));
@@ -9219,27 +9227,33 @@ async function recordOnceAvailable(folder, watch, openRecord, { progressed, cloc
 async function forwardOnce(folder, run2, { progressed, stopped }) {
   const { sayFault, record } = run2;
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
-  const judged2 = await grantsAndUsers(folder, run2.userIds);
+  let tables;
+  const tablesNow = async () => {
+    tables = await grantsAndUsers(folder, run2.userIds);
+    return tables;
+  };
+  const grantsNow = async () => (await tablesNow()).grants;
+  const lookedBy = await tablesNow();
   try {
-    const taken2 = await decideRequests(folder, run2, judged2, pass, progressed);
+    const taken2 = await decideRequests(folder, run2, { lookedBy, tablesNow }, pass, progressed);
     await progressed();
     await publish(folder, record, { now: run2.clock.now, progressed });
     const outcomes = localUndeliverableStore({ folder, record, sayFault });
     const appendsOutcomes = [
-      () => returnedToSenders(localReturnStore({ record, sayFault }), { grants: judged2.grants, settled: run2.settled, now: timeText(run2.clock.now()), progressed }),
-      () => undeliverableDecided(outcomes, run2.awaited, { grants: judged2.grants, timing: run2.timing, here: run2.here, sayFault, progressed })
+      () => returnedToSenders(localReturnStore({ record, sayFault }), { grants: tables.grants, grantsNow, settled: run2.settled, now: timeText(run2.clock.now()), progressed }),
+      () => undeliverableDecided(outcomes, run2.awaited, { grantsNow, timing: run2.timing, here: run2.here, sayFault, progressed })
     ];
     const recordedForRequests = pass.recorded;
     for (const append2 of appendsOutcomes) pass.recorded += await append2();
     await progressed();
     if (pass.recorded > recordedForRequests) await publish(folder, record, { now: run2.clock.now, progressed });
     run2.lease.checked = await checkNext(folder, record, run2.lease.checked, { now: run2.clock.now, progressed });
-    return { pass, faults: judged2.grants.faults, quiet: isQuietPass({ taken: taken2, followed: await run2.awaited.followedNow(outcomes, progressed) }) };
+    return { pass, faults: tables.grants.faults, quiet: isQuietPass({ taken: taken2, followed: await run2.awaited.followedNow(outcomes, progressed) }) };
   } catch (error) {
-    if (stopped(error)) return { pass, faults: judged2.grants.faults, stopped: true };
+    if (stopped(error)) return { pass, faults: tables.grants.faults, stopped: true };
     if (!(error instanceof RecordUnavailable)) throw error;
     await run2.endEarlierHolders();
-    return { pass, faults: judged2.grants.faults };
+    return { pass, faults: tables.grants.faults };
   }
 }
 async function lookForWork(folder, run2) {
@@ -9255,10 +9269,11 @@ async function lookForWork(folder, run2) {
     return true;
   }
 }
-async function decideRequests(folder, run2, judged2, pass, progressed) {
+async function decideRequests(folder, run2, { lookedBy, tablesNow }, pass, progressed) {
   const now = timeText(run2.clock.now());
   await run2.record.available();
-  const { taken: taken2, decisions } = await answeredWalk(forwardingPass({ ...judged2, record: run2.record, now, sayFault: run2.sayFault }), answersOf(folder, run2, progressed), "a forwarder's pass");
+  const answers = { ...answersOf(folder, run2, progressed), [PASS_ASKS.grants]: tablesNow };
+  const { taken: taken2, decisions } = await answeredWalk(forwardingPass({ ...lookedBy, record: run2.record, now, sayFault: run2.sayFault }), answers, "a forwarder's pass");
   for (const { outcome: outcome2 } of decisions) if (Object.hasOwn(pass, outcome2)) pass[outcome2] += 1;
   return taken2;
 }
@@ -21959,6 +21974,31 @@ function natsReturnStore(client, sayFault) {
   }
 }
 
+// src/nats/pass-plan.mjs
+var PASS_ASKS2 = Object.freeze({
+  followPublished: "follow-published",
+  lastWaiting: "last-waiting",
+  grants: "grants",
+  publishLists: "publish-lists",
+  decide: "decide",
+  publishRetirements: "publish-retirements",
+  return: "return",
+  undeliverable: "undeliverable",
+  publishThreads: "publish-threads"
+});
+function* forwardingPass2() {
+  yield { ask: PASS_ASKS2.followPublished };
+  const last = yield { ask: PASS_ASKS2.lastWaiting };
+  const grants = yield { ask: PASS_ASKS2.grants };
+  yield { ask: PASS_ASKS2.publishLists, grants };
+  yield { ask: PASS_ASKS2.decide, grants, last };
+  yield { ask: PASS_ASKS2.publishRetirements, grants };
+  yield { ask: PASS_ASKS2.return, grants };
+  yield { ask: PASS_ASKS2.undeliverable };
+  yield { ask: PASS_ASKS2.publishThreads };
+  return { faults: grants.faults };
+}
+
 // src/nats/forwarding.mjs
 var MOST_RETURNED = 20;
 async function runNatsForwarder(config, { grants, input, watch, emit: emit2, signal, timing }) {
@@ -22016,27 +22056,38 @@ async function forwarderRecords(client) {
   return found;
 }
 var [THE_LISTS, THE_RETIREMENTS] = ["the lists of whom each member may address", "the successors of retired members"];
+var THE_WAITING = "the requests that wait";
 async function forwardOnce2(client, { grantsNow, issued, settled, awaited, lists, retirements, mostReturned, sayFault, progressed: report, stopped }, timing) {
   const { step, decided: decided2, done } = passInSteps({ sayFault, progressed: report, stopped });
   const now = () => timeText(timing.clock.now());
-  await step(THE_LISTS, (progressed) => lists.follow(client, progressed));
-  await step(THE_RETIREMENTS, (progressed) => retirements.follow(client, progressed));
-  const grants = await grantsNow();
-  await step(THE_LISTS, (progressed) => lists.publish(client, listsGiven(grants), progressed));
-  await decided2((progressed) => decidedUnder(client, { grants, issued, sayFault, progressed, stopped, now: now() }));
-  await step(THE_RETIREMENTS, (progressed) => retirements.publish(client, retirementsGiven(grants), progressed));
-  await step("the messages of retired members", (progressed) => returnedToSenders(natsReturnStore(client, sayFault), { grants, settled, now: now(), most: mostReturned, progressed }));
-  await step("the messages no session was in reach to read", (progressed) => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grants, timing, here: THIS_HOST, sayFault, progressed }));
-  await step("the entries of threads", (progressed) => threadsPublished(client, { sayFault, progressed }));
-  return { ...done(), faults: grants.faults };
+  const { faults } = await answeredWalk(forwardingPass2(), {
+    [PASS_ASKS2.followPublished]: async () => {
+      await step(THE_LISTS, (progressed) => lists.follow(client, progressed));
+      await step(THE_RETIREMENTS, (progressed) => retirements.follow(client, progressed));
+    },
+    [PASS_ASKS2.lastWaiting]: async () => {
+      let last = null;
+      await step(THE_WAITING, async () => {
+        last = await lastWaiting(client, sayFault);
+      });
+      return last;
+    },
+    [PASS_ASKS2.grants]: () => grantsNow(),
+    [PASS_ASKS2.publishLists]: ({ grants }) => step(THE_LISTS, (progressed) => lists.publish(client, listsGiven(grants), progressed)),
+    [PASS_ASKS2.decide]: ({ grants, last }) => decided2((progressed) => decidedUnder(client, { grants, last, issued, sayFault, progressed, stopped, now: now() })),
+    [PASS_ASKS2.publishRetirements]: ({ grants }) => step(THE_RETIREMENTS, (progressed) => retirements.publish(client, retirementsGiven(grants), progressed)),
+    [PASS_ASKS2.return]: ({ grants }) => step("the messages of retired members", (progressed) => returnedToSenders(natsReturnStore(client, sayFault), { grants, grantsNow, settled, now: now(), most: mostReturned, progressed })),
+    [PASS_ASKS2.undeliverable]: () => step("the messages no session was in reach to read", (progressed) => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grantsNow, timing, here: THIS_HOST, sayFault, progressed })),
+    [PASS_ASKS2.publishThreads]: () => step("the entries of threads", (progressed) => threadsPublished(client, { sayFault, progressed }))
+  }, "a forwarder's pass");
+  return { ...done(), faults };
 }
-async function decidedUnder(client, { grants, issued, sayFault, progressed: report, stopped, now }) {
+async function decidedUnder(client, { grants, last, issued, sayFault, progressed: report, stopped, now }) {
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
   const { progressed, threw } = reportedSteps(report);
   const run2 = { grants, sayFault, now, progressed, threw };
+  if (last === null) return { pass };
   try {
-    const last = await lastWaiting(client, sayFault);
-    if (last === null) return { pass };
     const fromIssued = await ofAReadPastFaults(() => issued.since(client, sayFault, progressed), { at: "whom credentials were issued to", sayFault, threw, otherwise: () => [] });
     const owners = byDigest(membersToDecide(requesters(grants), fromIssued));
     for await (const request of waitingThrough(client, last.seq, sayFault)) {
@@ -22051,7 +22102,7 @@ async function decidedUnder(client, { grants, issued, sayFault, progressed: repo
   }
   return { pass };
 }
-var endingTheWalk = (sayFault) => ({ at: "the requests that wait", sayFault, otherwise: () => null });
+var endingTheWalk = (sayFault) => ({ at: THE_WAITING, sayFault, otherwise: () => null });
 function lastWaiting(client, sayFault) {
   return ofAReadPastFaults(() => client.last(REQUESTS2, SUBJECTS.requests), endingTheWalk(sayFault));
 }

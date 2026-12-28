@@ -269,8 +269,8 @@ async function recordOnceAvailable(folder, watch, openRecord, { progressed, cloc
  * as a message returned waits for none. What either writes is counted among what the pass recorded, and
  * is published in the same pass, so a forwarder that ends after it leaves the outcomes readable.
  *
- * It ends without any of these where the record is not available now. It says what the grants it decided
- * by left out, and whether it was quiet (`isQuietPass`): it took no request and no message the run
+ * It ends without any of these where the record is not available now. It says what the grants tables left
+ * out as it last read them, and whether it was quiet (`isQuietPass`): it took no request and no message the run
  * follows waits on the forwarder. A pass that could not look is not quiet. It reports its progress after
  * each member's outbox it reads, after the decision and after each write of the publication, so a long
  * pass keeps its forwarder's record renewed; a pass stopped at one of those ends there, saying what it
@@ -279,27 +279,33 @@ async function recordOnceAvailable(folder, watch, openRecord, { progressed, cloc
 async function forwardOnce(folder, run, { progressed, stopped }) {
   const { sayFault, record } = run;
   const pass = { recorded: 0, acknowledged: 0, refused: 0 };
-  const judged = await grantsAndUsers(folder, run.userIds);
+  let tables;
+  const tablesNow = async () => {
+    tables = await grantsAndUsers(folder, run.userIds);
+    return tables;
+  };
+  const grantsNow = async () => (await tablesNow()).grants;
+  const lookedBy = await tablesNow();
   try {
-    const taken = await decideRequests(folder, run, judged, pass, progressed);
+    const taken = await decideRequests(folder, run, { lookedBy, tablesNow }, pass, progressed);
     await progressed();
     await publish(folder, record, { now: run.clock.now, progressed });
     const outcomes = localUndeliverableStore({ folder, record, sayFault });
     const appendsOutcomes = [
-      () => returnedToSenders(localReturnStore({ record, sayFault }), { grants: judged.grants, settled: run.settled, now: timeText(run.clock.now()), progressed }),
-      () => undeliverableDecided(outcomes, run.awaited, { grants: judged.grants, timing: run.timing, here: run.here, sayFault, progressed }),
+      () => returnedToSenders(localReturnStore({ record, sayFault }), { grants: tables.grants, grantsNow, settled: run.settled, now: timeText(run.clock.now()), progressed }),
+      () => undeliverableDecided(outcomes, run.awaited, { grantsNow, timing: run.timing, here: run.here, sayFault, progressed }),
     ];
     const recordedForRequests = pass.recorded;
     for (const append of appendsOutcomes) pass.recorded += await append();
     await progressed();
     if (pass.recorded > recordedForRequests) await publish(folder, record, { now: run.clock.now, progressed });
     run.lease.checked = await checkNext(folder, record, run.lease.checked, { now: run.clock.now, progressed });
-    return { pass, faults: judged.grants.faults, quiet: isQuietPass({ taken, followed: await run.awaited.followedNow(outcomes, progressed) }) };
+    return { pass, faults: tables.grants.faults, quiet:isQuietPass({ taken, followed: await run.awaited.followedNow(outcomes, progressed) }) };
   } catch (error) {
-    if (stopped(error)) return { pass, faults: judged.grants.faults, stopped: true };
+    if (stopped(error)) return { pass, faults: tables.grants.faults, stopped: true };
     if (!(error instanceof RecordUnavailable)) throw error;
     await run.endEarlierHolders();
-    return { pass, faults: judged.grants.faults };
+    return { pass, faults: tables.grants.faults };
   }
 }
 
@@ -327,10 +333,11 @@ async function lookForWork(folder, run) {
  *
  * @returns {Promise<number>} how many requests it took
  */
-async function decideRequests(folder, run, judged, pass, progressed) {
+async function decideRequests(folder, run, { lookedBy, tablesNow }, pass, progressed) {
   const now = timeText(run.clock.now());
   await run.record.available();
-  const { taken, decisions } = await answeredWalk(forwardingPass({ ...judged, record: run.record, now, sayFault: run.sayFault }), answersOf(folder, run, progressed), "a forwarder's pass");
+  const answers = { ...answersOf(folder, run, progressed), [PASS_ASKS.grants]: tablesNow };
+  const { taken, decisions } = await answeredWalk(forwardingPass({ ...lookedBy, record: run.record, now, sayFault: run.sayFault }), answers, "a forwarder's pass");
   for (const { outcome } of decisions) if (Object.hasOwn(pass, outcome)) pass[outcome] += 1;
   return taken;
 }

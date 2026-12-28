@@ -29,10 +29,11 @@ const acknowledgementFile = (id, attempt) => ({ name: requestFileName({ message:
  * One pass's walk, its asks answered from values: each member's outbox, as `{ uid, files }` (its
  * files in the order its folder lists them) or `{ uid, entries }` (a listing alone, for an outbox
  * past the bound); `untaken`, the names whose files cannot be taken; `notTaken`, the indexes of the
- * choices whose decisions the record does not take, which the decision call answers through `instead`. Every ask is logged as
+ * choices whose decisions the record does not take, which the decision call answers through `instead`; `given`, the
+ * grants the pass looks by, and `rewritten`, those the tables give from the first outbox listed on, the same where not given. Every ask is logged as
  * `<ask> <member>` or `<ask> <member> <name>`, and every lookup in the record counted.
  */
-async function onePass({ outboxes, record = recordOf([]), given = grants, userIds = new Map(), untaken = [], notTaken = [], walk = forwardingPass, at = now, sayFault = (_, error) => { throw error; } }) {
+async function onePass({ outboxes, record = recordOf([]), given = grants, rewritten = given, userIds = new Map(), untaken = [], notTaken = [], walk = forwardingPass, at = now, sayFault = (_, error) => { throw error; } }) {
   const counted = countingLookups(record);
   const asks = [];
   const decisions = [];
@@ -49,6 +50,7 @@ async function onePass({ outboxes, record = recordOf([]), given = grants, userId
       if (untaken.includes(entry.name)) return undefined;
       return body ? { text: filesOf(entry.owner).find(({ name }) => name === entry.name).text } : {};
     },
+    [PASS_ASKS.grants]: () => (asks.push('grants'), { grants: rewritten, userIds }),
     [PASS_ASKS.progressed]: () => void asks.push('progressed'),
     [PASS_ASKS.decide]: ({ choices, instead }) => {
       asks.push(`decide ${choices.length}`);
@@ -101,7 +103,7 @@ test("a pass reports its progress once after each member's outbox, its requests 
   assert.deepEqual(asks, [
     'owner run/builder', 'list run/builder', `take run/builder ${postFile(mine, critic).name}`, 'progressed',
     'owner run/critic', 'list run/critic', `take run/critic ${postFile(theirs, builder).name}`, 'progressed',
-    'decide 2',
+    'grants', 'decide 2',
   ]);
 });
 
@@ -209,4 +211,13 @@ test("a failure of the record's own ends the pass, as it is of the board and not
   const [id] = idsOf(1);
   const held = new RecordUnavailable(new Error('database is locked'));
   await assert.rejects(onePass({ outboxes: { 'run/builder': { uid: UID, files: [postFile(id, critic)] } }, record: failingAbout(id, held), sayFault: () => {} }), (error) => error === held);
+});
+
+test('A9 a request is judged by the grants tables as they stand once it is taken: a post they came to allow since the pass began is recorded, and one they no longer allow is refused', async () => {
+  const [post] = idsOf(1).map((id) => postFile(id, critic));
+  const outboxes = { 'run/builder': { uid: UID, files: [post] } };
+  const addressingNobody = grantsFrom({ members: { 'run/builder': {}, 'run/critic': {} } });
+  const outcomeOf = async (given, rewritten) => (await onePass({ outboxes, given, rewritten })).decisions.map(({ outcome, refusal }) => [outcome, refusal?.code]);
+  assert.deepEqual(await outcomeOf(addressingNobody, grants), [['recorded', undefined]]);
+  assert.deepEqual(await outcomeOf(grants, addressingNobody), [['refused', 'not-granted']]);
 });

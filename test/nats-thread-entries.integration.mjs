@@ -4,7 +4,7 @@ import { fileRequest } from '../src/forwarder/requests.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { decidedUnder } from '../src/nats/forwarding.mjs';
+import { decidedUnder, lastWaiting } from '../src/nats/forwarding.mjs';
 import { THREADS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { newRecurringFact, serialiseRecord } from '../src/records.mjs';
@@ -37,8 +37,9 @@ test('a move recorded by a forwarder that ended before it published it is listed
   await listedAs((threads) => threads.length === 2, 'both threads are listed');
   await board.stop();
   await board.port(`${builder}`).recordInTheLog(builder, { about: second, request: fileRequest({ thread: first }) });
-  const { pass } = await asAForwarder(board.server, (client) => decidedUnder(client, {
-    grants: grantsFrom(GRANTS), issued: { since: async () => [] }, sayFault: (at, error) => assert.fail(`${at}: ${error.message}`), progressed: async () => {}, stopped: () => false, now: '2026-12-25T10:00:00.000Z',
+  const sayFault = (at, error) => assert.fail(`${at}: ${error.message}`);
+  const { pass } = await asAForwarder(board.server, async (client) => decidedUnder(client, {
+    grants: grantsFrom(GRANTS), last: await lastWaiting(client, sayFault), issued: { since: async () => [] }, sayFault, progressed: async () => {}, stopped: () => false, now: '2026-12-25T10:00:00.000Z',
   }));
   assert.deepEqual([pass.recorded, idsOf(await listed())], [1, [`${second}`, `${first}`]]);
   await board.start();

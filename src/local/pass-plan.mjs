@@ -4,7 +4,7 @@ import { decideRequest, isDecided, namesToDecide, whatToTake } from './forwarder
 import { isOfTheRecord } from './record-hold.mjs';
 
 /** The kinds of ask a forwarder's pass makes, each answered as `forwardingPass` says. */
-export const PASS_ASKS = Object.freeze({ owner: 'owner', list: 'list', take: 'take', progressed: 'progressed', decide: 'decide' });
+export const PASS_ASKS = Object.freeze({ owner: 'owner', list: 'list', take: 'take', progressed: 'progressed', grants: 'grants', decide: 'decide' });
 
 /**
  * The plan of one pass of the local board's forwarder, as the asks it makes of the board folder and
@@ -16,12 +16,17 @@ export const PASS_ASKS = Object.freeze({ owner: 'owner', list: 'list', take: 'ta
  * and answered as `faultedDecision` says, and one whose decision the record does not take is said
  * and answered as `notTakenDecision` says, so neither holds up a request beside it.
  *
+ * `grants` and `userIds` say only where it looks and what it leaves waiting. A decision may be a refusal,
+ * which is final, and a request may have been written since they were read, after the grants tables came to
+ * allow it. So the grants are read again once every request is taken, and those alone judge them.
+ *
  * @param {{ grants: import('../grants.mjs').Grants, userIds: Map<string, number>,
  *   record: import('../forwarder/decisions.mjs').RecordLookUp, now: string, sayFault: import('../forwarder/faults-said.mjs').SayFault }} input
  *   `record`, the record the requests are taken against, looked up as the pass goes
  * @returns {Generator<object, { taken: number, decisions: object[] }, unknown>} whose result is how
  *   many requests it took and the decisions the decision call gave. Its asks, besides
  *   `requestsTaken`'s:
+ *   - `{ ask: PASS_ASKS.grants }`: `{ grants, userIds }` as the tables give them now, asked where it took a request.
  *   - `{ ask: PASS_ASKS.decide, choices, instead }`: the decisions of `choices`, each a function from the record a
  *     decision is made in to that request's decision, all made in one transaction, with the decision
  *     `instead(index, fault)` gives written in place of one the record does not take (`decideAll`).
@@ -29,7 +34,8 @@ export const PASS_ASKS = Object.freeze({ owner: 'owner', list: 'list', take: 'ta
 export function* forwardingPass({ grants, userIds, record, now, sayFault }) {
   const entries = yield* requestsTaken({ grants, userIds, record, sayFault });
   if (entries.length === 0) return { taken: 0, decisions: [] };
-  const choiceOf = (entry) => (held) => pastFaults(() => decideRequest({ record: held, grants, userIds, entry, now }), { owner: entry.owner, sayFault, otherwise: (fault) => faultedDecision(entry, fault) });
+  const judgedBy = yield { ask: PASS_ASKS.grants };
+  const choiceOf = (entry) => (held) => pastFaults(() => decideRequest({ record: held, ...judgedBy, entry, now }),{ owner: entry.owner, sayFault, otherwise: (fault) => faultedDecision(entry, fault) });
   const failedInstead = (index, fault) => {
     sayFault(`a request of ${entries[index].owner}`, fault);
     return notTakenDecision(entries[index]);

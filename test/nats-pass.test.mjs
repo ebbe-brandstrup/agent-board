@@ -3,17 +3,19 @@ import assert from 'node:assert/strict';
 import { sayingOnce } from '../src/forwarder/faults-said.mjs';
 import { settledRetirements } from '../src/forwarder/returning.mjs';
 import { awaitedMessages } from '../src/forwarder/undeliverable-pass.mjs';
-import { grantsFrom } from '../src/grants.mjs';
+import { grantsFrom, mayPost } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { forwardOnce } from '../src/nats/forwarding.mjs';
 import { BUCKETS, STREAM } from '../src/nats/layout.mjs';
+import { PASS_ASKS, forwardingPass } from '../src/nats/pass-plan.mjs';
 import { passInSteps, sideBySide } from '../src/nats/pass-steps.mjs';
 import { publishedKeys } from '../src/nats/published-keys.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { newFact, serialiseRecord } from '../src/records.mjs';
 import { msOfTime, timeText } from '../src/time-forms.mjs';
 import { timingOf } from '../src/timing.mjs';
+import { answeredWalk } from '../src/walk.mjs';
 import { otherWorkFirst, virtualClock } from './support/values/clock.mjs';
 
 const NOW = '2026-12-08T10:00:00.000Z';
@@ -101,6 +103,32 @@ test('a pass writes the list and the retirement its tables give on what was publ
   });
   await made();
   assert.deepEqual(puts.map(({ bucket, key, on }) => [bucket, key, on]), [['addressable', 'run.builder', 0], ['addressable', 'run.critic', 4], ['retired', 'run.critic', 4]]);
+});
+
+/**
+ * What becomes, in one pass's walk, of a post from the builder to the critic made just before the pass's ask of place
+ * `madeAt`, right after the grants tables came to allow it: `left` to the next pass where it is not among those decided.
+ */
+async function becomesOfAPostMadeAt(madeAt) {
+  let [tables, waiting, asked, became] = [grantsFrom({ members: { 'run/builder': {}, 'run/critic': {} } }), null, 0, undefined];
+  const answers = {
+    [PASS_ASKS.lastWaiting]: () => waiting,
+    [PASS_ASKS.grants]: () => tables,
+    [PASS_ASKS.decide]: ({ grants, last }) => { became = last === null ? 'left' : mayPost(grants, builder, critic) ? 'recorded' : 'refused'; },
+  };
+  const answer = (ask) => {
+    if (asked === madeAt) [tables, waiting] = [grantsFrom({ members: { 'run/builder': { address: ['run/critic'] }, 'run/critic': {} } }), { seq: 1 }];
+    asked += 1;
+    return answers[ask.ask]?.(ask);
+  };
+  await answeredWalk(forwardingPass(), Object.fromEntries(Object.values(PASS_ASKS).map((kind) => [kind, answer])), 'a pass');
+  return became;
+}
+
+test('A9 a post the grants tables came to allow just before it was made is recorded or left to the next pass, whenever in a pass that was, and never refused', async () => {
+  const became = [];
+  for (let madeAt = 0; madeAt < Object.keys(PASS_ASKS).length; madeAt += 1) became.push(await becomesOfAPostMadeAt(madeAt));
+  assert.deepEqual([...new Set(became)], ['recorded', 'left'], JSON.stringify(became));
 });
 
 /** Steps of one pass whose progress reports throw `failure`, where it is given, and what each step that ran did. */

@@ -106,7 +106,9 @@ export function awaitedMessages({ posted: toldOf, isPartWay }) {
  * @param {UndeliverableStore} store
  * @param {ReturnType<typeof awaitedMessages>} awaited the messages the run follows
  * @param {object} pass
- * @param {import('../grants.mjs').Grants} pass.grants
+ * @param {() => Promise<import('../grants.mjs').Grants>} pass.grantsNow reads the grants tables, asked only once
+ *   messages are found due, so a message posted since the tables came to define its recipient is never
+ *   judged by tables that do not define it
  * @param {import('../timing.mjs').Timing} pass.timing its clock gives the pass's time and
  *   `leases.undeliverable` the bound
  * @param {import('../harness-process.mjs').Host} pass.here
@@ -117,10 +119,11 @@ export function awaitedMessages({ posted: toldOf, isPartWay }) {
  * @returns {Promise<number>} how many facts it wrote
  * @throws what the store raised, and what `progressed` throws
  */
-export async function undeliverableDecided(store, awaited, { grants, timing, here, sayFault, progressed }) {
+export async function undeliverableDecided(store, awaited, { grantsNow, timing, here, sayFault, progressed }) {
   const [now, bound] = [timing.clock.now(), timing.leases.undeliverable];
   const messages = await awaited.due(store, { now, bound, sayFault, progressed });
-  const observed = await observedRecipients(store, messages, { grants, here, sayFault, progressed });
+  if (messages.length === 0) return 0;
+  const observed = await observedRecipients(store, messages, { grants: await grantsNow(), here, sayFault, progressed });
   const facts = undeliverableFacts({ messages, observedOf: (member) => observed.get(member.toString()), now, bound });
   const byId = new Map(messages.map((message) => [followedKey(message), message]));
   const decided = facts.map((fact) => ({ fact, message: byId.get(followedKey({ id: fact.about })) }));

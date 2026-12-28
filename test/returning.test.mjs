@@ -19,16 +19,18 @@ const CRITIC_RETIRED = grantsRetiring({ [critic]: lead });
 const NONE_RETIRED = grantsRetiring({});
 
 /**
- * One pass's walk, its asks answered from values: `unread`, the messages the look answers, and
+ * One pass's walk, its asks answered from values: `unread`, the messages the look answers;
+ * `rewritten`, the grants the tables give from that look on, the same as `grants` where not given; and
  * `written`, what the append answers. Gives the walk's result and each ask as text.
  */
-async function onePass({ grants, settled = settledRetirements(), unread = [], written = () => unread.length, ...bound }) {
+async function onePass({ grants, rewritten = grants, settled = settledRetirements(), unread = [], written = () => unread.length, ...bound }) {
   const asks = [];
   const result = await answeredWalk(returningPass({ grants, settled, now: NOW, ...bound }), {
     [RETURN_ASKS.unread]: ({ members, most }) => {
       asks.push(`unread of ${members.join(', ')}${most === Infinity ? '' : `, ${most} at most`}`);
       return unread;
     },
+    [RETURN_ASKS.grants]: () => rewritten,
     [RETURN_ASKS.append]: ({ decided }) => {
       asks.push(...decided.map(({ fact: { fact, about, by, successor, at }, message }) => `${fact} ${about} by ${by} to ${successor} at ${at}, of ${message.id}`));
       return written();
@@ -123,4 +125,19 @@ test('asking which retirements to look at changes nothing, whichever are asked a
   settled.settle({ member: critic, successor: lead });
   assert.deepEqual(settled.toLookAt([]), []);
   assert.deepEqual(settled.toLookAt([{ member: critic, successor: lead }]), []);
+});
+
+test('an unread message is returned by the grants tables as they stand once it is found unread: to the successor they name then, and not at all where its member is no longer retired', async () => {
+  const unread = [{ id: P1, to: critic }, { id: P2, to: builder }];
+  const settled = settledRetirements();
+  const { asks } = await onePass({ grants: BOTH_RETIRED, rewritten: grantsRetiring({ [builder]: lead }), settled, unread });
+  assert.deepEqual(asks.slice(1), [`returned ${P2} by run/builder to run/lead at ${NOW}, of ${P2}`]);
+  const lookedAt = (successors) => settled.toLookAt([...grantsRetiring(successors).retired].map(([member, successor]) => ({ member: MemberId.parse(member), successor }))).map(({ member }) => `${member}`);
+  assert.deepEqual(lookedAt({ [critic]: lead, [builder]: lead }), ['run/critic'], 'only the retirement its messages were returned by is settled');
+});
+
+test('a member no longer retired once its unread messages are found is not left part-way returned', async () => {
+  const settled = settledRetirements();
+  await onePass({ grants: BOTH_RETIRED, rewritten: grantsRetiring({ [builder]: lead }), settled, unread: [{ id: P1, to: critic }, { id: P2, to: builder }], most: 2 });
+  assert.deepEqual([critic, builder].map(settled.isPartWay), [false, true]);
 });

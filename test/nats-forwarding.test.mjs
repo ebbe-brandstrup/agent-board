@@ -6,7 +6,7 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { forwarderRecord, serialiseForwarderRecord } from '../src/forwarder/liveness.mjs';
 import { sayingOnce } from '../src/forwarder/faults-said.mjs';
-import { decidedUnder, hasForwarder } from '../src/nats/forwarding.mjs';
+import { decidedUnder as decidedUpTo, hasForwarder, lastWaiting } from '../src/nats/forwarding.mjs';
 import { issuedMembers } from '../src/nats/issued-members.mjs';
 import { askedAgain, NeverAnswered } from '../src/nats/asking-again.mjs';
 import { REQUEST_NAME_HEADER, REQUESTS } from '../src/nats/layout.mjs';
@@ -24,6 +24,9 @@ const grants = grantsFrom({ members: { 'run/builder': { address: ['run/critic'] 
 const noneIssued = { since: async () => [] };
 const sayFault = (at, error) => { throw error; };
 const NOW = '2026-12-08T10:00:00.000Z';
+
+/** The requests that wait as it is called, decided as a pass decides them: the newest looked for, then each up to it. */
+const decidedUnder = async (client, pass) => decidedUpTo(client, { ...pass, last: await lastWaiting(client, pass.sayFault) });
 
 /**
  * A post request in one of `owner`'s slots, the builder's by default, to the other of the two, as the stream
