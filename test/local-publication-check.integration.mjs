@@ -1,6 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { rm, symlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { checkNext, publish } from '../src/local/publication.mjs';
 import { readViews } from '../src/local/view-reads.mjs';
 import { ALL_OF_IT, criticsFirstPage, criticsHead, DatabaseSync, FIRST, firstsPostLink, SECOND, THIRD, boardWithOnePost, builder, critic, garbled, namesIn, publicationStamp, postOf, readByAMember, versionFileOf } from './support/places/local/published-board.mjs';
@@ -14,6 +15,7 @@ for (const { view, damage } of [
   { view: 'commit file lost', damage: (folder) => rm(folder.views.commit(1)) },
   { view: 'commit file damaged', damage: (folder) => writeFile(folder.views.commit(1), 'garbage') },
   { view: 'post link lost', damage: (folder) => rm(firstsPostLink(folder)) },
+  { view: 'fact link lost', damage: (folder) => rm(path.join(folder.views.links, `${FIRST}.delivered`)) },
   { view: 'post link pointing elsewhere', damage: async (folder) => {
     await rm(firstsPostLink(folder));
     await symlink('1.0.1', firstsPostLink(folder));
