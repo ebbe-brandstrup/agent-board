@@ -39,7 +39,8 @@ board with a long history that takes as many forwarder passes as it has commits,
 is quicker. Where the whole folder is removed, or a write of the forwarder's fails as part of it goes, the forwarder makes
 every view again in a folder of its own, `.views-being-made-` and a random name, and then puts it in place whole. Until
 then commands that read the board are refused `bad-record`, `listen` and `post` wait, and a `listen` with a short
-`--timeout` answers `none`. That takes longer the longer the board's history is: 500 commits took 25 to 60 seconds on a
+`--timeout` answers `none`. A session's receiver, started before or meanwhile, waits too, and hands the session its
+messages once the views are in place. That takes longer the longer the board's history is: 500 commits took 25 to 60 seconds on a
 Mac, so a board of thousands of commits takes minutes. A commit is one round of the forwarder that recorded something.
 
 If `rm -rf` of the folder says "Directory not empty", the forwarder was writing there: run it again, so the views are

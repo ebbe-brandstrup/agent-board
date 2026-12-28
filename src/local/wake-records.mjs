@@ -5,7 +5,7 @@ import { EMPTY_WAKE_RECORD, handedIds, parseWakeRecord, serialiseWakeRecord } fr
 import { ownRecords } from './own-records.mjs';
 import { readOwnedRecord } from './owned-record.mjs';
 import { stateFolderRefusal } from './state-folder.mjs';
-import { readViews } from './view-reads.mjs';
+import { readViews, unlessTheViewsCannotBeRead } from './view-reads.mjs';
 
 /** Each member's wake record on the local board (`wake-record.mjs`), kept in its state folder as `own-records.mjs` says. */
 const WAKE_RECORDS = ownRecords({ place: 'wakes', what: 'wake record', empty: EMPTY_WAKE_RECORD, parse: parseWakeRecord, serialise: serialiseWakeRecord });
@@ -17,14 +17,17 @@ export const readWakeRecord = WAKE_RECORDS.read;
 export const commitWakeRecord = WAKE_RECORDS.commit;
 
 /**
- * Changes the member's wake record and commits it whole, as `change` of `ownRecords` does.
+ * Changes the member's wake record and commits it whole, as `change` of `ownRecords` does. It waits on
+ * no view: while the views cannot be read, as where the forwarder is making them again, the record keeps
+ * the ids of messages that are no longer unread until a later change drops them. A run is given only
+ * messages the views show unread, so an id kept hands nothing over and holds nothing back.
  *
  * @param {(record: object, noLongerUnread: Set<string>) => object | undefined} change the record changed, given
- *   the ids it holds the views show no longer unread; undefined refuses the change
+ *   the ids it holds the views show no longer unread, none where they cannot be read; undefined refuses the change
  * @returns {Promise<boolean>} whether the record is as the change makes it
  */
 export async function changeWakeRecord(folder, member, change, timing) {
-  const changed = await WAKE_RECORDS.change(folder, member, async (record) => change(record, await noLongerUnreadAmong(folder, member, handedIds(record))), timing);
+  const changed = await WAKE_RECORDS.change(folder, member, async (record) => change(record, await unlessTheViewsCannotBeRead(() => noLongerUnreadAmong(folder, member, handedIds(record)), new Set())), timing);
   return changed !== undefined;
 }
 
