@@ -63,6 +63,20 @@ test("a member's wait whose connection is reset settles as no-board, as does one
   assert.equal((await port.take(critic, {})).message.id.toString(), posted.value.id);
 });
 
+test('a post whose connection is reset as it writes its request, and again as it connects anew, is answered with its id and delivered once', async (t) => {
+  const board = await newNatsBoard({ account: await natsServer.account() });
+  t.after(() => board.close());
+  await board.grant(GRANTS);
+  await board.start();
+  const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
+  const proxy = await cuttingProxy(board.server.url, { prefix: 'req.', limit: 1, resets: 1 });
+  t.after(() => proxy.close());
+  const port = await portThrough(t, proxy, board.envOf(MEMBERS.builder));
+  const { id, thread } = await port.post({ from: builder, to: critic, text: 'reset as it is written' });
+  assert.deepEqual([proxy.cuts(), proxy.connectsReset(), String(thread)], [1, 1, String(id)]);
+  assert.deepEqual((await port.posts(builder, builder)).map((sent) => sent.id.toString()), [String(id)]);
+});
+
 /** A credential of the account whose JWT is within 1 KiB of the longest the issuer mints, for a user that may publish to as many subjects as that takes. */
 async function longestCredential({ account, signingSeed }) {
   const NEAR = 1024;

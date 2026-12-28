@@ -70,8 +70,11 @@ test('views being published again, whose folder is taken away between two commit
   const { folder, record } = await boardToPublishAgain();
   try {
     let commitFiles = 0;
-    const isTheSecondCommits = ({ synced }) => synced !== undefined && path.basename(synced) === 'commits' && (commitFiles += 1) === 2;
-    const { acted, options } = actingOnce(() => everyViewsFolderRemoved(folder), isTheSecondCommits);
+    const onceTheSecondCommitsFileIsWritten = ({ synced, reports }) => {
+      if (synced !== undefined && path.basename(synced) === 'commits') commitFiles += 1;
+      return reports !== undefined && commitFiles === 2;
+    };
+    const { acted, options } = actingOnce(() => everyViewsFolderRemoved(folder), onceTheSecondCommitsFileIsWritten);
     assert.equal((await publish(folder, record, options)).commit, 3);
     assert.equal(acted(), true);
     assert.deepEqual((await readByAMember(folder)).received, ALL_THREE);

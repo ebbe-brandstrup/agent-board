@@ -154,6 +154,9 @@ the issuer mints connects to a server set up as the board asks, in `nats-connect
 gives none longer than the line of a server set to a shorter one, while it gives a shorter credential there, in
 `nats-doors.integration.mjs`.
 
+**A post whose connection is reset as it writes its request** is a real-system case, in
+`nats-connection.integration.mjs`: only a real socket shows how the client library fails a write under way.
+
 **What a NATS server refuses a member's credential** is a real-system case for each kind of access, in
 `nats-server-permissions.integration.mjs`: only the server shows that it keeps the permissions a credential carries.
 

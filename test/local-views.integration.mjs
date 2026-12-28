@@ -33,6 +33,9 @@ describe("the local board's published views, which members read in place of the 
   const views = () => path.join(board.folder, 'views');
 
   test('views a killed forwarder was making, or had set aside, are removed by the next one to run', async (t) => {
+    await board.start();
+    await post('published before');
+    await board.stop();
     const left = ['.views-being-made-0123', '.views-set-aside-0123'];
     for (const name of left) {
       await mkdir(path.join(board.folder, name, 'commits'), { recursive: true });
