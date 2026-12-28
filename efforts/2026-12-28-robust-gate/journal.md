@@ -156,3 +156,14 @@ Three findings, all sent back:
 - **A listen answers "none"** on a NATS server that fell silent after its first look.
 
 What they share: a bound meant for one wait was laid over the work beside it, or an answer said more than the last look showed.
+
+## 2026-12-28: agy's conversations, and the review of the views
+
+- **agy redesign merged.** Of one process's conversations, the one last prompted serves the member once its receiver runs; until then, or
+  once it has left, another whose receiver runs serves, and the rest stand by without ending. A unit case walks every order of up to
+  three of fifteen steps. The deaf cases that the review found are read and answered on real agy.
+- **Waits that remain,** stated in the README: 30 s after a dismissed `/btw` or a deleted conversation, and about 10.5 min after Escape in a
+  turn that a message began. A fresh review of the redesign is under way.
+- **The views' swap holds,** also with a forwarder stopped part way and replaced. Three gaps beside it, all older than this effort, are
+  sent back: `board thread` can deny a thread while the views are set aside, a receiver started during a rebuild ends instead of waiting,
+  and a publication that fails on a full disk keeps the space it took.
