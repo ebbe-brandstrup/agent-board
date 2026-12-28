@@ -311,7 +311,7 @@ const TAKEN_AWAY_CODES = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'EEXIST', 'ENOT
 
 /**
  * What a failure met while the forwarder writes the views comes to. A view lost under the write, as
- * where the views folder or any part of it is removed by hand, is a view lost like any other: the
+ * where a folder the views are written in is removed by hand, or any part of it, is a view lost like any other: the
  * record still holds it, so every view is set aside and published again from the first commit. Views
  * something keeps taking away are refused in the end, as a record's place is that nothing lands in
  * (`MAX_COMMIT_TRIES` in `owned-record.mjs`). Any other failure is the work's own, such as a full
@@ -319,12 +319,12 @@ const TAKEN_AWAY_CODES = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'EEXIST', 'ENOT
  * aside would take from members what they can still read.
  *
  * @param {unknown} error what the write failed with
- * @param {{ root: string, tries: number, most: number }} met the views folder; how many times in a
+ * @param {{ roots: string[], tries: number, most: number }} met the folders the views are written in; how many times in a
  *   row, this one included, the views were lost under the write; and the most times they may be
  * @returns {'publish-again' | 'kept-away' | 'not-a-loss'}
  */
-export function failedWriteComesTo(error, { root, tries, most }) {
-  if (!(error instanceof ViewNotRead || isOfAPlaceTakenAway(error, root))) return 'not-a-loss';
+export function failedWriteComesTo(error, { roots, tries, most }) {
+  if (!(error instanceof ViewNotRead || roots.some((root) => isOfAPlaceTakenAway(error, root)))) return 'not-a-loss';
   return tries < most ? 'publish-again' : 'kept-away';
 }
 

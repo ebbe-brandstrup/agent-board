@@ -1,6 +1,6 @@
 import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { LAPSES_ONLY_WHEN_TOLD } from './support/places/case-boards.mjs';
@@ -31,6 +31,17 @@ describe("the local board's published views, which members read in place of the 
 
   const post = (text) => board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text]);
   const views = () => path.join(board.folder, 'views');
+
+  test('views a killed forwarder was making, or had set aside, are removed by the next one to run', async (t) => {
+    const left = ['.views-being-made-0123', '.views-set-aside-0123'];
+    for (const name of left) {
+      await mkdir(path.join(board.folder, name, 'commits'), { recursive: true });
+      await writeFile(path.join(board.folder, name, 'commits', '1'), 'half a history');
+    }
+    await board.start();
+    await eventually(t.signal, async () => (await readdir(board.folder)).filter((name) => left.includes(name)), (names) => names.length === 0, 'neither folder is there any more');
+    assert.equal(typeof (await post('on a board that goes on')).value.thread, 'string');
+  });
 
   test('a member paused while it reads holds back no delivery', async (t) => {
     await board.start();

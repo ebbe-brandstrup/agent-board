@@ -155,10 +155,41 @@ export function writerInOwnFolders(own, { syncFolder: sync = syncFolder } = {}) 
  */
 export function writerInBoard(root, staging, { syncFolder: sync = syncFolder, makesNoBoard = false } = {}) {
   const make = async (folder) => {
-    if (makesNoBoard && !(await isPresent(root))) throw new BoardRefusal('no-board', `the board folder ${root} is not there, as where it was removed, so nothing is written in it`);
+    if (makesNoBoard) await requireBoardThere(root);
     await makeBoardFolder(root, folder, { sync });
   };
   return new RecordWriter(ALLOWED, staging, make, sync);
+}
+
+/**
+ * The board owner's writer of a folder that is made whole, under a name of its own, before it takes
+ * its place. It makes each folder in it once: one it has made that is not there any more has been
+ * taken away with what was written in it, so it is not made again, and the write fails.
+ *
+ * @param {string} root the board folder, which it never makes
+ * @param {string} made the folder being made, which is no member's own
+ * @param {{ staging: string, syncFolder?: (folder: string) => Promise<void> }} options
+ * @returns {RecordWriter} whose `makeFolder` rejects with `ENOENT` for a folder it made that was
+ *   taken away, and refuses `no-board` where the board folder is not there
+ */
+export function writerMakingAFolder(root, made, { staging, syncFolder: sync = syncFolder }) {
+  const madeAlready = new Set();
+  const make = async (folder) => {
+    if (madeAlready.has(folder)) {
+      await stat(folder);
+      return;
+    }
+    if (folder === made) await requireBoardThere(root);
+    else await make(path.dirname(folder));
+    await madeOneFolder(folder, modeOf(partsInside(root, folder)));
+    await sync(path.dirname(folder));
+    madeAlready.add(folder);
+  };
+  return new RecordWriter(ALLOWED, staging, make, sync);
+}
+
+async function requireBoardThere(root) {
+  if (!(await isPresent(root))) throw new BoardRefusal('no-board', `the board folder ${root} is not there, as where it was removed, so nothing is written in it`);
 }
 
 /**

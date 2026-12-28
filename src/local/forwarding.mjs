@@ -18,7 +18,7 @@ import { readOutbox } from './outbox.mjs';
 import { RecordUnavailable } from './record-hold.mjs';
 import { failureAsTold } from './forwarder-starting.mjs';
 import { openRecordForWriting } from './record-store.mjs';
-import { checkNext, publish, recordMadeWhereThereIsNone } from './publication.mjs';
+import { checkNext, publish, recordMadeWhereThereIsNone, viewsLeftByOthersRemoved } from './publication.mjs';
 import { MAX_REQUEST_BYTES } from '../forwarder/requests.mjs';
 import { holderDecision, leaseSlice, stillCarried } from '../forwarder/liveness.mjs';
 import { THIS_HOST } from '../harness-process.mjs';
@@ -289,6 +289,8 @@ async function forwardOnce(folder, run, { progressed, stopped }) {
   try {
     const taken = await decideRequests(folder, run, { lookedBy, tablesNow }, pass, progressed);
     await progressed();
+    if (!run.leftRemoved) await viewsLeftByOthersRemoved(folder, record, { progressed });
+    run.leftRemoved = true;
     await publish(folder, record, { now: run.clock.now, progressed });
     const outcomes = localUndeliverableStore({ folder, record, sayFault });
     const appendsOutcomes = [

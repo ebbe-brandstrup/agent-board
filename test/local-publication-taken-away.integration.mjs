@@ -1,10 +1,11 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { rm, writeFile } from 'node:fs/promises';
+import { readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { syncFolder } from '../src/local/files.mjs';
 import { checkNext, publish } from '../src/local/publication.mjs';
-import { ALL_OF_IT, boardWithOnePost, CRITICS_POSTS, isThere, postOf, publicationStamp, readByAMember, SECOND } from './support/places/local/published-board.mjs';
+import { readViews } from '../src/local/view-reads.mjs';
+import { ALL_OF_IT, boardWithOnePost, critic, CRITICS_POSTS, isThere, postOf, publicationStamp, readByAMember, SECOND, THIRD } from './support/places/local/published-board.mjs';
 
 /*
  * The local publication, against a real record and real folders: views another process takes away while a
@@ -37,6 +38,67 @@ function actingOnce(act, isTheMoment) {
 }
 
 const removed = (folder) => rm(folder.views.root, { recursive: true });
+
+/** Removes every folder of the board's views, wherever they are made or kept. */
+async function everyViewsFolderRemoved(folder) {
+  for (const name of await readdir(folder.root)) if (/^\.?views/.test(name)) await rm(path.join(folder.root, name), { recursive: true, force: true });
+}
+
+/** A board of three posts to the critic, one a commit, published, whose mark is then lost, so the next publication is from the first commit. */
+async function boardToPublishAgain() {
+  const { folder, record } = await boardWithOnePost();
+  for (const [id, text] of [[SECOND, 'later'], [THIRD, 'last']]) await record.decide(() => postOf(id, text));
+  await publish(folder, record, { now: publicationStamp });
+  await rm(folder.views.mark, { recursive: true });
+  return { folder, record };
+}
+const ALL_THREE = ['published', 'later', 'last'];
+
+test('views published again from the first commit are in their place whole or not at all, at every step', async () => {
+  const { folder, record } = await boardToPublishAgain();
+  try {
+    const seen = new Set();
+    const looked = async () => seen.add(await isThere(folder.views.root) ? JSON.stringify((await readByAMember(folder)).received) : 'none there');
+    await publish(folder, record, { now: publicationStamp, progressed: looked });
+    assert.deepEqual([...seen], ['none there', JSON.stringify(ALL_THREE)]);
+  } finally {
+    record.close();
+  }
+});
+
+test('views being published again, whose folder is taken away between two commits, are published from the first again, rather than put in place without what was taken', async () => {
+  const { folder, record } = await boardToPublishAgain();
+  try {
+    let commitFiles = 0;
+    const isTheSecondCommits = ({ synced }) => synced !== undefined && path.basename(synced) === 'commits' && (commitFiles += 1) === 2;
+    const { acted, options } = actingOnce(() => everyViewsFolderRemoved(folder), isTheSecondCommits);
+    assert.equal((await publish(folder, record, options)).commit, 3);
+    assert.equal(acted(), true);
+    assert.deepEqual((await readByAMember(folder)).received, ALL_THREE);
+  } finally {
+    record.close();
+  }
+});
+
+test('a read under way as the views are set aside and others take their place is answered from the ones in place, not from what it missed between', async () => {
+  const { folder, record } = await boardWithOnePost();
+  try {
+    await publish(folder, record, { now: publicationStamp });
+    let reads = 0;
+    const answered = await readViews(folder, async (views) => {
+      reads += 1;
+      if (reads > 1) return (await views.head(critic)).unread;
+      let missed;
+      await rm(folder.views.mark, { recursive: true });
+      await publish(folder, record, { now: publicationStamp, progressed: async () => { missed ??= (await views.head(critic)).unread; } });
+      assert.deepEqual(missed, [], 'the read finds nothing while no views are in place');
+      return missed;
+    });
+    assert.deepEqual([reads, answered], [2, ALL_OF_IT.unread]);
+  } finally {
+    record.close();
+  }
+});
 
 for (const [moment, isTheMoment] of Object.entries({
   'as the folder its commit file goes in is made': (folder) => ({ synced }) => synced === folder.views.root,
@@ -104,10 +166,10 @@ test('a file in the place of a folder of the views, which no view can be written
   }
 });
 
-test('views taken away at every step are refused bad-record after a bounded number of tries, saying so, rather than written for ever; and the publication after they are left alone is whole', async () => {
+test('views taken away at every step, the ones being made too, are refused bad-record after a bounded number of tries, saying so, rather than written for ever; and the publication after they are left alone is whole', async () => {
   const { folder, record } = await boardWithOnePost();
   try {
-    const takingAway = () => rm(folder.views.root, { recursive: true, force: true });
+    const takingAway = () => everyViewsFolderRemoved(folder);
     await assert.rejects(publish(folder, record, { now: publicationStamp, progressed: takingAway }), ({ code, message }) => code === 'bad-record' && message.includes(folder.views.root) && /taken away/.test(message));
     await publish(folder, record, { now: publicationStamp });
     assert.deepEqual(await readByAMember(folder), ALL_OF_IT);

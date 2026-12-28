@@ -4,6 +4,7 @@ import { mkdir, opendir, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { ownFoldersOf } from '../src/local/board-folders.mjs';
+import { clearStaleTemporaries } from '../src/local/files.mjs';
 import { MAX_OUTBOX_ENTRIES, MAX_SERVED_OUTBOX_ENTRIES, readOutbox, writeIntoOutbox } from '../src/local/outbox.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { virtualClock } from './support/values/clock.mjs';
@@ -109,6 +110,26 @@ test("an outbox past the forwarder's bound is read no further than one entry pas
   };
   assert.deepEqual(await readOutbox(outbox, { openFolder }), { names: [], overfull: true });
   assert.ok(reads <= MAX_SERVED_OUTBOX_ENTRIES + 1, `${reads} entries read`);
+});
+
+test("a request whose temporary file is swept as stale before it is renamed is written again, under a new one, and lands once", async () => {
+  const { own, outbox } = await boardsOutbox();
+  const clock = virtualClock();
+  const STALE_AFTER_MS = 1000;
+  let swept = false;
+  const openFolder = async (folder) => {
+    if (!swept) {
+      swept = true;
+      clock.advance(STALE_AFTER_MS + 1);
+      await clearStaleTemporaries([outbox], clock.now(), STALE_AFTER_MS);
+      assert.deepEqual(await readdir(outbox), [], 'the temporary is gone before the rename');
+    }
+    return opendir(folder);
+  };
+  await writeIntoOutbox(own, { name: 'slow.json', text: '{"name":"slow.json"}' }, { now: clock.now, openFolder });
+  assert.equal(swept, true);
+  assert.deepEqual(await readdir(outbox), ['slow.json']);
+  assert.equal(await readFile(path.join(outbox, 'slow.json'), 'utf8'), '{"name":"slow.json"}');
 });
 
 test('a request written under a name the outbox already holds leaves the request there as it is, and answers its text', async () => {

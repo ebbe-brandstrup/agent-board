@@ -1,10 +1,10 @@
 import { constants } from 'node:fs';
-import { open, readdir, readlink } from 'node:fs/promises';
+import { open, readdir, readlink, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { BoardId } from '../ids.mjs';
 import { parseThread } from '../thread-listing.mjs';
 import { isStandIn, unreadableMessage } from '../unreadable.mjs';
-import { holdsBytes, regularTextIfPresent } from './files.mjs';
+import { holdsBytes, isUnreadable, regularTextIfPresent } from './files.mjs';
 import { readWholeOwnedRecord } from './owned-record.mjs';
 import { entriesAt, hasEntryOnlyPast, placedPosts } from './thread-views.mjs';
 import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from './view-answers.mjs';
@@ -38,6 +38,11 @@ class ViewRemoved extends Error {}
  * again only as often as the forwarder publishes for that member while it reads, and is not bounded
  * by a count it could run out of.
  *
+ * It runs again too where the views folder is not the one it began in, as where the forwarder set the
+ * views aside or put others in their place: such a read can miss a view in the one and find nothing
+ * where the other is not there yet. So an answer is of one views folder, which the forwarder put in
+ * place whole (`publication.mjs`): what it finds missing was taken out by something else, or was never there.
+ *
  * @template T
  * @param {object} folder
  * @param {(views: ViewsAtMark) => Promise<T>} read which only reads
@@ -50,11 +55,25 @@ class ViewRemoved extends Error {}
  */
 export async function readViews(folder, read, { afterListing = async () => {} } = {}) {
   for (;;) {
+    const began = await folderThere(folder.views.root);
+    const isWhereItBegan = async () => (await folderThere(folder.views.root)) === began;
     try {
-      return await read(viewsAt(folder, await readMark(folder), afterListing));
+      const answer = await read(viewsAt(folder, await readMark(folder), afterListing));
+      if (await isWhereItBegan()) return answer;
     } catch (error) {
-      if (!(error instanceof ViewRemoved)) throw error;
+      if (!(error instanceof ViewRemoved) && !(error instanceof ViewNotRead && !(await isWhereItBegan()))) throw error;
     }
+  }
+}
+
+/** Which folder is at `place`, told from any other that comes to be there: when it was made too, as a file system may give a new folder the number of one removed. Undefined where none is there, or none this process may look at, which the read itself refuses. */
+async function folderThere(place) {
+  try {
+    const { dev, ino, birthtimeNs } = await stat(place, { bigint: true });
+    return `${dev} ${ino} ${birthtimeNs}`;
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(error?.code) || isUnreadable(error)) return undefined;
+    throw error;
   }
 }
 

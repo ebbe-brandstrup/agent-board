@@ -38,7 +38,6 @@ const STATE = '.state';
 export function boardFolder(root) {
   const memberFolder = (member, ...names) => path.join(root, 'members', ...member.toPath(), ...names);
   const views = path.join(root, 'views');
-  const memberViews = (member, ...names) => path.join(views, 'members', ...member.toPath(), ...names);
   const record = path.join(root, 'record.sqlite');
   const forwarderLease = path.join(root, 'forwarders', 'lease');
   const members = path.join(root, 'members');
@@ -56,18 +55,24 @@ export function boardFolder(root) {
     memberRecord: (member) => memberFolder(member, STATE, 'member'),
     wakes: (member) => memberFolder(member, STATE, 'wakes'),
     turn: (member) => memberFolder(member, STATE, 'turn'),
-    views: Object.freeze({
-      root: views,
-      staging: path.join(views, '.staging'),
-      mark: path.join(views, 'published'),
-      commit: (number) => path.join(views, 'commits', String(number)),
-      links: path.join(views, 'messages'),
-      thread: (id) => path.join(views, 'threads', id.toString()),
-      heads: (member) => memberViews(member, '.heads'),
-      threads: (member) => memberViews(member, '.threads'),
-      refusal: (member, request) => memberViews(member, '.refusals', request),
-      source: ({ records, of, member }) => memberViews(member, `.${records}-${of}`),
-    }),
+    views: viewsFolder(views),
+  });
+}
+
+/** Where each view lives inside a views folder, `views`: the board's own, or one being made to take its place (`publication.mjs`). */
+export function viewsFolder(views) {
+  const memberViews = (member, ...names) => path.join(views, 'members', ...member.toPath(), ...names);
+  return Object.freeze({
+    root: views,
+    staging: path.join(views, '.staging'),
+    mark: path.join(views, 'published'),
+    commit: (number) => path.join(views, 'commits', String(number)),
+    links: path.join(views, 'messages'),
+    thread: (id) => path.join(views, 'threads', id.toString()),
+    heads: (member) => memberViews(member, '.heads'),
+    threads: (member) => memberViews(member, '.threads'),
+    refusal: (member, request) => memberViews(member, '.refusals', request),
+    source: ({ records, of, member }) => memberViews(member, `.${records}-${of}`),
   });
 }
 

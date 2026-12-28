@@ -2,8 +2,9 @@ import { randomBytes } from 'node:crypto';
 import { readdir, readlink, rename, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { BoardRefusal } from '../refusal.mjs';
-import { writerInBoard } from './board-folders.mjs';
-import { regularTextIfPresent, temporaryNameFor } from './files.mjs';
+import { viewsFolder } from './board-folder.mjs';
+import { writerInBoard, writerMakingAFolder } from './board-folders.mjs';
+import { regularTextIfPresent, syncFolder, temporaryNameFor } from './files.mjs';
 import { commitOwnedRecord, MAX_COMMIT_TRIES, readOwnedRecord, writeOnce, writeOver } from './owned-record.mjs';
 import { makeRecordWhereThereIsNone } from './record-store.mjs';
 import { entriesReplaced } from './thread-views.mjs';
@@ -37,6 +38,10 @@ import { badView, failedWriteComesTo, headsBefore, isReplacedBy, linkName, nextT
  * folder. That is a view lost, not a fault that ends the forwarder: under the same hold every view is
  * set aside and published again from the record's first commit, as where the mark is lost
  * (`publishedAgainWhereLost`).
+ *
+ * Views published from the first commit are made in a folder under a name no reader looks for, mark
+ * and all, and then take the views' name in one rename (`publishedFromTheFirst`). So what a member
+ * reads under that name was put there whole: a view missing from it was taken out afterwards.
  */
 
 /**
@@ -53,8 +58,8 @@ import { badView, failedWriteComesTo, headsBefore, isReplacedBy, linkName, nextT
  * views are trusted only under a mark that does. Under any other mark (one of another record, as where
  * an older copy of the record is put back under the views; a lost mark; a damaged one) nothing is
  * trusted: every view is set aside and the record is published again from its first commit, and the
- * mark is written once, at the last commit, after every view it covers. A member's read is refused
- * while the mark is missing. A member reads the views as they are until a forwarder's first pass sees
+ * mark is written once, at the last commit, after every view it covers, before the views take their
+ * place. A member's read is refused until they have. A member reads the views as they are until a forwarder's first pass sees
  * the mark, so between another record being put in place and that pass it can read the views of the
  * one before (`TECH_DEBT.md`).
  *
@@ -80,40 +85,90 @@ export async function publish(folder, record, options) {
 }
 
 async function publishedWhileHeld(folder, record, options) {
-  const views = viewsOf(folder, record, options);
-  return publishedAgainWhereLost(folder, () => publishedFromTheMark(folder, record, views), () => publishedFromTheFirst(record, views));
+  return publishedAgainWhereLost(folder, (being) => publishedFromTheMark(folder, record, being, options), (being) => publishedFromTheFirst(folder, record, being, options));
 }
 
-async function publishedFromTheMark(folder, record, views) {
+async function publishedFromTheMark(folder, record, being, options) {
   const mark = await markAsWritten(folder);
-  if (mark === undefined || !describesTheRecord(mark, record.commitToken)) return publishedFromTheFirst(record, views);
+  if (mark === undefined || !describesTheRecord(mark, record.commitToken)) return publishedFromTheFirst(folder, record, being, options);
+  const views = viewsOf(folder, record, options);
   const last = record.commitNumber();
   for (let commit = mark.commit + 1; commit <= last; commit += 1) await views.commitPublished(commit);
   return markOf(record, Math.max(mark.commit, last));
 }
 
-async function publishedFromTheFirst(record, views) {
+/**
+ * Publishes every commit in the views folder `being`, which takes the views' place in one rename once
+ * its mark is written. The views there are set aside before, as they are lost in part, or another
+ * record's, or without a mark, and a member is refused rather than answered from them. One rename
+ * takes a name nothing holds, so whatever came to the views' place meanwhile is set aside first.
+ */
+async function publishedFromTheFirst(folder, record, being, { now, progressed = async () => {}, syncFolder: sync = syncFolder }) {
   const last = record.commitNumber();
-  await views.setAside();
+  await setAside(folder);
+  await progressed();
+  await viewsLeftRemoved(folder, progressed);
+  const writer = writerMakingAFolder(folder.root, being.root, { staging: being.staging, syncFolder: sync });
+  const views = viewsWrittenBy(writer, { ...folder, views: being }, record, { now, progressed });
   const touched = [];
   for (let commit = 1; commit <= last; commit += 1) touched.push(...(await views.commitMadeEqual(commit, last)).touched);
   await views.markMade(last, touched);
+  await setAside(folder);
+  await rename(being.root, folder.views.root);
+  await sync(folder.root);
+  await progressed();
   return markOf(record, last);
+}
+
+/** Renames the views aside in one step, so members are refused from then on rather than reading part of them. Views are only ever derived from a record, so nothing is lost. */
+async function setAside(folder) {
+  try {
+    await rename(folder.views.root, path.join(folder.root, `${SET_ASIDE}${nameOfItsOwn()}`));
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error;
+  }
+}
+
+/**
+ * Removes every views folder the board no longer reads or never came to: those set aside, and those
+ * a forwarder ended part way was making. Only for whoever holds the record for writing, as no other
+ * process makes views then.
+ *
+ * @param {object} folder the board folder, as `boardFolder` gives it
+ * @param {() => Promise<void>} progressed called after each entry removed
+ */
+async function viewsLeftRemoved(folder, progressed) {
+  for (const name of await namesInFolder(folder.root)) if ([SET_ASIDE, BEING_MADE].some((prefix) => name.startsWith(prefix))) await removedWithProgress(path.join(folder.root, name), progressed);
+}
+
+/**
+ * Removes what `viewsLeftRemoved` does, for a forwarder that has just taken the board over from one
+ * that may have ended part way through a publication.
+ *
+ * @param {object} folder the board folder, as `boardFolder` gives it
+ * @param {import('./record-reads.mjs').RecordStore} record the record, open for writing
+ * @param {{ progressed: () => Promise<void> }} options
+ * @throws {import('./record-hold.mjs').RecordUnavailable} where another connection holds the record, nothing removed
+ */
+export async function viewsLeftByOthersRemoved(folder, record, { progressed }) {
+  await record.whileHeld(() => viewsLeftRemoved(folder, progressed));
 }
 
 /**
  * What `write` gives; or, where the views were taken away under it (`failedWriteComesTo`), what
- * `publishAgain` gives, tried again where they are taken away under it too.
+ * `publishAgain` gives, tried again where they are taken away under it too. Each is given the views
+ * folder a publication from the first commit is made in.
  *
  * @throws {BoardRefusal} `bad-record` where the views were taken away under each of `MAX_COMMIT_TRIES` writes in a row
  */
 async function publishedAgainWhereLost(folder, write, publishAgain) {
   const { root } = folder.views;
+  const being = viewsFolder(path.join(folder.root, `${BEING_MADE}${nameOfItsOwn()}`));
   for (let tries = 1; ; tries += 1) {
     try {
-      return await (tries === 1 ? write() : publishAgain());
+      return await (tries === 1 ? write(being) : publishAgain(being));
     } catch (error) {
-      const comesTo = failedWriteComesTo(error, { root, tries, most: MAX_COMMIT_TRIES });
+      const comesTo = failedWriteComesTo(error, { roots: [root, being.root], tries, most: MAX_COMMIT_TRIES });
       if (comesTo === 'not-a-loss') throw error;
       if (comesTo === 'kept-away') throw new BoardRefusal('bad-record', `the board's views in ${root} were taken away under each of ${tries} tries to write them, so something outside the board keeps removing or replacing them; the board's record still holds every message, and a forwarder publishes the views again once they are left alone. The last try failed with: ${error.message}`);
     }
@@ -175,15 +230,18 @@ async function nextCheckedWhileHeld(folder, record, previous, options) {
     await views.commitMadeEqual(commit, mark);
     return commit;
   };
-  const allPublished = async () => (await publishedFromTheFirst(record, views)).commit || undefined;
+  const allPublished = async (being) => (await publishedFromTheFirst(folder, record, being, options)).commit || undefined;
   return publishedAgainWhereLost(folder, checked, allPublished);
 }
 
 /**
  * The views of a board as the forwarder writes them, each made equal to what the record gives.
  */
-function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder }) {
-  const writer = writerInBoard(folder.root, folder.views.staging, { syncFolder, makesNoBoard: true });
+function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder: sync }) {
+  return viewsWrittenBy(writerInBoard(folder.root, folder.views.staging, { syncFolder: sync, makesNoBoard: true }), folder, record, { now, progressed });
+}
+
+function viewsWrittenBy(writer, folder, record, { now, progressed }) {
   const made = async (work) => {
     const wrote = await work();
     await progressed();
@@ -250,22 +308,6 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
     /** Writes the mark where there is none, once every view it covers is written. */
     markMade: (commit, touched) => markWritten(commit, touched, { overTheOneThere: false }),
     /**
-     * Sets every view aside: the views folder is renamed aside in one step, so members are refused
-     * from then on rather than reading part of it, and then removed, with progress reported as it
-     * goes, together with any set aside before and not yet removed. Views are only ever derived
-     * from a record, so nothing is lost.
-     */
-    setAside: async () => {
-      const aside = path.join(folder.root, `${SET_ASIDE}${randomBytes(8).toString('hex')}`);
-      try {
-        await rename(folder.views.root, aside);
-      } catch (error) {
-        if (error?.code !== 'ENOENT') throw error;
-      }
-      await progressed();
-      for (const name of await namesInFolder(folder.root)) if (name.startsWith(SET_ASIDE)) await removedWithProgress(path.join(folder.root, name), progressed);
-    },
-    /**
      * Publishes the commit after the mark. The mark is written only over the one there, which vouches
      * for the views before the commit: a mark lost meanwhile may have taken those with it.
      */
@@ -279,6 +321,9 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
 
 /** What a views folder set aside is named by, in the board folder, before the part that makes it its own. */
 const SET_ASIDE = '.views-set-aside-';
+/** What a views folder being made is named by, in the board folder, until it takes the views' place. */
+const BEING_MADE = '.views-being-made-';
+const nameOfItsOwn = () => randomBytes(8).toString('hex');
 
 /** Removes a folder and what it holds, an entry at a time, reporting progress after each. */
 async function removedWithProgress(place, progressed) {

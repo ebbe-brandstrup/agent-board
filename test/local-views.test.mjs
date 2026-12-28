@@ -218,12 +218,13 @@ test('a view whose text the forwarder did not publish is refused bad-record', ()
 
 /** A failure of the file system on `places`, as Node throws it. */
 const failedOn = (code, ...places) => Object.assign(new Error(`${code}: failed`), { code, path: places[0], dest: places[1] });
-const cameTo = (error, tries = 1) => failedWriteComesTo(error, { root: '/board/views', tries, most: 3 });
+const cameTo = (error, tries = 1) => failedWriteComesTo(error, { roots: ['/board/views', '/board/.views-being-made-1'], tries, most: 3 });
 
 test('a view taken away under a write, or found lost or damaged by it, has every view published again, whichever part of the views it was and however the file system says so', () => {
   for (const error of [
     failedOn('ENOENT', '/board/views'),
     failedOn('ENOENT', '/board/views/commits'),
+    failedOn('ENOENT', '/board/.views-being-made-1/commits'),
     failedOn('ENOENT', '/board/views/.staging/a.tmp', '/board/views/commits/1'),
     failedOn('ENOENT', '1.0.5:run/builder:run/critic', '/board/views/messages/a.post'),
     failedOn('EINVAL', '/board/views/.staging/a.tmp', '/board/views/members/run/critic/.heads/1'),
