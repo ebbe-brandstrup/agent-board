@@ -1,4 +1,4 @@
-import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually, settles, WATCHDOG_MS } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmod, open, rm, symlink, writeFile } from 'node:fs/promises';
@@ -8,10 +8,12 @@ import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { editedAsItIs, editedInRecord } from './support/places/local/damaged-record.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
+import { readForwarderLease } from '../src/local/forwarder-record.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
+import { timingOf } from '../src/timing.mjs';
 import { isStandIn } from '../src/unreadable.mjs';
 
 const { DatabaseSync } = await loadSqlite();
@@ -47,20 +49,28 @@ const [orchestrator, builder, critic, studioCritic, recorder] = [MEMBERS.orchest
 /** Values, as SQL, that no board records as a commit or as a place in a history; the largest integer is one a JavaScript number does not hold. */
 const NO_BOARDS_NUMBERS = ['-5', '1000000', '9223372036854775807', '2.5', "'SECRET'", "X'00FF'"];
 
+/**
+ * The leases of these cases' board and of the ports they ask it through. No case is about a lease
+ * running out, so none does: a forwarder is replaced only where it ended, and a start is waited for
+ * until the forwarder is up or has ended, however slow the machine.
+ */
+const LEASES = { forwarder: 10 * WATCHDOG_MS };
+
 describe("damage to the board's record, or to a view of it, anywhere but a post's own text", () => {
   let board;
   let port;
   beforeEach(async () => {
-    board = await newLocalBoard();
+    board = await newLocalBoard({ leases: LEASES });
     await board.grant(GRANTS);
     await board.grant(RECORDER_GRANTS, 'recorder');
     await board.start();
-    port = board.port();
+    port = newPort();
   });
   afterEach(async () => {
     await board?.close();
   });
 
+  const newPort = () => board.port(timingOf(LEASES, systemClock));
   const posted = async (text, from = builder, to = critic) => BoardId.parse((await port.post({ from, to, text })).id.toString());
   const setIn = (table, column, value, where) => (database) => database.prepare(`UPDATE ${table} SET ${column} = ${value} WHERE ${where}`).run();
   const unreadableSaid = async () => (await board.forwarderLines()).flatMap(({ unreadable }) => (unreadable === undefined ? [] : [unreadable.record]));
@@ -237,7 +247,7 @@ describe("damage to the board's record, or to a view of it, anywhere but a post'
     const [pid] = await board.forwarderPids();
     for (const value of NO_BOARDS_NUMBERS) {
       const damaged = await posted('damaged');
-      editedAsItIs(board, setIn('posts', 'recorded_in', value, ofThePost(damaged)));
+      await editedAsItIs(board, setIn('posts', 'recorded_in', value, ofThePost(damaged)), signal);
       assert.ok(['answered', 'bad-record'].includes(await againOf(signal, damaged)), value);
       const after = await settles(signal, posted('after'), 'the next post is delivered');
       const [, second] = await listened(signal, 2);
@@ -246,6 +256,16 @@ describe("damage to the board's record, or to a view of it, anywhere but a post'
     }
     assert.deepEqual(await board.forwarderPids(), [pid]);
   });
+
+  /**
+   * Has a command start the board's forwarder, and waits until the lease says it failed. A post that
+   * starts one itself can see it live for the moment before it fails, and asks again only a part of
+   * a lease later.
+   */
+  const forwarderStartedAndFailed = async (signal) => {
+    await settles(signal, newPort().present(critic), 'a command that starts a forwarder is answered');
+    await eventually(signal, () => readForwarderLease(boardFolder(board.folder)), (lease) => lease?.failed !== undefined, 'the lease says why the forwarder failed');
+  };
 
   /** Each way the record can be such that no forwarder can serve it, and words its forwarder's reason gives. */
   const UNSERVABLE_RECORDS = {
@@ -260,14 +280,15 @@ describe("damage to the board's record, or to a view of it, anywhere but a post'
       await board.stop();
       await edit(boardFolder(board.folder).record);
       await board.allowForwarders();
+      await forwarderStartedAndFailed(signal);
       const answered = await settles(signal, port.post({ from: builder, to: critic, text: 'after the damage' }), 'the post is answered');
       assert.deepEqual([answered.queued, says.test(answered.why), /tell whoever runs the board/i.test(answered.why)], ['unreachable', true, true], JSON.stringify(answered));
       const read = await settles(signal, port.markRead(first, critic), 'the read is answered');
       assert.deepEqual([read.recorded, read.queued, says.test(read.why)], [false, 'unreachable', true], JSON.stringify(read));
       assert.equal(await settles(signal, port.take(builder, { timeout: 300 }), 'the listen ends at its timeout'), undefined);
-      const openedAfter = board.port();
+      const openedAfter = newPort();
       assert.equal((await settles(signal, openedAfter.show(critic, first), 'a board opened after shows')).text, 'before the damage');
-      const answeredAfter = await settles(signal, board.port().post({ from: builder, to: critic, text: 'through a board opened after' }), 'the post through a board opened after is answered');
+      const answeredAfter = await settles(signal, newPort().post({ from: builder, to: critic, text: 'through a board opened after' }), 'the post through a board opened after is answered');
       assert.deepEqual([answeredAfter.queued, says.test(answeredAfter.why)], ['unreachable', true], JSON.stringify(answeredAfter));
       assert.equal((await port.show(critic, first)).text, 'before the damage');
     });
