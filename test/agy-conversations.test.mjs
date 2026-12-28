@@ -1,6 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { A_TURN_MS, agyProcess, BY_AGYS_WORD, LONGER_THAN_A_LEASE_MS, WITHOUT_ITS_WORD } from './support/values/agy-process.mjs';
+import { A_TURN_MS, agyProcess, AT_THE_DEFAULT_LEASES, BY_AGYS_WORD, LONGER_THAN_A_LEASE_MS, WITHOUT_ITS_WORD } from './support/values/agy-process.mjs';
 
 /**
  * What a user, a sender and agy itself do to a process of agy's conversations, by name. `first` is the conversation
@@ -81,4 +81,37 @@ test('A25 whatever is opened, prompted, posted, aborted, dismissed and deleted i
 
 test("A25 all of it holds, a turn's lease later, where agy says nothing of its conversations", () => {
   assert.deepEqual(wrongAfterAnyOf([0, 1, 2], WITHOUT_ITS_WORD), [0, []]);
+});
+
+/**
+ * Which conversation is handed a post made as the user presses Escape in `A`, opened last and long at work, while `B` and
+ * then `C`, opened before it, stand by, `C` since a long turn of its own, so the two look at different moments.
+ */
+function servedAfterEscape({ betweenTheOthers, longerTurn, intoTheTurn }) {
+  const agy = agyProcess(AT_THE_DEFAULT_LEASES);
+  agy.opens('B');
+  agy.passes(8_000 + betweenTheOthers);
+  agy.opens('C');
+  agy.passes(9_000);
+  agy.prompts('C', { modelMs: 60_000 + longerTurn });
+  agy.passes(500);
+  agy.posts();
+  agy.passes(1_500);
+  agy.opens('A');
+  agy.passes(9_000);
+  agy.prompts('A', { modelMs: 3_600_000 });
+  agy.passes(1_000);
+  agy.posts();
+  agy.passes(75_000 + intoTheTurn);
+  agy.aborts('A');
+  const id = agy.posts();
+  agy.passes(60_000);
+  return agy.handed.find((each) => each.id === id)?.to;
+}
+
+const everyMs = (step, before) => Array.from({ length: Math.ceil(before / step) }, (_, index) => index * step);
+
+test('A25 a post made as Escape ends a long turn goes to the conversation prompted last of those that stand by, whichever of them looks first', () => {
+  const served = everyMs(600, 2_000).flatMap((betweenTheOthers) => everyMs(900, 10_000).flatMap((longerTurn) => everyMs(1_000, 10_000).map((intoTheTurn) => servedAfterEscape({ betweenTheOthers, longerTurn, intoTheTurn }))));
+  assert.deepEqual([...new Set(served)], ['C']);
 });

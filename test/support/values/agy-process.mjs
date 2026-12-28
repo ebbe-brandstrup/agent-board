@@ -27,12 +27,14 @@ export const A_TURN_MS = 5_000;
 export const LONGER_THAN_A_LEASE_MS = 8_000;
 
 /**
- * How a simulated agy answers what goes on in a conversation, the turn lease of its board, and how long after a conversation
+ * How a simulated agy answers what goes on in a conversation, the presence and turn leases of its board, and how long after a conversation
  * has left another serves in its place at the latest: with agy's word that is long before
  * a turn lease has passed, and with none it is after one.
  */
-export const BY_AGYS_WORD = Object.freeze({ agyOffersItsWord: true, turnLease: 20_000, settledMs: LEASES.presence + 2 * STANDING_BY_MS });
-export const WITHOUT_ITS_WORD = Object.freeze({ agyOffersItsWord: false, turnLease: TURN_LEASE_MS, settledMs: TURN_LEASE_MS + LEASES.presence + 2 * STANDING_BY_MS });
+export const BY_AGYS_WORD = Object.freeze({ agyOffersItsWord: true, presence: LEASES.presence, turnLease: 20_000, settledMs: LEASES.presence + 2 * STANDING_BY_MS });
+export const WITHOUT_ITS_WORD = Object.freeze({ agyOffersItsWord: false, presence: LEASES.presence, turnLease: TURN_LEASE_MS, settledMs: TURN_LEASE_MS + LEASES.presence + 2 * STANDING_BY_MS });
+/** With agy's word, on a board that keeps the default leases, whose thirds are several looks long. */
+export const AT_THE_DEFAULT_LEASES = Object.freeze({ agyOffersItsWord: true, presence: 30_000, turnLease: 600_000 });
 
 /**
  * One agy process on a board, on a clock of its own: each conversation's receivers run the real walk (`receiverWalk`),
@@ -48,7 +50,7 @@ export const WITHOUT_ITS_WORD = Object.freeze({ agyOffersItsWord: false, turnLea
  * `message`, `task` for the end of a background command of the agent's own, or, for a receiver's end that handed nothing
  * over, why it ended.
  */
-export function agyProcess({ agyOffersItsWord, turnLease }) {
+export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLease }) {
   let now = SINCE_EPOCH;
   let record;
   let wakes = EMPTY_WAKE_RECORD;
@@ -128,7 +130,7 @@ export function agyProcess({ agyOffersItsWord, turnLease }) {
   function startsReceiver(conversation) {
     ids += 1;
     const receiver = BoardId.parse(`01JDQ0000000000000000R${String(ids).padStart(4, '0')}`);
-    const walk = receiverWalk({ member: critic, harness: HARNESS_ROWS.agy, session: conversation.session, runStart: { keptForItsHolder: true }, interval: LEASES.interval, presence: LEASES.presence, turnLease, harnessEnd: LEASES.harnessEnd, receiver });
+    const walk = receiverWalk({ member: critic, harness: HARNESS_ROWS.agy, session: conversation.session, runStart: { keptForItsHolder: true }, interval: LEASES.interval, presence: presenceLease, turnLease, harnessEnd: LEASES.harnessEnd, receiver });
     const started = { of: conversation, walk };
     receivers.add(started);
     conversation.lastStarted = started;

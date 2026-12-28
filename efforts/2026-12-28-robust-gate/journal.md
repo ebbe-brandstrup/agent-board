@@ -252,3 +252,11 @@ is read whole from standard input. They are being restored. The other behaviours
 - **A receiver standing by looks at the board every 2 s, always;** only the look at agy's list is slower.
 - **Three limits are in the documents for the captain to accept:** agy drops a message handed over while it ends a failed turn; an `Interrupt` hook of
   Codex's slower than about 3 s leaves the member `working`; and the cases of the hook commands rest on the product's fixed 5 s.
+
+## 2026-12-28: one simplification taken back
+
+A fresh reader of the last two commits found the rule for undeliverable messages sound, and the other one faulty. Having every receiver that
+stands by look every 2 s, while an answer from agy's list is held for 10 s, let one that heard first take the place before a later one had asked. After
+Escape in a long turn a post could go to a conversation prompted earlier. I had asked for that change to be rid of a second rate, and the second
+rate was what kept the two in step. It is reverted. The model of agy ran with a lease so short that the two rates were equal, so a case at the default
+leases now holds it, seen red on the reverted commit.
