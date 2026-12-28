@@ -64,3 +64,22 @@ Rejected: longer limits, which only move the load at which a case fails.
 A case that passes slowly had hidden the first. The readers' question "can it pass while proving nothing" found it, not a failure.
 
 Seven lanes fix the findings, split by the files they own.
+
+## 2026-12-28: what the lanes built, and the choices in it
+
+- **NATS fixtures reach the server through one door** whose only bound is the watchdog, and the linter refuses a test that connects
+  otherwise. The linter's existing refusals of imports carry it, so it is a row and not a new check.
+- **A restarted server keeps its address:** the test's process holds the one the clients know, and each start listens on a port of its own.
+- **A request is judged by grants read after it was listed,** on both boards. The same order could wrongly return a message or
+  write its undeliverable fact; both are fixed with it.
+- **A stop ends a connect being made.** The library cannot abort one, so the process leaves once its board is closed.
+- **What is unread on NATS is told from the board where the server has not copied a post yet.** Each copy names the place it came
+  from. A member's newest entry stays, so that place is known; the cost follows what is unread and the lag. A member with
+  no entry at all costs a listing of its history, in `TECH_DEBT.md`.
+- **In agy, a conversation becomes its process's newest as it starts or as a prompt is typed in it,** not in any turn. A turn begun
+  by the end of its own receiver used to count, and that closed the loop.
+- **A view that goes away under a write is a lost view,** and the views are published again. If something keeps removing them, the
+  forwarder ends after eight tries in a row and says why. Rejected: trying without end, which leaves posts with no answer.
+
+**A test's own teardown was a finding too:** Claude Code's flow passed each case and then failed as the board's folder was removed
+under a `board-turn` that still wrote. The flows now wait for every program of the door.
