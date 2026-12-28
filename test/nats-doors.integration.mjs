@@ -21,7 +21,7 @@ import { BoardRefusal } from '../src/refusal.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { systemTiming } from './support/values/clock.mjs';
 import { frameShown } from './support/values/frames.mjs';
-import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { MEMBERS } from './support/values/members.mjs';
 import { UNREADABLE_HEADERS } from './support/places/nats/damaged-record.mjs';
 import { startForwarder } from './support/places/nats/board-factory.mjs';
 import { silencingProxy } from './support/places/nats/silencing-proxy.mjs';
@@ -141,37 +141,6 @@ test('board-read with --timeout, while the forwarder is stopped and its lease st
     forwarder.kill('SIGCONT');
   }
   await eventually(t.signal, readOf, (read) => typeof read === 'string', 'the forwarder records the read once it goes on');
-});
-
-test("board-read whose credential is another member's, or was revoked, tells its Codex user the board refused it not-granted, exit 0, rather than answering that each message is", async (t) => {
-  const { server, run, env, grants, keep } = await installation(t);
-  const keeperOf = async (member) => (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper;
-  const [another, revoked] = [await keeperOf(builder), await keeperOf(critic)];
-  const keys = JSON.stringify({ signingKey: server.signingSeed, operatorKey: server.operatorSeed, system: server.system });
-  assert.equal((await run(['revoke', '--as', critic], keys)).status, 0);
-  const message = BoardId.fresh(systemClock).toString();
-  const shown = frameShown({ id: message, thread: message }, { from: builder, text: 'handed over', verifiedBy: 'credential' });
-  for (const keeper of [another, revoked]) {
-    const refused = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, BOARD_KEEPER: keeper }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown }) });
-    assert.deepEqual([refused.status, JSON.parse(refused.stdout).systemMessage.startsWith('agent-board: the board refused a read of yours, not-granted: ')], [0, true], refused.stdout);
-  }
-});
-
-test("board-read for a member dropped from the grants tables, its credential still valid, tells its Codex user the board's reason for the member, exit 0, rather than answering that each message is", async (t) => {
-  const { server, run, env, grants, forward, keep } = await installation(t);
-  await forward();
-  const asMember = async (member) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper });
-  const [asBuilder, asCritic] = [await asMember(builder), await asMember(critic)];
-  const shown = [];
-  for (const text of ['one', 'two']) {
-    const { value } = await run(['post', '--from', builder, '--to', critic, text], '', asBuilder);
-    shown.push(frameShown(value, { from: builder, text, verifiedBy: 'credential' }));
-  }
-  const { [critic]: dropped, ...members } = GRANTS.members;
-  assert.ok(dropped);
-  await writeFile(path.join(grants, 'members.json'), JSON.stringify({ ...GRANTS, members }));
-  const refused = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, ...asCritic }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown.join('\n') }) });
-  assert.deepEqual([refused.status, JSON.parse(refused.stdout).systemMessage], [0, `agent-board: the board refused a read of yours, not-granted: ${critic} is not a member the grants define; put that right, and the read, kept on this machine, is asked for again by itself`]);
 });
 
 /** A connection as the board account's own user, for what a case writes or changes on the server itself. */

@@ -14,7 +14,7 @@ import { permissionsFor } from '../src/nats/permissions.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { meaningOfState } from '../src/records.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { withPrompt } from '../src/turn-record.mjs';
@@ -123,13 +123,13 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.deepEqual([...exercised].sort(), [...PORT_OPERATIONS].sort());
   });
 
-  test('every operation asked as another member than the credential is of is refused not-granted, saying whose credential it is', async () => {
+  test('every operation asked as another member than the credential is of is refused not-granted, saying whose credential it is, and not as of one message', async () => {
     const critics = portOf(critic);
     const operationsAs = PORT_OPERATIONS.filter((name) => !ASKED_ABOUT_ANY_MEMBER.includes(name));
     for (const name of operationsAs) {
       const asked = askedAs(builder)[name] ?? [builder, {}];
       const refusal = await critics[name](...asked).then((answer) => assert.fail(`${name} answered ${JSON.stringify(answer)}`), (error) => error);
-      assert.ok(refusal instanceof BoardRefusal && refusal.code === 'not-granted' && refusal.message.startsWith(`this credential is ${critic}'s, so it does not`), `${name}: ${refusal.stack}`);
+      assert.ok(refusal instanceof BoardRefusal && refusal.code === 'not-granted' && !isOfOneMessage(refusal) && refusal.message.startsWith(`this credential is ${critic}'s, so it does not`), `${name}: ${refusal.stack}`);
     }
   });
 

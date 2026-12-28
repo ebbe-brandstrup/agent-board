@@ -14,7 +14,7 @@ import { clockWhileOpen, closingOf, connecting, whileOpenOn } from '../src/nats/
 import { SLOTS } from '../src/nats/layout.mjs';
 import { requestsOf } from '../src/nats/request-slots.mjs';
 import { newPost, serialiseRecord } from '../src/records.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { boundedClock } from './support/values/clock.mjs';
@@ -229,9 +229,9 @@ describe('what the NATS server judged and refused', () => {
     new UserAuthenticationExpiredError('User Authentication Expired'),
     new ProtocolError('User Authentication Revoked'),
   ]) {
-    test(`a credential refused as "${error.message}" is refused not-granted`, async () => {
+    test(`a credential refused as "${error.message}" is refused not-granted, of the credential and not of one message`, async () => {
       const refusal = await refusalOf(connectingFailedBy(error));
-      assert.deepEqual([refusal.code, refusal.message.includes(error.message)], ['not-granted', true]);
+      assert.deepEqual([refusal.code, refusal.message.includes(error.message), isOfOneMessage(refusal)], ['not-granted', true, false]);
     });
   }
 
