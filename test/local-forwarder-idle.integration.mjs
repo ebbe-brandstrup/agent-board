@@ -36,7 +36,7 @@ test('a forwarder whose record is held by another connection is not idle, howeve
     if (reads === 200) stopping.abort();
     throw new RecordUnavailable(new Error('held by another connection'));
   };
-  const openRecord = () => ({ available: held, close: () => {} });
+  const openRecord = () => ({ available: held, whileHeld: held, close: () => {} });
   const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing, openRecord, signal: stopping.signal });
   assert.deepEqual([ended, reads, readsWithoutItsRecord], [{ stopped: root }, 200, 0], 'it never let its record go for being idle');
 });
