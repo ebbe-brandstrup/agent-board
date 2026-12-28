@@ -176,3 +176,14 @@ What they share: a bound meant for one wait was laid over the work beside it, or
   `no-board`, a fault of the board, and one case of the port suite runs a 2 s limit while its port still connects.
 - **Cleanup:** the stand-in Codex could leave receivers where its hook failed as it was ended. Every cleanup is read for the same fault.
 - What the lost guards share: a case was judged held elsewhere by reading. From here each deletion is checked by a break.
+
+## 2026-12-28: review of the agy redesign
+
+The serving rule holds for the most part; six findings are sent back. The two that matter share one cause, that the board keeps only the
+newest conversation's name and answers "has it left" on two clocks, one for the place and one for the messages:
+
+- After `/btw` is dismissed, the next post can go to a conversation the user has left (2 of 6 dismissals on real agy).
+- A message handed to a dismissed `/btw` waits a turn's lease, 10 minutes, while the member reads `listening`.
+
+The others: a NATS outage ends the receivers standing by, each of which begins a turn on agy; each one standing by costs a process and
+about 12 requests a second on NATS; and two limits and contracts are to be stated.
