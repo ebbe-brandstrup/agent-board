@@ -21112,66 +21112,6 @@ function grantedToPost2(client) {
   return mayPostUnder(client.permissions, client.member);
 }
 
-// src/nats/unread-walk.mjs
-var ASKS2 = Object.freeze({ timeLeft: "time-left", noLongerUnread: "no-longer-unread", settle: "settle", post: "post" });
-function* lookWalk(entries, passing) {
-  let worked = false;
-  for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
-    const address = addressOrUndefined(key);
-    if (address !== void 0 && passing.has(address.id.toString())) continue;
-    if (worked && !(yield { ask: ASKS2.timeLeft })) return void 0;
-    worked = true;
-    if (address === void 0 || (yield { ask: ASKS2.noLongerUnread, address })) {
-      yield { ask: ASKS2.settle, key };
-      continue;
-    }
-    const found = yield { ask: ASKS2.post, address };
-    if (found !== void 0) return found;
-  }
-  return void 0;
-}
-var LOOK_WALK = "a look's walk";
-function addressOrUndefined(key) {
-  try {
-    return SUBJECTS.parseAddress(key);
-  } catch (error) {
-    if (error instanceof BoardRefusal) return void 0;
-    throw error;
-  }
-}
-
-// src/nats/unread-entries.mjs
-var UNREAD_PREFIX = `$KV.${BUCKETS.unread}.`;
-function waitingAddressOf(entry) {
-  return isLive3(entry) ? addressOrUndefined(entry.subject.slice(UNREAD_PREFIX.length)) : void 0;
-}
-function messageOfEntry({ subject }, sayFault) {
-  const address = addressOrUndefined(subject.slice(UNREAD_PREFIX.length));
-  if (address !== void 0) return { id: address.id, to: address.to, address };
-  sayFault(subject, new BoardRefusal("bad-record", "its key names no message"));
-  return void 0;
-}
-
-// src/nats/inbox.mjs
-async function inbox2(client, whose, { unread }) {
-  const filters = inboxFilters(client.permissions, client.member, whose);
-  refuseUnlessMayListInbox(client.member, whose, filters !== void 0, A_GRANT_TAKES_A_NEW_CREDENTIAL);
-  const messages = [];
-  for (const group of inboxGroups(await (unread ? unreadPlaces(client, filters) : allPlaces(client, filters)))) {
-    messages.push(...await Promise.all(group.map(({ address }) => messageAt(client, address))));
-  }
-  return inboxShown(messages, { unread });
-}
-async function unreadPlaces(client, { unread }) {
-  return placesOf2(await client.list(`KV_${BUCKETS.unread}`, unread, { lastPerSubject: true, headersOnly: true }), waitingAddressOf);
-}
-async function allPlaces(client, { posts: posts3 }) {
-  return placesOf2(await client.list(STREAM, posts3, { headersOnly: true }), ({ subject }) => namedBy(subject));
-}
-function placesOf2(listed2, addressOf2) {
-  return listed2.map((one) => ({ address: addressOf2(one), bytes: one.size })).filter(({ address }) => address !== void 0);
-}
-
 // src/forwarder/step-fault.mjs
 function stepFaultComesTo({ stop, fromReportingProgress, ofTheBoard }) {
   if (stop) return "stopped";
@@ -21230,6 +21170,91 @@ function passInSteps({ sayFault, progressed, stopped }) {
     },
     done: () => isStopped ? { pass, stopped: true } : { pass }
   };
+}
+
+// src/nats/unread-walk.mjs
+var ASKS2 = Object.freeze({ timeLeft: "time-left", noLongerUnread: "no-longer-unread", settle: "settle", post: "post" });
+function* lookWalk(entries, passing) {
+  let worked = false;
+  const oldestFirst = [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b));
+  const newest = oldestFirst.at(-1);
+  for (const key of oldestFirst) {
+    const address = addressOrUndefined(key);
+    if (address !== void 0 && passing.has(address.id.toString())) continue;
+    if (worked && !(yield { ask: ASKS2.timeLeft })) return void 0;
+    worked = true;
+    if (address === void 0 || (yield { ask: ASKS2.noLongerUnread, address })) {
+      if (key !== newest) yield { ask: ASKS2.settle, key };
+      continue;
+    }
+    const found = yield { ask: ASKS2.post, address };
+    if (found !== void 0) return found;
+  }
+  return void 0;
+}
+var LOOK_WALK = "a look's walk";
+function addressOrUndefined(key) {
+  try {
+    return SUBJECTS.parseAddress(key);
+  } catch (error) {
+    if (error instanceof BoardRefusal) return void 0;
+    throw error;
+  }
+}
+
+// src/nats/unread-entries.mjs
+var UNREAD_PREFIX = `$KV.${BUCKETS.unread}.`;
+var COPIED_FROM = "Nats-Stream-Source";
+function postsNotCopiedYet(client, entries, posts3) {
+  return client.list(STREAM, posts3, { after: lastCopied(entries), headersOnly: true });
+}
+function lastCopied(entries) {
+  return entries.reduce((last, entry) => Math.max(last, placeCopiedFrom(entry)), 0);
+}
+function placeCopiedFrom(entry) {
+  const [stream, place] = headerOf(entry, COPIED_FROM)?.split(" ") ?? [];
+  return stream === STREAM && /^\d+$/.test(place ?? "") ? Number(place) : 0;
+}
+async function isNoLongerUnread(client, address) {
+  return (await Promise.all(KINDS_ENDING_UNREAD.map((kind) => isHeldAt(client, SUBJECTS.fact(kind, address))))).includes(true);
+}
+function waitingAddressOf(entry) {
+  return isLive3(entry) ? addressOrUndefined(entry.subject.slice(UNREAD_PREFIX.length)) : void 0;
+}
+function messageOfEntry({ subject }, sayFault) {
+  const address = addressOrUndefined(subject.slice(UNREAD_PREFIX.length));
+  if (address !== void 0) return { id: address.id, to: address.to, address };
+  sayFault(subject, new BoardRefusal("bad-record", "its key names no message"));
+  return void 0;
+}
+
+// src/nats/inbox.mjs
+async function inbox2(client, whose, { unread }) {
+  const filters = inboxFilters(client.permissions, client.member, whose);
+  refuseUnlessMayListInbox(client.member, whose, filters !== void 0, A_GRANT_TAKES_A_NEW_CREDENTIAL);
+  const messages = [];
+  for (const group of inboxGroups(await (unread ? unreadPlaces(client, filters) : allPlaces(client, filters)))) {
+    messages.push(...await Promise.all(group.map(({ address }) => messageAt(client, address))));
+  }
+  return inboxShown(messages, { unread });
+}
+async function unreadPlaces(client, { unread, posts: posts3 }) {
+  const entries = await client.list(`KV_${BUCKETS.unread}`, unread, { lastPerSubject: true, headersOnly: true });
+  const copied = placesOf2(entries, waitingAddressOf);
+  const notCopiedYet = placesOf2(await postsNotCopiedYet(client, entries, posts3), postAddressOf);
+  return [...copied, ...await stillUnread2(client, notCopiedYet)];
+}
+async function stillUnread2(client, places) {
+  const ended2 = await sideBySide(places, ({ address }) => isNoLongerUnread(client, address), async () => {
+  });
+  return places.filter((_, index) => !ended2[index]);
+}
+async function allPlaces(client, { posts: posts3 }) {
+  return placesOf2(await client.list(STREAM, posts3, { headersOnly: true }), postAddressOf);
+}
+var postAddressOf = ({ subject }) => namedBy(subject);
+function placesOf2(listed2, addressOf2) {
+  return listed2.map((one) => ({ address: addressOf2(one), bytes: one.size })).filter(({ address }) => address !== void 0);
 }
 
 // src/nats/thread-entries.mjs
@@ -22095,7 +22120,7 @@ async function thread(client, id) {
 // src/nats/unread.mjs
 function unreadOf(client, member, wakes) {
   const { clock } = client;
-  const isNoLongerUnread = async (address) => (await Promise.all(KINDS_ENDING_UNREAD.map((kind) => isHeldAt(client, SUBJECTS.fact(kind, address))))).includes(true);
+  let foundEnded;
   const handedToRun = async ({ session, holder }) => handedTo((await wakes.read()).record, session, holder);
   async function next(run2, deadline2, except) {
     const entries = /* @__PURE__ */ new Map();
@@ -22137,7 +22162,13 @@ function unreadOf(client, member, wakes) {
   function firstNotIn(passing, entries, deadline2) {
     return answeredWalk(lookWalk(entries, passing), {
       [ASKS2.timeLeft]: () => clock.now() < deadline2,
-      [ASKS2.noLongerUnread]: ({ address }) => isNoLongerUnread(address),
+      [ASKS2.noLongerUnread]: async ({ address }) => {
+        const id = address.id.toString();
+        if (id === foundEnded) return true;
+        const ended2 = await isNoLongerUnread(client, address);
+        if (ended2) foundEnded = id;
+        return ended2;
+      },
       [ASKS2.settle]: async ({ key }) => {
         await client.removeKey(BUCKETS.unread, key);
         entries.delete(key);
@@ -22151,25 +22182,29 @@ function unreadOf(client, member, wakes) {
   async function count(run2) {
     const known = await handedToRun(run2);
     let waiting = 0;
-    for (const address of await liveAddresses()) {
+    const entries = await listedEntries();
+    const notCopiedYet = await postsNotCopiedYet(client, entries, SUBJECTS.postsTo(member));
+    for (const address of [...addressesOf(entries), ...notCopiedYet.map(({ subject }) => namedBy(subject)).filter((named) => named !== void 0)]) {
       if (known.has(address.id.toString())) continue;
-      if (!await isNoLongerUnread(address)) waiting += 1;
+      if (!await isNoLongerUnread(client, address)) waiting += 1;
     }
     return waiting;
   }
   async function noLongerUnreadAmong2(ids) {
     if (ids.length === 0) return /* @__PURE__ */ new Set();
-    const live = new Map((await liveAddresses()).map((address) => [address.id.toString(), address]));
+    const live = new Map(addressesOf(await listedEntries()).map((address) => [address.id.toString(), address]));
     const noLongerUnread = /* @__PURE__ */ new Set();
     for (const id of ids) {
       const address = live.get(id);
-      if (address === void 0 || await isNoLongerUnread(address)) noLongerUnread.add(id);
+      if (address === void 0 || await isNoLongerUnread(client, address)) noLongerUnread.add(id);
     }
     return noLongerUnread;
   }
-  async function liveAddresses() {
-    const listed2 = await client.list(`KV_${BUCKETS.unread}`, `${UNREAD_PREFIX}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true, headersOnly: true });
-    return listed2.map(waitingAddressOf).filter((address) => address !== void 0);
+  function listedEntries() {
+    return client.list(`KV_${BUCKETS.unread}`, `${UNREAD_PREFIX}${SUBJECTS.unreadOf(member)}`, { lastPerSubject: true, headersOnly: true });
+  }
+  function addressesOf(entries) {
+    return entries.map(waitingAddressOf).filter((address) => address !== void 0);
   }
   return { next, count, noLongerUnreadAmong: noLongerUnreadAmong2 };
 }

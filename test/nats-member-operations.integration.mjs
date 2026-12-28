@@ -1,4 +1,4 @@
-import { describe, test, before, after } from './support/values/watchdog.mjs';
+import { describe, eventually, test, before, after } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { PORT_OPERATIONS } from '../src/adapter.mjs';
@@ -6,11 +6,13 @@ import { grantsFrom } from '../src/grants.mjs';
 import { finishRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { connectBoard } from '../src/nats/connect.mjs';
 import { credentialFrom, mintUser } from '../src/nats/credential.mjs';
 import { keep } from '../src/nats/keeper.mjs';
-import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
+import { BUCKETS, REQUESTS, STREAM } from '../src/nats/layout.mjs';
 import { permissionsFor } from '../src/nats/permissions.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
+import { postsNotCopiedYet } from '../src/nats/unread-entries.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { meaningOfState } from '../src/records.mjs';
 import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
@@ -178,6 +180,46 @@ describe('an inbox on a NATS board, under a credential issued with its grant', (
     for (const unread of [true, false]) {
       const listed = await board.port(studioCritic).inbox(studioCritic, studioCritic, { unread });
       assert.deepEqual(listed.map(({ id, text }) => [id.toString(), text.length]), ids.map((id) => [id.toString(), MAX_TEXT_BYTES]));
+    }
+  });
+});
+
+/*
+ * The server copies a post among its member's unread entries some time after the board holds it, longest as it
+ * starts again. Only the server shows what it writes on a copy, and a case makes the wait by having it copy nothing.
+ */
+describe('a post on a NATS board its server has not copied among the unread entries yet', () => {
+  let board;
+  before(async () => {
+    board = await newNatsBoard({ account: await natsServer.account() });
+    await board.grant(GRANTS);
+    await board.start();
+  });
+  after(() => board?.close());
+
+  test('the last entry left says where the copying got to, and a message delivered since is unread and waiting', async ({ signal }) => {
+    const [builders, critics] = [builder, critic].map((member) => board.port(member));
+    const session = SessionId.parse('before-the-copy');
+    const post = async (text) => (await builders.post({ from: builder, to: critic, text })).id;
+    const client = await connectBoard({ server: board.server.url }, board.envOf(critic.toString()).BOARD_KEEPER, systemTiming);
+    const postedSinceTheLastCopy = async () => {
+      const entries = await client.list(`KV_${BUCKETS.unread}`, `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(critic)}`, { lastPerSubject: true, headersOnly: true });
+      return (await postsNotCopiedYet(client, entries, SUBJECTS.postsTo(critic))).map(({ subject }) => SUBJECTS.parsePost(subject).id.toString());
+    };
+    try {
+      const read = await post('read');
+      await critics.markRead(read, critic);
+      await eventually(signal, postedSinceTheLastCopy, (since) => since.length === 0, 'the server has copied the message');
+      assert.equal(await critics.nextUnread(critic, { session, timeout: 0 }), undefined);
+      assert.deepEqual(await postedSinceTheLastCopy(), []);
+
+      await asTheAccount(board.server, async (js) => (await js.jetstreamManager()).streams.update(`KV_${BUCKETS.unread}`, { sources: [] }));
+      const delivered = await post('delivered');
+      assert.deepEqual(await postedSinceTheLastCopy(), [delivered]);
+      assert.deepEqual((await critics.inbox(critic, critic, { unread: true })).map(({ id }) => id.toString()), [delivered]);
+      assert.equal(await critics.unreadCount(critic, session), 1);
+    } finally {
+      await client.close();
     }
   });
 });

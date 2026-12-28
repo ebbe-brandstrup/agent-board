@@ -9,7 +9,9 @@ export const ASKS = Object.freeze({ timeLeft: 'time-left', noLongerUnread: 'no-l
  * the requests the look makes of the board, one at a time. The look walks the entries in the order
  * of their sequence in the bucket, oldest first, whatever order the map holds them in. An entry
  * whose message is in `passing` is passed with no request. Any other is worked: one whose key names
- * no message, or whose message is no longer unread, is settled, so the next look starts past it;
+ * no message, or whose message is no longer unread, is settled, so the next look starts past it, but for the
+ * newest entry, which is left until a newer one is there: it says how far the server has copied the member's
+ * posts into the bucket (`postsNotCopiedYet`);
  * one whose post the board does not hold is left; the first whose post it holds is the look's
  * message. Before any entry's work but the walk's first it asks whether time is left, and ends
  * where none is, so a look overruns its deadline by one entry's work at most, and works the first
@@ -30,13 +32,15 @@ export const ASKS = Object.freeze({ timeLeft: 'time-left', noLongerUnread: 'no-l
  */
 export function* lookWalk(entries, passing) {
   let worked = false;
-  for (const key of [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b))) {
+  const oldestFirst = [...entries.keys()].sort((a, b) => entries.get(a) - entries.get(b));
+  const newest = oldestFirst.at(-1);
+  for (const key of oldestFirst) {
     const address = addressOrUndefined(key);
     if (address !== undefined && passing.has(address.id.toString())) continue;
     if (worked && !(yield { ask: ASKS.timeLeft })) return undefined;
     worked = true;
     if (address === undefined || (yield { ask: ASKS.noLongerUnread, address })) {
-      yield { ask: ASKS.settle, key };
+      if (key !== newest) yield { ask: ASKS.settle, key };
       continue;
     }
     const found = yield { ask: ASKS.post, address };

@@ -2,14 +2,16 @@ import { inboxGroups, inboxShown } from '../inbox.mjs';
 import { A_GRANT_TAKES_A_NEW_CREDENTIAL, refuseUnlessMayListInbox } from '../listing.mjs';
 import { BUCKETS, STREAM } from './layout.mjs';
 import { messageAt, namedBy } from './messages.mjs';
+import { sideBySide } from './pass-steps.mjs';
 import { inboxFilters } from './permissions.mjs';
-import { waitingAddressOf } from './unread-entries.mjs';
+import { isNoLongerUnread, postsNotCopiedYet, waitingAddressOf } from './unread-entries.mjs';
 
 /**
  * The messages to a member, from the NATS board's record: first where they are and how large, without
  * their text, and then each at its address, a group of bounded size at a time (`inboxGroups`), since
  * the server closes a connection it has too much waiting for. The unread alone are listed by the member's
- * unread entries, so their cost follows those and not the member's history. A message's entry may be left
+ * unread entries and the posts the server has not copied among those yet (`postsNotCopiedYet`), so their cost
+ * follows those and not the member's history. A message's entry may be left
  * behind once it is read or returned, so which are unread is told from their facts. An entry or a post
  * whose subject names no message is left out, and so is an entry whose post the board does not hold,
  * as a look at the unread passes over both.
@@ -31,13 +33,24 @@ export async function inbox(client, whose, { unread }) {
   return inboxShown(messages, { unread });
 }
 
-async function unreadPlaces(client, { unread }) {
-  return placesOf(await client.list(`KV_${BUCKETS.unread}`, unread, { lastPerSubject: true, headersOnly: true }), waitingAddressOf);
+async function unreadPlaces(client, { unread, posts }) {
+  const entries = await client.list(`KV_${BUCKETS.unread}`, unread, { lastPerSubject: true, headersOnly: true });
+  const copied = placesOf(entries, waitingAddressOf);
+  const notCopiedYet = placesOf(await postsNotCopiedYet(client, entries, posts), postAddressOf);
+  return [...copied, ...await stillUnread(client, notCopiedYet)];
+}
+
+/** Those of `places` whose message is unread, told without its text, as there may be as many as the member was ever sent. */
+async function stillUnread(client, places) {
+  const ended = await sideBySide(places, ({ address }) => isNoLongerUnread(client, address), async () => {});
+  return places.filter((_, index) => !ended[index]);
 }
 
 async function allPlaces(client, { posts }) {
-  return placesOf(await client.list(STREAM, posts, { headersOnly: true }), ({ subject }) => namedBy(subject));
+  return placesOf(await client.list(STREAM, posts, { headersOnly: true }), postAddressOf);
 }
+
+const postAddressOf = ({ subject }) => namedBy(subject);
 
 /**
  * Which messages to read out, from what was listed without its text.

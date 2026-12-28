@@ -81,6 +81,16 @@ test('a look removes an entry whose key names no message, and leaves one whose p
   assert.deepEqual([...board.entries.keys()], [keyOf(missing), keyOf(held)]);
 });
 
+test("a look leaves the newest entry though its message is no longer unread, as that entry says how far the server has copied the member's posts, and removes it once a newer one is there", async () => {
+  const [older, newest, later] = idsOf(3);
+  const board = boardHolding({ keys: [older, newest].map(keyOf), noLongerUnread: [older, newest, later], posts: [older, newest, later] });
+  assert.equal((await look(board)).found, undefined);
+  assert.deepEqual([...board.entries.keys()], [keyOf(newest)]);
+  board.entries.set(keyOf(later), 9);
+  await look(board);
+  assert.deepEqual([...board.entries.keys()], [keyOf(later)]);
+});
+
 test("a look past a backlog of messages no longer unread and not yet settled overruns its timeout by an entry's work, not by the backlog's", async () => {
   const ids = idsOf(200);
   const outOfTime = await look(boardHolding({ keys: ids.map(keyOf), noLongerUnread: ids }), { timeLeft: 0 });
@@ -224,6 +234,22 @@ test('A54 a message read or returned whose entry is left is not counted as waiti
   assert.deepEqual(await unread.noLongerUnreadAmong([read, returned, waiting].map(String)), new Set([read, returned].map(String)));
 });
 
+test('a look asks the server once whether the newest entry it leaves is of a message no longer unread, however many looks follow', async () => {
+  const [newest] = idsOf(1);
+  const connection = connectionToUnreadBucket({ entries: entriesOf([newest]), stored: recordsOf({ posted: [newest], read: [newest] }) });
+  const clock = virtualClock();
+  const unread = await unreadOver(connection, [], clock);
+  for (let looks = 0; looks < 3; looks += 1) assert.equal(await unread.next({ session }, clock.now(), new Set()), undefined);
+  assert.deepEqual(connection.asked.filter((subject) => subject.startsWith('$JS.API.DIRECT.GET.')), ['read', 'returned'].map((kind) => `$JS.API.DIRECT.GET.BOARD.${SUBJECTS.fact(kind, addressOf(newest))}`));
+  assert.deepEqual(connection.removed, []);
+});
+
+test('a delivered message the server has not copied among the unread entries yet is counted as waiting', async () => {
+  const [copied, notYet] = idsOf(2);
+  const connection = connectionToUnreadBucket({ entries: entriesOf([copied]), posted: [{ subject: SUBJECTS.post(addressOf(notYet)), seq: 12 }] });
+  assert.equal(await (await unreadOver(connection, [], virtualClock())).count({ session }), 2);
+});
+
 test("A67 a look, a count and a wake record's check each ask for the member's unread entries without their messages' text", async () => {
   const ids = idsOf(1);
   const connection = connectionToUnreadBucket({ entries: entriesOf(ids) });
@@ -232,5 +258,5 @@ test("A67 a look, a count and a wake record's check each ask for the member's un
   await unread.next({ session }, clock.now(), new Set());
   await unread.count({ session });
   await unread.noLongerUnreadAmong(ids.map(String));
-  assert.deepEqual(connection.made.map(({ headers_only: withoutText }) => withoutText), [true, true, true]);
+  assert.deepEqual(connection.made.map(({ headers_only: withoutText }) => withoutText), [true, true, true, true]);
 });
