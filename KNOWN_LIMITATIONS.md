@@ -36,7 +36,7 @@ disk. The board's own commands never remove one.
 **What to do.** Nothing, as long as a forwarder runs: the forwarder checks the views against the record a commit at
 a time, newest first, and writes back what is missing or damaged, so the answers come right by themselves. On a
 board with a long history that takes as many forwarder passes as it has commits, and removing the whole `views` folder
-is quicker. Where the whole folder is removed, or part of it goes as the forwarder writes there, the forwarder makes
+is quicker. Where the whole folder is removed, or a write of the forwarder's fails as part of it goes, the forwarder makes
 every view again in a folder of its own, `.views-being-made-` and a random name, and then puts it in place whole. Until
 then commands that read the board are refused `bad-record`, `listen` and `post` wait, and a `listen` with a short
 `--timeout` answers `none`. That takes longer the longer the board's history is: 500 commits took 25 to 60 seconds on a

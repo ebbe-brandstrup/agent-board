@@ -112,8 +112,8 @@ The forwarder checks the views every pass against the record, one commit's views
 again, and makes any view that is lost or damaged equal to the record's. Where it got to is kept in the forwarder lease,
 so the next forwarder goes on from there: while forwarders run, every commit is checked within as many passes as the
 mark has commits, a pass every watch interval, however long each forwarder lives. Where the mark is lost or damaged, or
-names another history, as when an older copy of the record is put back, or where a folder of the views goes away while
-the forwarder writes in it, every view is set aside and published again from the first commit, in a folder that takes the
+names another history, as when an older copy of the record is put back, or where a write fails
+as a folder of the views went away under it, every view is set aside and published again from the first commit, in a folder that takes the
 views' place whole. That costs some 50 to 120 ms a commit, nearly all of it waiting for the disk to sync each view, and
 members are refused and no request is decided while it runs. A removal of the whole folder that fails part way, as `rm -rf`
 does where the forwarder adds a commit's views meanwhile, can leave the mark over views that are gone; the check then
