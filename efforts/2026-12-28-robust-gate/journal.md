@@ -123,3 +123,13 @@ its forwarder each quarter of the lease. A case about a stopped or started forwa
   again for the wait. It counts from the command's start.
 - **Board fault, found and sent back to be fixed:** on NATS neither limit bounds a connect that the server never answers.
 - After the merge 2224 unit cases pass, and 324 cases in the forty files that the merge touches or feeds.
+
+## 2026-12-28: a NATS server that never answers a connect
+
+- **Board fault, fixed:** a command's time limit, and a receiver's stop, now end the wait to reach the board the first time. A 1.5 s limit
+  against a silent server took the whole connection lease (20.1 s with a 20 s lease) and takes 1.6 s. A board not reached is refused
+  `no-board`, as "nothing for you" would claim that it was looked at.
+- **Ruled, and sent back:** a listen always has at least one request wait, 5 s, to reach the board, whatever its limit. With a strict short
+  limit a slow connect refuses a message that waits, which the command promises to hand over, and two flows would race a short limit again.
+- **Ruled, and sent back:** past its stop or limit a receiver that had reached the board has one request wait to record its end, not the
+  connection lease. A later end is not recorded, and the member's waiter lapses with its lease, as it does for a receiver that is killed.
