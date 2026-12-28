@@ -1,11 +1,13 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readdir, rm, writeFile } from 'node:fs/promises';
+import { renameSync } from 'node:fs';
+import { readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { syncFolder } from '../src/local/files.mjs';
 import { checkNext, publish } from '../src/local/publication.mjs';
+import { threadShown } from '../src/thread-answers.mjs';
 import { readViews } from '../src/local/view-reads.mjs';
-import { ALL_OF_IT, boardWithOnePost, critic, CRITICS_POSTS, isThere, postOf, publicationStamp, readByAMember, SECOND, THIRD } from './support/places/local/published-board.mjs';
+import { ALL_OF_IT, boardWithOnePost, critic, CRITICS_POSTS, FIRST, isThere, postOf, publicationStamp, readByAMember, SECOND, THIRD } from './support/places/local/published-board.mjs';
 
 /*
  * The local publication, against a real record and real folders: views another process takes away while a
@@ -98,6 +100,53 @@ test('a read under way as the views are set aside and others take their place is
       return missed;
     });
     assert.deepEqual([reads, answered], [2, ALL_OF_IT.unread]);
+  } finally {
+    record.close();
+  }
+});
+
+test('a read that refuses what it does not find, as a thread is refused, starts again where the views were set aside under it, rather than refusing a thread the board holds', async () => {
+  const { folder, record } = await boardWithOnePost();
+  try {
+    await publish(folder, record, { now: publicationStamp });
+    const threadRead = async (views) => {
+      const messages = [];
+      for (const id of await views.postsEverIn(FIRST)) messages.push({ id, ...await views.message(id) });
+      return threadShown(critic, FIRST, messages);
+    };
+    const refusals = [];
+    const posts = await readViews(folder, async (views) => {
+      if (refusals.length > 0) return threadRead(views);
+      await rm(folder.views.mark, { recursive: true });
+      await publish(folder, record, { now: publicationStamp, progressed: async () => { if (refusals.length === 0) refusals.push(await threadRead(views).catch((error) => error)); } });
+      throw refusals[0];
+    });
+    assert.deepEqual([refusals.map(({ code }) => code), posts.map(({ id }) => id.toString())], [['unknown-thread'], [FIRST.toString()]]);
+  } finally {
+    record.close();
+  }
+});
+
+test('a read that began and ended with no views in place gives nothing it read of views that were there between', async () => {
+  const { folder, record } = await boardWithOnePost();
+  try {
+    await publish(folder, record, { now: publicationStamp });
+    const away = path.join(folder.root, 'views-away');
+    await rename(folder.views.root, away);
+    let isPutBack = false;
+    const putBackAsTheMarkIsRead = { ...folder, get record() {
+      if (!isPutBack) renameSync(away, folder.views.root);
+      isPutBack = true;
+      return folder.record;
+    } };
+    let reads = 0;
+    await assert.rejects(readViews(putBackAsTheMarkIsRead, async (views) => {
+      reads += 1;
+      const { unread } = await views.head(critic);
+      await rename(folder.views.root, away);
+      return unread;
+    }), ({ code }) => code === 'bad-record');
+    assert.equal(reads, 1);
   } finally {
     record.close();
   }

@@ -8,7 +8,7 @@ import { holdsBytes, isUnreadable, regularTextIfPresent } from './files.mjs';
 import { readWholeOwnedRecord } from './owned-record.mjs';
 import { entriesAt, hasEntryOnlyPast, placedPosts } from './thread-views.mjs';
 import { entriesAfter, lookUpOf, publishedMessage, refusalIn } from './view-answers.mjs';
-import { asView, badView, commitLine, headAt, isHeldUnread, linkName, NO_HEAD, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS, standInNamed, tokenInLine, unreadableView, ViewNotRead } from './views.mjs';
+import { asView, badView, commitLine, headAt, isHeldUnread, linkName, NO_HEAD, NO_MARK, parseHead, parseMark, parsePage, parsePointer, parseRefusal, pagesFrom, recordInLine, RECORD_KINDS, standInNamed, tokenInLine, unreadableView, ViewNotRead } from './views.mjs';
 
 /**
  * Every read of the local board's views (`views.mjs`), by a member and by the forwarder's
@@ -26,7 +26,7 @@ import { asView, badView, commitLine, headAt, isHeldUnread, linkName, NO_HEAD, p
  * Each takes the board folder as `boardFolder` gives it.
  */
 
-/** A member's head, or its entry of a thread, removed under a read by a publication that moved the mark since, which the read starts again from. */
+/** A view removed under a read, as a member's head by a publication that moved the mark since, or views put in place under one that began with none: the read starts again. */
 class ViewRemoved extends Error {}
 
 /**
@@ -40,8 +40,11 @@ class ViewRemoved extends Error {}
  *
  * It runs again too where the views folder is not the one it began in, as where the forwarder set the
  * views aside or put others in their place: such a read can miss a view in the one and find nothing
- * where the other is not there yet. So an answer is of one views folder, which the forwarder put in
- * place whole (`publication.mjs`): what it finds missing was taken out by something else, or was never there.
+ * where the other is not there yet. What it came to then is neither given nor thrown, whatever it is,
+ * as a refusal can rest on what the read missed as an answer can. So what is given or thrown is of one views
+ * folder, which the forwarder put in place whole (`publication.mjs`): what it finds missing was taken
+ * out by something else, or was never there. A read that begins with no views folder is of none: where
+ * it meets a mark, a folder came to be there since, and it starts again.
  *
  * @template T
  * @param {object} folder
@@ -50,19 +53,29 @@ class ViewRemoved extends Error {}
  *   listing of the member's heads, or of its entries of threads, and its read of those it chose, for a case
  *   to change them there
  * @returns {Promise<T>}
- * @throws {import('../refusal.mjs').BoardRefusal} `bad-record` for a view the forwarder did not
+ * @throws what `read` throws, and `bad-record` for a view the forwarder did not
  *   publish, as a head removed while the mark stayed where it was
  */
 export async function readViews(folder, read, { afterListing = async () => {} } = {}) {
   for (;;) {
     const began = await folderThere(folder.views.root);
-    const isWhereItBegan = async () => (await folderThere(folder.views.root)) === began;
-    try {
-      const answer = await read(viewsAt(folder, await readMark(folder), afterListing));
-      if (await isWhereItBegan()) return answer;
-    } catch (error) {
-      if (!(error instanceof ViewRemoved) && !(error instanceof ViewNotRead && !(await isWhereItBegan()))) throw error;
-    }
+    const { startsAgain, comesTo } = await outcomeOf(async () => {
+      const mark = await readMark(folder);
+      if (began === undefined && mark !== NO_MARK) throw new ViewRemoved();
+      return read(viewsAt(folder, mark, afterListing));
+    });
+    if (!startsAgain && (await folderThere(folder.views.root)) === began) return comesTo();
+  }
+}
+
+/** What a read of the views came to: `comesTo`, which gives its answer or throws its failure, or that it `startsAgain`. */
+async function outcomeOf(read) {
+  try {
+    const answer = await read();
+    return { comesTo: () => answer };
+  } catch (error) {
+    if (error instanceof ViewRemoved) return { startsAgain: true };
+    return { comesTo: () => { throw error; } };
   }
 }
 
