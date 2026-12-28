@@ -187,3 +187,14 @@ newest conversation's name and answers "has it left" on two clocks, one for the 
 
 The others: a NATS outage ends the receivers standing by, each of which begins a turn on agy; each one standing by costs a process and
 about 12 requests a second on NATS; and two limits and contracts are to be stated.
+
+## 2026-12-28: the order of agy's conversations is stored, and agy says which have left
+
+Two rulings on the agy findings:
+
+- **The stored form changes.** The board keeps one process's conversations in the order last prompted, in place of the newest one's name, so
+  `BOARD_FORM` is raised. The form it replaces is unreleased; a board made by a build of `main` since 25 December has to be started
+  anew. Rejected: keeping the order in agy's own folders, which rests a board rule on private files, and having receivers infer it,
+  where one missed change leaves two that each think they come later.
+- **Whether a conversation has left is agy's word,** read from a copy of its list. The board's records alone cannot tell a long turn from an
+  aborted one, which is why the first design needed four cases on two clocks.
