@@ -50,6 +50,7 @@ A reviewer of the whole branch reads each of these flows against the change, not
 | `needsItsOwnReceiver` by attachment | pi's turn end while its next turn has begun, or where the last end was not recorded; agy at every trigger |
 | agy is asked before any model call, and its turn is recorded before the hook reads | several conversations in one process, a conversation taken up in a new process after one that recorded no end, whose first request comes to nothing, a `/btw`, a turn begun by another background command, the filing of a turn that holds several messages |
 | the turn's record and the read of the member share the hook's one deadline | a board slow to answer: a call that gives up asks nothing, and the next one asks |
+| every answer gains a field | the start of a local forwarder, which reads `refused` and `why` of its own build's `board forward` (`refusalOfStart`) and so needs no number |
 | every answer gains a field | `board keep`, which reads `board issue`, by hand and in `probes/release.mjs`; every test that compares an answer whole; documents that show an answer |
 | `board keep` refuses an answer of another version | a credential kept in a file from an earlier build; an onboarding script that pipes `issue` into `keep` |
 
@@ -152,7 +153,7 @@ test('a session in a turn needs its own receiver where none is attached for it, 
     - With nothing kept, or kept by another run: `{ run, inherited: task, task, armed, before: null }`.
     - With the same task: as kept, with `armed` as it is now.
     - With another task: as kept, with `task` and `armed` as they are now, and `before: kept.armed`.
-    - Where the agy process cannot be read, `run` is given undefined and the kept run stands. A kept record without a run takes the first one read. So one failed look at the process never makes a running receiver an earlier one's.
+    - Where the agy process cannot be read, `run` is given undefined, not `runKeyOf`'s bare conversation id, and the kept run stands. A kept record without a run takes the first one read. So one failed look at the process never makes a running receiver an earlier one's.
   - `lastReceiver({ presence, here, seen, runs }) → 'runs' | 'ended-untold' | 'none'`, `runs` being `lastStarted`'s, false where there is none.
     - `'none'` where `runs` is false, or `seen.task === seen.inherited`: an earlier process started it.
     - `'ended-untold'` where the record is about this conversation, `receiverEnded`, and `seen.armed !== seen.before`, so that the one that ended is the one started last.
@@ -172,7 +173,8 @@ const ASKED_AT = Object.freeze({
 - Produces, in `receiver-command.mjs`: `startInstruction(command)` for a session's start and a model call, and `stopInstruction(command)` for a turn's
   end. Both open with the text of today up to the command line; the first closes `Then go on with what you were doing.`, the second
   `Then end your turn.`
-- `wasTold` goes, as `inherited` answers what it stood for. The conversation's own record gains `seen`. Each hook that asks `reachDecision` computes it, and writes the record where it changed, whether or not it asks for a receiver.
+- `wasTold` goes, as `inherited` answers what it stood for. The conversation's own record gains `seen`, and keeps two requests: `told`, the latest one
+  whichever hook made it, in place of `startTold`, and `stopTold`, the latest a turn's end made. A turn's end that asks writes both. `last` is `told` for a session's start and a model call, and `stopTold` for a turn's end, failed or not. Each hook that asks `reachDecision` computes it, and writes the record where it changed, whether or not it asks for a receiver.
 
 | Criterion | What holds | Case | Baseline |
 | --- | --- | --- | --- |
@@ -185,6 +187,8 @@ const ASKED_AT = Object.freeze({
 | A7 | a turn's end with the notice still to come answers `{}`; the same at the end of a turn that failed sends back | `agy-hooks` | red first: the first is sent back |
 | A8 | a call asked while its receiver's end was still untold, which then fails before agy shows that end, is sent back | `reach-decision`, over `seenNow` | red first: there is no `seenNow` |
 | A11 | a receiver an earlier agy process started counts as none, though the transcript tells no end of it: asked for at the first call, and again at the turn's end where that call failed or came to nothing, and after the next prompt | `reach-decision`, over `seenNow` | red in the pass: `inherited` left out |
+| A12 | the call a turn's end sends the agent back to carries no second request, after an answer in plain text and after a failed call; a turn's end after a call whose request was left undone still sends back, once | `agy-hooks`, `stop` and then `pre-invocation` over one conversation's files | red in the pass: a turn's end that writes `stopTold` alone |
+| A13 | a hook that cannot read its agy process leaves a running receiver running, before and after | `reach-decision` over `seenNow`, and one `agy-hooks` case with no `harnessProcess` | red in the pass: `runKeyOf` passed as `run` |
 | A9 | a receiver the agent has started and that has not attached yet is not asked for again, though the record holds the end of the one before it | `reach-decision`, over `seenNow` | red first, as A8 |
 | A10 | the hook records the turn's start and then reads the member's record, and still asks where no receiver is attached | `agy-hooks` | red first: the order is the other |
 
@@ -225,6 +229,7 @@ test('whose end the record holds is told by which receiver was attached while an
 });
 ```
 
+  `toldAndStarted` in the hook cases gains the `seen` its conversation would have, so its receiver is this process's.
   The existing A25 case of `reach-decision` keeps the presences of another conversation, and moves its own absent conversation with a running receiver to
   `'nothing'`. The hook cases build a transcript with `receiverStarted()`, and give `Stop` an `error` field for a failed turn. The A11 case that a later call reads nothing, and the
   case that presence is read before the turn is recorded, state rules that no longer hold: A6 and A10 take their places.
@@ -261,7 +266,7 @@ test('whose end the record holds is told by which receiver was attached while an
 
 | Criterion | What holds | Case | Baseline |
 | --- | --- | --- | --- |
-| S1 | twenty messages, each posted as the last is read, are all read, a receiver runs, and no turn was sent back | new unit file | red in the pass: `later-model-call` taken out of both rows of `ASKED_AT` and `turn-end` added to `ended-untold`, so only a turn's end asks as it did: ten in one turn, and no receiver |
+| S1 | twenty messages, each posted as the last is read, are all read, a receiver runs, and no turn was sent back | new unit file | red in the pass: `later-model-call` taken out of both rows of `ASKED_AT` and `turn-end` added to `ended-untold`, so only a turn's end asks as it did: a turn sent back ten times |
 | S6 | an agent that answers in plain text a message shown with no request beside it is sent back once, and a receiver then runs | new unit file | red in the pass: `turn-end` taken out of the `none` row |
 | S2 | over seeded runs of posts, prompts, single failed calls and agy ended and taken up again, its first call failing, stopped with Escape and then prompted, or neither, no idle conversation is without a receiver, every message is read, and no turn is sent back ten times | new unit file | red in the pass: `failed-turn-end` taken out of the `ended-untold` row |
 | S3 | the same as S1 for an agent that leaves the request for the next call | new unit file | red in the pass: the later call not asked |
@@ -279,7 +284,8 @@ test('an agent that does as asked stays in reach through any run of posts, promp
 });
 ```
 
-  `leftWrongAfter` gives one line for each of: no receiver runs, a message unread, a turn sent back ten times or more.
+  `leftWrongAfter` gives one line for each of: no receiver runs, a message unread, a turn sent back ten times or more, a model call that carries two requests, and a receiver that ended because a newer one took its place.
+  The simulated agent starts a receiver for each request a call carries, so a request too many shows. The steps S2 draws keep to one conversation.
 - [ ] **Step 3: see S4 fail as its baseline says, then all pass.** `node --test test/agy-messages-without-a-pause.test.mjs test/scripted-model.test.mjs`
 - [ ] **Step 4: write S5** in the reachability group of `test/flows/agy.flow.mjs`, after the resume case. For each of twelve posts, wait for its `read` fact before the next. Then
   assert that each was handed over once, that the member becomes `listening`, and that nothing the model was asked since the first post holds a line that is `Then end your turn.`, which

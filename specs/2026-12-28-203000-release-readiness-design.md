@@ -66,6 +66,8 @@ asked, and when, plays no part in any of this.
 - **It asks once for one cause,** as today: again only where a receiver has attached since, the conversation was prompted since,
   or the agy process is another. An agent that answers the message alone is asked at its next call, as the answered
   message counts as a prompt.
+- **A model call looks at the latest request, whichever hook made it,** so the call a send-back leads to carries that request alone. A turn's end looks
+  at the latest request a turn's end made, so an agent that left a call's request undone is still sent back, once.
 - **A conversation that does not serve the member needs no rule of its own.** The record is then about another conversation and says nothing
   of this one's receiver, which so counts as running until agy says otherwise. That is today's behaviour, and today's special case for it goes.
 - **A receiver that ends before it attaches** leaves no end on the record, so it counts as running until agy has told the agent. The

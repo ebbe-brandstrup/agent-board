@@ -101,3 +101,11 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   gone, and the simulated runs take in a process that ends and is taken up, which they left out.
 - The held forms now hold `show`, what is inside a fact, waiting answers and types. A message answered with `board post` is
   followed by another call in the simulation, as in agy.
+
+## 2026-12-28: a third reader of the plan
+
+- **A send-back would have been followed at once by a second request.** The requests of a turn's end and those of a model call were remembered apart, which did no harm
+  while only a turn's first call asked. With every call asking, the call a send-back leads to would carry the request twice, and an agent
+  that ran both would have its second receiver end its first. A model call now looks at the latest request, whichever hook made it. Lost: skipping the
+  call after a send-back, which handles that one call and leaves the two memories.
+- The simulated agent starts a receiver for every request it is given, so a request too many shows as a receiver displaced.
