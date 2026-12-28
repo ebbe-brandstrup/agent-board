@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { RecordUnavailable } from '../src/local/record-hold.mjs';
 import { makeRecordWhereThereIsNone, openRecordForWriting } from '../src/local/record-store.mjs';
@@ -368,7 +368,7 @@ test("a record is made only once the work before it has settled, its file empty 
   const seen = {};
   await makeRecordWhereThereIsNone(file, async (record) => {
     seen.token = record.commitToken(0);
-    seen.bytes = statSync(file).size;
+    seen.bytes = (await stat(file)).size;
     await assert.rejects(makeRecordWhereThereIsNone(file, async () => { seen.another = true; }), RecordUnavailable);
   });
   const record = openRecordForWriting(file, { clock: virtualClock() });
