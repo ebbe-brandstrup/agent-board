@@ -40,3 +40,8 @@ The full gate failed twice on a branch that changes no program code, in two diff
 counted twice in the agy flow, and `chmod` refused with `ENOENT` in the case of a Codex hook ended at its timeout while
 it arms. The first was a real fault. The suite is not robust until a failing run means a fault: the second case is to be
 understood, and so is every other case that depends on timing or on the order in which a program it starts does things.
+
+## `board post --help` does not say what form `--id` takes
+
+`--id` takes a ULID in capitals, and the help says only `--id <msg>`. A program that posts under an id of its own, to
+make a repeat the same post, cannot learn the form from the command.
