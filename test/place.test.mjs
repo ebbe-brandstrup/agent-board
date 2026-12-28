@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
-import { hasLeft, NOTHING_SEEN, placeNow, placeOf } from '../src/receiver/place.mjs';
+import { hasLeft, placeNow, placeOf } from '../src/receiver/place.mjs';
 import { ASKS } from '../src/receiver/receiver-asks.mjs';
 import { answeredWalk } from '../src/walk.mjs';
 
@@ -31,7 +31,7 @@ test('as the conversation that serves leaves, a receiver gives way for one look 
       [ASKS.conversations]: () => ({ prompted, holding: [] }),
       [ASKS.says]: ({ session }) => (gone.includes(session) ? 'gone' : undefined),
     };
-    const placeAt = async (left) => (await answeredWalk(placeNow({ own, leases: { presence: 3_000, turn: 20_000 }, starting: false, seen: { ...NOTHING_SEEN, left } }), answers, 'the look')).place;
+    const placeAt = async (seenLeft) => (await answeredWalk(placeNow({ own, leases: { presence: 3_000, turn: 20_000 }, starting: false, seenLeft }), answers, 'the look')).place;
     const places = await Promise.all([0, 1, 2, 3].map(placeAt));
     return places.indexOf('takes');
   };

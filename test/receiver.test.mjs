@@ -458,34 +458,12 @@ test('a receiver whose place another conversation of its process takes stands by
   assert.ok(asks.filter(({ ask }) => ask === ASKS.commit).every(({ time }) => time >= back));
 });
 
-test('a receiver standing by looks at the board every two seconds, and asks its harness about the turn of the conversation that serves only once that has had no receiver for a presence lease, and again as often as a waiter lease is renewed', async () => {
+test('a receiver standing by looks again each time a waiter lease is renewed while the conversation that serves has had no receiver for a presence lease, asking its harness about its turn only then', async () => {
   const asks = [];
   await walked({ ...agyReceiver, timeout: 2 * PRESENCE_MS }, { presence: () => servedByAnother({ servedUntil: 0 }), conversations: () => promptedInOrder(session, OTHER), says: ({ ofItsTurn }) => (ofItsTurn ? 'running' : undefined) }, asks);
   const looks = asks.filter(({ ask }) => ask === ASKS.says);
   const ofItsTurn = looks.filter((look) => look.ofItsTurn);
-  assert.deepEqual(looks.map(({ time }) => time), Array.from({ length: looks.length }, (_, look) => look * STANDING_BY_MS));
-  assert.equal(looks.length, 2 * PRESENCE_MS / STANDING_BY_MS + 1);
-  assert.deepEqual(ofItsTurn.map(({ time }) => time), [1, 4 / 3, 5 / 3, 2].map((leases) => leases * PRESENCE_MS));
-});
-
-test('a receiver standing by takes its place at its next look once its conversation is prompted, or the one that serves is gone, however long ago that one last had a receiver', async () => {
-  const from = PRESENCE_MS + STANDING_BY_MS;
-  for (const then of [
-    { conversations: (_ask, { time }) => (time < from ? promptedInOrder(session, OTHER) : promptedInOrder(OTHER, session)), says: ({ ofItsTurn }) => (ofItsTurn ? 'running' : undefined) },
-    { conversations: () => promptedInOrder(session, OTHER), says: ({ ofItsTurn }, { time }) => (time < from ? ofItsTurn && 'running' : 'gone') },
-  ]) {
-    const asks = [];
-    await walked({ ...agyReceiver, timeout: 2 * PRESENCE_MS }, { presence: () => servedByAnother({ servedUntil: 0 }), ...then }, asks);
-    assert.equal(recorded(asks)[0].time, from);
-  }
-});
-
-test('a receiver standing by gives way for one look, not for one renewal, once its harness says that no turn runs in the conversation that serves', async () => {
-  const asks = [];
-  const [LATER, idleFrom] = ['prompted-later', PRESENCE_MS + 1];
-  const says = ({ session: of, ofItsTurn }, { time }) => (!ofItsTurn ? undefined : of === OTHER && time >= idleFrom ? 'idle' : 'running');
-  await walked({ ...agyReceiver, timeout: 2 * PRESENCE_MS }, { presence: () => servedByAnother({ servedUntil: 0 }), conversations: () => promptedInOrder(session, LATER, OTHER), says }, asks);
-  assert.equal(recorded(asks)[0].time, PRESENCE_MS + PRESENCE_MS / RENEWALS_PER_LEASE + STANDING_BY_MS);
+  assert.deepEqual([looks.length - ofItsTurn.length, ofItsTurn.map(({ time }) => time)], [PRESENCE_MS / STANDING_BY_MS, [1, 4 / 3, 5 / 3, 2].map((leases) => leases * PRESENCE_MS)]);
 });
 
 test('a receiver standing by waits out a board it cannot reach, where one that starts or serves then ends by its refusal', async () => {

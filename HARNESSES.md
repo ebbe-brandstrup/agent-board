@@ -283,9 +283,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
   (`CASCADE_RUN_STATUS_IDLE`), as it did within 1.5 seconds of Escape; it has not while the list says it runs
   (`CASCADE_RUN_STATUS_RUNNING`), however long the turn. A `/btw` is never in that list: one that is there has left only a
   turn lease after a receiver of it ended, as has any conversation where the list cannot be read or says anything else. The
-  board asks the list only once that presence lease has passed, a copy each time. While the answer is that the conversation is
-  there still, it asks the list again only as often as a waiter lease is renewed, and goes on looking at the board and for the
-  folder every 2 seconds. None of this is documented by agy; seen on agy 1.6.4.
+  board asks the list only once that presence lease has passed, a copy each time, as often as a waiter lease is renewed. None of
+  this is documented by agy; seen on agy 1.6.4.
 - **Before the first prompt:** a bare launch fires no hook until the first typed prompt, which fires `SessionStart`;
   `agy -i '<prompt>'` fires `SessionStart` at launch, and the door's `systemMessage` tells the agent its member
   identity and asks it to start the receiver in that first turn. Until that first hook runs, a bare launched session

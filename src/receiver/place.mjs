@@ -1,7 +1,6 @@
 import { isSameProcess } from '../process-identity.mjs';
 import { SessionId } from '../session-id.mjs';
 import { ASKS } from './receiver-asks.mjs';
-import { RENEWALS_PER_LEASE } from './waiter.mjs';
 
 /**
  * Which receiver serves the member where one harness process holds several conversations, each with a receiver of its own,
@@ -46,26 +45,22 @@ export function isAnotherConversation(serving, own) {
   return serving.session !== undefined && serving.session !== own.session && isSameProcess(serving.harness, own.harness);
 }
 
-/** What a receiver's earlier looks at its place leave for the next, before the first and wherever they no longer hold. */
-export const NOTHING_SEEN = Object.freeze({ left: 0, askAgainFrom: -Infinity });
-
 /**
  * Looks at the receiver's place, `placeOf`, as asks (`receiverWalk`).
  *
- * @param {{ own: object, leases: { presence: number, turn: number }, starting: boolean, seen: { left: number, askAgainFrom: number } }} input
- *   `own` and `starting` as `placeOf` takes them, and what the look before this one gave as `seen`, `NOTHING_SEEN` at first:
- *   at how many looks up to it, each following the other, the conversation that serves had left, and when `whetherLeft` is to
- *   ask about its turn again
- * @returns {Generator<object, { place: string, serving: object, seen: { left: number, askAgainFrom: number } }, unknown>} the
- *   place, what the member's record holds, and what the next look is given
+ * @param {{ own: object, leases: { presence: number, turn: number }, starting: boolean, seenLeft: number }} input `own` and
+ *   `starting` as `placeOf` takes them, and at how many looks before this one, each following the other, the conversation that
+ *   serves had left
+ * @returns {Generator<object, { place: string, serving: object, left: boolean }, unknown>} the place, what the member's
+ *   record holds, and whether the conversation it is about has left
  */
-export function* placeNow({ own, leases, starting, seen }) {
+export function* placeNow({ own, leases, starting, seenLeft }) {
   const serving = yield { ask: ASKS.presence };
-  if (!isAnotherConversation(serving, own)) return { serving, seen: NOTHING_SEEN, place: placeOf({ serving, own, starting }) };
+  if (!isAnotherConversation(serving, own)) return { serving, left: false, place: placeOf({ serving, own, starting }) };
   const { prompted } = yield { ask: ASKS.conversations, holder: own.harness };
-  const { left, askAgainFrom } = yield* whetherLeft({ ...serving, askAgainFrom: seen.askAgainFrom }, leases);
-  const isNext = left && seen.left >= (yield* promptedAfter(own, serving, prompted));
-  return { serving, seen: { left: left ? seen.left + 1 : 0, askAgainFrom }, place: placeOf({ serving, own, prompted, isNext, starting }) };
+  const left = yield* hasLeft(serving, leases);
+  const isNext = left && seenLeft >= (yield* promptedAfter(own, serving, prompted));
+  return { serving, left, place: placeOf({ serving, own, prompted, isNext, starting }) };
 }
 
 /** How many conversations were prompted after `own`, the one that serves aside, and are there still. */
@@ -88,28 +83,11 @@ function* promptedAfter(own, serving, prompted) {
  * @param {{ presence: number, turn: number }} leases the board's
  * @returns {Generator<object, boolean, unknown>}
  */
-export function* hasLeft(conversation, leases) {
-  return (yield* whetherLeft(conversation, leases)).left;
-}
-
-/**
- * `hasLeft` for a receiver that looks again and again. Asking a harness about a turn costs a copy of its list, so an answer by
- * which the conversation is there still holds until `askAgainFrom`, for as long as a waiter lease goes unrenewed, and until
- * then only whether the conversation is gone is asked.
- *
- * @param {{ session: string, servedUntil?: number, askAgainFrom?: number }} conversation
- * @param {{ presence: number, turn: number }} leases
- * @returns {Generator<object, { left: boolean, askAgainFrom: number }, unknown>}
- */
-function* whetherLeft({ session, servedUntil = -Infinity, askAgainFrom = -Infinity }, { presence, turn }) {
-  const now = yield { ask: ASKS.time };
-  const unservedFor = now - servedUntil;
-  const isHeld = now < askAgainFrom;
-  const said = yield { ask: ASKS.says, session, ofItsTurn: unservedFor >= presence && !isHeld };
-  if (said === 'gone') return { left: true, askAgainFrom: -Infinity };
-  if (isHeld) return { left: false, askAgainFrom };
-  const left = said !== 'running' && unservedFor >= (said === 'idle' ? presence : turn);
-  return { left, askAgainFrom: left || unservedFor < presence ? -Infinity : now + presence / RENEWALS_PER_LEASE };
+export function* hasLeft({ session, servedUntil = -Infinity }, { presence, turn }) {
+  const unservedFor = (yield { ask: ASKS.time }) - servedUntil;
+  const said = yield { ask: ASKS.says, session, ofItsTurn: unservedFor >= presence };
+  if (said === 'gone') return true;
+  return said !== 'running' && unservedFor >= (said === 'idle' ? presence : turn);
 }
 
 /**
