@@ -1,19 +1,19 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CHECK = fileURLToPath(new URL('../scripts/check-docs.mjs', import.meta.url));
-/** The README and the documents it links to, each linking only among them, and the harness contract. */
-const DOCUMENTS = ['README.md', 'KNOWN_LIMITATIONS.md', 'TECH_DEBT.md', 'HARNESSES.md'];
+/** The user documents and what they link to, each linking only among them, and the harness contract. */
+const DOCUMENTS = ['docs', 'HARNESSES.md', 'KNOWN_LIMITATIONS.md', 'TECH_DEBT.md', 'TESTING.md'];
 
 function documentsFolder(t) {
   const folder = mkdtempSync(path.join(tmpdir(), 'check-docs-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
-  for (const name of DOCUMENTS) copyFileSync(fileURLToPath(new URL(`../${name}`, import.meta.url)), path.join(folder, name));
+  for (const name of DOCUMENTS) cpSync(fileURLToPath(new URL(`../${name}`, import.meta.url)), path.join(folder, name), { recursive: true });
   return folder;
 }
 

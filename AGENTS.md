@@ -40,6 +40,8 @@ A new command meets this from its first version.
 
 ## Changing the board
 
+- This repository is public. Keep private project names, personal tools and private paths out of code, documents, images
+  and commit messages.
 - A rule lives in a pure core. A command, a harness's door and a board's adapter translate and hold none. Where a
   decision falls between calls to a board or a server, write it as a walk (`src/walk.mjs`), so unit cases can hold it. A
   plan names the core that holds each new rule.
@@ -62,6 +64,12 @@ A new command meets this from its first version.
 
 ## Where things are written down
 
+- [`README.md`](README.md): what the board is, for a reader who has never seen it.
+- [`docs/cli-reference.md`](docs/cli-reference.md): every command, what it answers, and the grants tables.
+- [`docs/local-and-nats.md`](docs/local-and-nats.md): settings, a board shared by several users, and a NATS board.
+- [`docs/harnesses.md`](docs/harnesses.md): how a user connects each harness. `HARNESSES.md` is the contract for adding one.
+- [`docs/owner-conversations.md`](docs/owner-conversations.md): how a person talks with their agents through the board.
+- [`docs/recorder-and-views.md`](docs/recorder-and-views.md): the read-only copy for searching and tracing.
 - [`TESTING.md`](TESTING.md): how tests are written and reviewed here.
 - [`ROADMAP.md`](ROADMAP.md): what the board is to become next.
 - [`EFFORTS.md`](EFFORTS.md): the efforts that shaped it, each with its design, plan and journal.
