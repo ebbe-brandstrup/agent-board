@@ -128,7 +128,8 @@ shown why the board refused a door, in the session's own window. pi has one more
 while a receiver does not stop, which holds pi open unless the extension lets go.
 
 **A board that accepts a connection and never answers** is a stand-in case, in `nats-doors.integration.mjs`:
-`board-read` given a `--timeout` ends by it, its output whole and the read kept.
+`board-read` given a `--timeout` ends by it, its output whole and the read kept; and a forwarder and a watching
+recorder told to stop while they connect to it end, which only their processes show, as the connect holds one.
 
 **A receiver whose ask of a kept read the board never decides** is a real-system case, in
 `board-receive-command.integration.mjs`: its process ends once it has handed a message over, with the forwarder held.
@@ -167,6 +168,9 @@ all of it overruns the server however fast the case reads.
 
 **An inbox on a NATS board** has one real-system case in the same file, on the same server: one of more than the server
 keeps waiting for one connection, listed whole.
+
+**A post a NATS server has not copied among the unread entries yet** is a real-system case in the same file: only the
+server shows what it writes on what it copies. The case has it copy nothing more, so the wait is as long as it needs.
 
 **More messages to a retired member than a pass returns on a NATS board** is a real-system case, in
 `board-port-nats.integration.mjs`: only the server shows that each look finds what the pass before left, past the

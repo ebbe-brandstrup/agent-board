@@ -1,4 +1,6 @@
 import { BoardRefusal } from '../refusal.mjs';
+import { unlessStopped } from './asking-again.mjs';
+import { stopOfTheRun } from './failures.mjs';
 
 /**
  * A connection to the board kept for a process's operations, made again whenever the one before
@@ -15,17 +17,26 @@ import { BoardRefusal } from '../refusal.mjs';
  *   connection closes first.
  * - `close()` closes the connection, waiting for one still being made.
  *
+ * With `signal`, the stop of the run the connection is for ends every wait for one being made, `close()`'s
+ * included, with the signal's reason, however long the server leaves the connect unanswered; and none is
+ * begun after it, so work the run still does as it ends is done where a connection is open, and fails with
+ * that reason where none is. The client library offers no way to end a connect under way, so it is left to
+ * end by its own limit, holding the process unless that exits (`ended` in `process-io.mjs`), and what it makes is closed.
+ *
  * @param {() => Promise<{ isClosed: () => boolean, close: () => Promise<void>, whileOpen: (work: Promise<unknown>) => Promise<unknown> }>} connect
  *   refuses `no-board` where the server cannot be reached
  * @param {string} where the board, as a refusal names it
+ * @param {{ signal?: AbortSignal }} [run]
  */
-export function reconnecting(connect, where) {
+export function reconnecting(connect, where, { signal } = {}) {
   let made;
   let current;
   let closed = false;
   const open = () => {
     if (closed) return Promise.reject(new BoardRefusal('no-board', `the connection to ${where} was closed by its process`));
     if (current?.isClosed()) [made, current] = [undefined, undefined];
+    if (current !== undefined) return made;
+    if (signal?.aborted) return Promise.reject(stopOfTheRun(signal.reason));
     made ??= connect().then(
       (client) => (current = client),
       (error) => {
@@ -33,7 +44,7 @@ export function reconnecting(connect, where) {
         throw error;
       },
     );
-    return made;
+    return unlessStopped(() => made, signal);
   };
   return {
     open,
@@ -43,8 +54,10 @@ export function reconnecting(connect, where) {
     },
     close: async () => {
       closed = true;
-      const client = await made?.catch(() => undefined);
-      await client?.close();
+      const closing = made?.then((client) => client.close(), () => {});
+      const isStillBeingMade = current === undefined;
+      if (isStillBeingMade && signal?.aborted) closing?.catch(() => {});
+      else await closing;
     },
   };
 }

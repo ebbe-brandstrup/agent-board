@@ -5111,8 +5111,8 @@ var DEFAULT_LEASES = Object.freeze({
 var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
 var REFUSAL10 = { code: "bad-config", what: "the board's leases" };
-function timingOf(settings, clock, { deadline: deadline2 = Infinity } = {}) {
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2 });
+function timingOf(settings, clock, { deadline: deadline2 = Infinity, signal } = {}) {
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2, ...signal === void 0 ? {} : { signal } });
 }
 function checkedLeases(settings) {
   return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL10);
@@ -20815,13 +20815,15 @@ function transportFor(server) {
 }
 
 // src/nats/reconnecting.mjs
-function reconnecting(connect2, where) {
+function reconnecting(connect2, where, { signal } = {}) {
   let made;
   let current;
   let closed = false;
   const open8 = () => {
     if (closed) return Promise.reject(new BoardRefusal("no-board", `the connection to ${where} was closed by its process`));
     if (current?.isClosed()) [made, current] = [void 0, void 0];
+    if (current !== void 0) return made;
+    if (signal?.aborted) return Promise.reject(stopOfTheRun(signal.reason));
     made ??= connect2().then(
       (client) => current = client,
       (error) => {
@@ -20829,7 +20831,7 @@ function reconnecting(connect2, where) {
         throw error;
       }
     );
-    return made;
+    return unlessStopped(() => made, signal);
   };
   return {
     open: open8,
@@ -20839,8 +20841,12 @@ function reconnecting(connect2, where) {
     },
     close: async () => {
       closed = true;
-      const client = await made?.catch(() => void 0);
-      await client?.close();
+      const closing = made?.then((client) => client.close(), () => {
+      });
+      const isStillBeingMade = current === void 0;
+      if (isStillBeingMade && signal?.aborted) closing?.catch(() => {
+      });
+      else await closing;
     }
   };
 }
@@ -21864,7 +21870,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
   const { clock, leases } = timing;
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: "forwarder", permissions: forwarderPermissions() });
   const holder = randomBytes7(8).toString("hex");
-  const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server);
+  const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server, { signal });
   const issued = issuedMembers();
   const settled = settledRetirements();
   const awaited = awaitedMessages(settled);
@@ -22253,7 +22259,7 @@ var PULL_MS = 3e4;
 var LEAST_PULL_MS = 250;
 var LOOK_PACE_MS = 500;
 function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harnessLives } = {}) {
-  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server);
+  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal });
   const as = (operation) => (...args) => connection.whileOpen((opened2) => operation(opened2, ...args));
   const asCaller = (operation) => as((client, caller, ...asked) => {
     requireCaller(client, caller);
@@ -22695,8 +22701,8 @@ var ADAPTERS2 = {
     return { port, forward: forwardingOnNats(config, timing), keep: (options) => runKeeper(config, options), installation, where: config.server, close };
   }
 };
-function openBoard(config, { env, clock, running, timeout: timeout2 }) {
-  const timing = timingOf(config.leases, clock, { deadline: timeout2 === void 0 ? Infinity : clock.now() + timeout2 });
+function openBoard(config, { env, clock, running, timeout: timeout2, signal }) {
+  const timing = timingOf(config.leases, clock, { deadline: timeout2 === void 0 ? Infinity : clock.now() + timeout2, signal });
   return { ...ADAPTERS2[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing, deadline: timing.deadline };
 }
 
@@ -22961,7 +22967,7 @@ function processIo() {
   let resolved;
   const boardEnv = () => resolved ??= configFoundFromAnyFolder(process.env, () => process.cwd());
   const config = () => configured ??= readConfig({ env: boardEnv(), platform: process.platform, readFile: readFileSync2, homedir: homedir() });
-  const board = async ({ timeout: timeout2 } = {}) => opened2 ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout: timeout2 });
+  const board = async ({ timeout: timeout2, signal } = {}) => opened2 ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout: timeout2, signal });
   let above;
   const harnessAboveThis = () => above ??= harnessAbove(sessionProcessId(), readProcess);
   let identity;
@@ -22972,9 +22978,11 @@ function processIo() {
     const harness = wrapped ? await harnessLives(await harnessProcess()) : "unknown";
     return processReading({ signalled, parentChanged: sessionEnded(), between: wrapped ? "wrappers" : "nothing", harness });
   };
+  const stops = [];
   const stopSignal = (signals = ["SIGTERM", "SIGINT"], stopping = STOPPING.forcible) => {
     const stop = new AbortController();
     for (const signal of signals) stopping(signal, () => stop.abort());
+    stops.push(stop.signal);
     return stop.signal;
   };
   return {
@@ -23000,6 +23008,7 @@ function processIo() {
     emit,
     env: process.env,
     stopSignal,
+    stopAsked: () => stops.some(({ aborted }) => aborted),
     harnessProcess,
     eventTime: () => started ??= harnessAboveThis().then((above2) => startOf(startedByTheHarness(above2, process.pid), systemClock.now)),
     detach: ({ input, harnessProcess: watching, command }) => startedApart([...commandApart(command), "--harness-process", JSON.stringify(watching)], input),
@@ -23045,12 +23054,9 @@ var THIS_PROCESS = {
   exit: () => process.exit()
 };
 async function ended(outcome2, io2, to = THIS_PROCESS) {
-  if (outcome2.gaveUp !== true) {
-    await io2.closeBoard();
-    finish(outcome2, to);
-    return;
-  }
+  if (outcome2.gaveUp !== true) await io2.closeBoard();
   finish(outcome2, to);
+  if (outcome2.gaveUp !== true && !io2.stopAsked()) return;
   await Promise.all([to.stdout, to.stderr].map((stream) => new Promise((resolve2) => stream.write("", resolve2))));
   to.exit();
 }

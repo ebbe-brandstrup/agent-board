@@ -73,13 +73,14 @@ const LOOK_PACE_MS = 500;
  *
  * @param {{ server: string, ca?: string }} config
  * @param {Record<string, string | undefined>} env the environment, for `BOARD_KEEPER`
- * @param {import('../timing.mjs').Timing} timing the clock the port reads
+ * @param {import('../timing.mjs').Timing} timing the clock the port reads, and the stop of the command, which
+ *   ends every wait of the port's with its reason, a wait for a connection being made among them
  * @param {{ harnessLives?: (recorded: object | undefined) => Promise<'alive' | 'gone' | 'unknown'> }} [checks]
  *   how a recorded harness process is checked; on this host, by default
  * @returns {{ port: import('../adapter.mjs').BoardPort, close: () => Promise<void> }}
  */
 export function openNatsBoard(config, env, timing, { harnessLives = harnessLivesHere } = {}) {
-  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server);
+  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal });
   /** An operation that settles as a whole once the connection closes. */
   const as = (operation) => (...args) => connection.whileOpen((opened) => operation(opened, ...args));
   /** An operation asked as its first argument, `requireCaller` asked of it first, so the operation itself never asks. */

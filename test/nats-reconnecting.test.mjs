@@ -1,4 +1,4 @@
-import { test } from './support/values/watchdog.mjs';
+import { eventually, settles, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { reconnecting } from '../src/nats/reconnecting.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -81,4 +81,42 @@ test('closing while the connection is still being made closes it once it is made
   release();
   await Promise.all([opening, closing]);
   assert.deepEqual(made.map((one) => one.isClosed()), [true]);
+});
+
+/** A run asked to stop while its connection is still being made, by a server that has not answered. */
+function stoppedWhileConnecting() {
+  const { connect, made } = server();
+  const run = new AbortController();
+  const answered = Promise.withResolvers();
+  const connection = reconnecting(() => answered.promise.then(connect), 'nats://127.0.0.1:4222', { signal: run.signal });
+  const waiting = connection.whileOpen(async () => 'done');
+  waiting.catch(() => {});
+  run.abort();
+  return { connection, waiting, made, answer: answered.resolve, isTheStop: (error) => error === run.signal.reason };
+}
+
+test("a run's stop ends its wait for a connection still being made, and closing it, however long the server leaves the connect unanswered", async (t) => {
+  const { connection, waiting, isTheStop } = stoppedWhileConnecting();
+  await assert.rejects(settles(t.signal, waiting, 'the wait ends with the run'), isTheStop);
+  await settles(t.signal, connection.close(), 'closing does not wait for the connection');
+});
+
+test('a connection made after its run stopped waiting for it is closed', async (t) => {
+  const { connection, waiting, made, answer, isTheStop } = stoppedWhileConnecting();
+  await assert.rejects(settles(t.signal, waiting, 'the wait ends with the run'), isTheStop);
+  await connection.close();
+  answer();
+  await eventually(t.signal, () => made.map((one) => one.isClosed()), ([closed]) => closed === true, 'the late connection is closed');
+});
+
+test("after its run's stop, work is done on a connection that is open, and none is made for it", async () => {
+  const { connect, made, closeAll } = server();
+  const run = new AbortController();
+  const connection = reconnecting(connect, 'nats://127.0.0.1:4222', { signal: run.signal });
+  await connection.open();
+  run.abort();
+  assert.equal(await connection.whileOpen(async () => 'the record let go'), 'the record let go');
+  closeAll();
+  await assert.rejects(connection.whileOpen(async () => 'done'), (error) => error === run.signal.reason);
+  assert.equal(made.length, 1);
 });

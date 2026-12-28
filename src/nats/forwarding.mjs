@@ -57,14 +57,14 @@ const MOST_RETURNED = 20;
  * progresses, after each request it decides (`runForwarding`). A request the server does not answer
  * in time is asked again for the connection lease, so a slow server holds the forwarder, whose
  * record then lapses; a read it leaves unanswered for that long refuses the one request whose decision
- * needs it, and `signal` ends any wait for an answer at once; a connection that closes, as a server restarted or a
+ * needs it, and `signal` ends any wait for an answer, or for a connection being made, at once; a connection that closes, as a server restarted or a
  * network dropped closes it, is made again at the next pass or renewal, so it does not stop a
  * watching forwarder, which says why it cannot reach the server (`runForwarding`). A credential the
  * server refuses stops it, with that refusal. A board that does not name this build's form, as one
  * another build made, or one whose provisioning was cut short, is refused before it serves. Once it
  * serves, nothing the board holds ends it or holds up another member's request: what it cannot read is
  * said (`sayingOnce`), and refuses at most the request whose decision needs it. It removes its record
- * when it stops.
+ * when it stops, over the connection it has; where it has none then, the record lapses by itself.
  *
  * @param {{ server: string, issuer: string, ca?: string }} config
  * @param {{ grants: string, input: string, watch?: number, emit: (value: unknown) => void,
@@ -81,7 +81,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
   const { clock, leases } = timing;
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: 'forwarder', permissions: forwarderPermissions() });
   const holder = randomBytes(8).toString('hex');
-  const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server);
+  const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server, { signal });
   const issued = issuedMembers();
   const settled = settledRetirements();
   const awaited = awaitedMessages(settled);

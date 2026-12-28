@@ -7,9 +7,10 @@ export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 
 /**
  * @typedef {object} CommandIo what a subcommand may reach beyond its arguments
- * @property {(limit?: { timeout?: number }) => Promise<{ port: object, forward?: Function, wakeInterval: number }>} board the
+ * @property {(limit?: { timeout?: number, signal?: AbortSignal }) => Promise<{ port: object, forward?: Function, wakeInterval: number }>} board the
  *   configured board, opened at the first call; a command with a time limit gives it as `timeout`, in
- *   milliseconds, at that call, and the board ends every wait it makes for the command by then
+ *   milliseconds, at that call, and the board ends every wait it makes for the command by then; one that asks the
+ *   board through its port until it is stopped gives its `signal`, which ends a wait on a NATS server
  * @property {(limit?: { timeout?: number }) => Promise<object>} port the configured board's port, as `board` opens it
  * @property {() => Promise<string>} readStdin all of standard input
  * @property {(path: string) => Promise<string>} readFile the text of the file at `path`, as UTF-8

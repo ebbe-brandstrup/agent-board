@@ -342,7 +342,7 @@ following the filters with one long-lived consumer each, as the listener does, w
 
 When a receiver wakes a session it says how many more messages wait, and on NATS that count asks the server about
 each of the member's unread entries not handed to the run, whether its message was read and whether it was returned,
-the two asked together, with no time bound. Entries whose read or return the board holds
+the two asked together, with no time bound, and the same about each post the server has not copied among the entries yet. Entries whose read or return the board holds
 are counted out but not removed, so until looks drain them the count's cost grows with that backlog. A look itself is
 bounded by its deadline and removes what it passes, so the backlog shrinks with each wait, and the count runs once
 per wake. Revisit if a wake is seen to lag on a member with a large backlog; the count could stop at the frame's
@@ -874,9 +874,18 @@ thread of thousands of posts is seen in use: the entry would then keep a summary
 
 ## On NATS, the owner's unread entries stay until something receives for the owner
 
-A member's unread entries are removed by its receiver's look, and the owner has no receiver. A starting forwarder walks
+A member's unread entries are removed by its receiver's look, all but the newest, and the owner has no receiver. A starting forwarder walks
 them all: the first post after its start took 488 ms with 2000 entries and 39 ms with none. Revisit when a forwarder's
 start is seen to be slow on an owner's board: reading a message would then remove its entry.
+
+## On NATS, the unread inbox of a member with no unread entry left asks about its whole history
+
+A listing of what is unread reads the member's posts after the last one the server copied among its unread entries, which
+the newest entry says. A forwarder that returns a retired member's messages removes every entry, so listing that member's
+inbox with `--unread` then goes over each message it was ever sent, without its text, at two small requests each. So does
+listing or counting a member's unread where every entry was removed before looks left the newest, until its next message.
+Revisit if such a listing is seen to be slow: the return would then leave the newest entry too, and a pass over many
+retired members would have to pass those by without using up its bound.
 
 ## What an agent said with `board ask` can be applied to an earlier turn
 

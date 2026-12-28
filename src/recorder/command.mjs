@@ -22,10 +22,11 @@ export const RECORD = new Command({
     'bad-invocation': 'an argument is missing, malformed or not one the command takes, or a NATS board is given no --view',
   },
   run: async ({ as, view, watch }, io) => {
-    const board = await io.board();
+    const signal = io.stopSignal?.();
+    const board = await io.board({ signal });
     const file = viewFileOf({ named: view, board: board.view, cwdOf: () => process.cwd() });
     const target = otlpTarget(io.env ?? {});
     const send = target === undefined ? undefined : otlpSender(target, { clock: board.timing.clock, lease: board.timing.leases.send });
-    return recordBoard({ port: board.port, member: as, file, where: board.where, send, watch, emit: io.emit, signal: io.stopSignal?.(), clock: board.timing.clock });
+    return recordBoard({ port: board.port, member: as, file, where: board.where, send, watch, emit: io.emit, signal, clock: board.timing.clock });
   },
 });
