@@ -1,4 +1,4 @@
-import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach, WATCHDOG_MS } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { chmod, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -23,7 +23,7 @@ describe("a member's file that the forwarder or another member cannot read", () 
   let signal;
   beforeEach(async (t) => {
     signal = t.signal;
-    board = await newLocalBoard();
+    board = await newLocalBoard({ leases: { presence: 10 * WATCHDOG_MS } });
     files = boardFiles(board.folder, signal);
     await board.grant(GRANTS);
     locked = [];

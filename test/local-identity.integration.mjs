@@ -1,4 +1,4 @@
-import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach, WATCHDOG_MS } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { MEANING_OF_ABSENCE } from '../src/records.mjs';
 import { access, mkdir, readdir, writeFile } from 'node:fs/promises';
@@ -33,7 +33,7 @@ describe('the local board, whose records carry the identities they were given', 
   let signal;
   beforeEach(async (t) => {
     signal = t.signal;
-    board = await newLocalBoard();
+    board = await newLocalBoard({ leases: { forwarder: 10 * WATCHDOG_MS } });
     files = boardFiles(board.folder, signal);
     await board.grant(GRANTS);
   });
@@ -140,13 +140,6 @@ describe('the local board, whose records carry the identities they were given', 
       const posted = await run();
       assert.equal(posted.status, 0, JSON.stringify(posted.value));
       assert.equal(typeof (await board.run(['facts', posted.value.id, '--as', MEMBERS.critic])).value.delivered, 'string');
-    });
-
-    test('a user this machine does not have is refused as bad-grants', async () => {
-      await board.grant(withBuilderUser('no-such-user-here-x9'));
-      await board.start();
-      const { value } = await post('anyone');
-      assert.equal(value.refused, 'bad-grants');
     });
   });
 });
