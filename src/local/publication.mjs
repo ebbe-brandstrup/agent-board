@@ -9,7 +9,7 @@ import { makeRecordWhereThereIsNone } from './record-store.mjs';
 import { entriesReplaced } from './thread-views.mjs';
 import { headNames, readMark, threadEntryNames } from './view-reads.mjs';
 import { markText, pageOf, publicationOf } from './view-publication.mjs';
-import { badView, headsBefore, isReplacedBy, linkName, nextToCheck, parseMark, parsePage, unreadableView, describesTheRecord } from './views.mjs';
+import { badView, failedWriteComesTo, headsBefore, isReplacedBy, linkName, nextToCheck, parseMark, parsePage, unreadableView, describesTheRecord } from './views.mjs';
 
 /**
  * The forwarder's publication of the record's views (`views.mjs`), which members read in place of
@@ -32,6 +32,11 @@ import { badView, headsBefore, isReplacedBy, linkName, nextToCheck, parseMark, p
  * forwarder lease says: a forwarder stopped part way through keeps its hold, and no other writes a
  * view until it goes on or has ended, so it never resumes over another's views. A forwarder that
  * finds the record held ends the earlier holders that may hold it (`earlierHoldersEnded`).
+ *
+ * The views can go away at any point of a write, as where a person or a cleanup tool removes their
+ * folder. That is a view lost, not a fault that ends the forwarder: under the same hold every view is
+ * set aside and published again from the record's first commit, as where the mark is lost
+ * (`publishedAgainWhereLost`).
  */
 
 /**
@@ -67,25 +72,52 @@ import { badView, headsBefore, isReplacedBy, linkName, nextToCheck, parseMark, p
  * @throws {import('./record-hold.mjs').RecordUnavailable} where another connection holds the record,
  *   no view written
  * @throws {BoardRefusal} `bad-record` where a view of the board cannot be read by this process, or a
- *   view could not be written in `MAX_COMMIT_TRIES` tries; `no-board` where the board folder is gone
+ *   view could not be written in `MAX_COMMIT_TRIES` tries, or the views were taken away under each of
+ *   as many; `no-board` where the board folder is gone
  */
 export async function publish(folder, record, options) {
   return record.whileHeld(() => publishedWhileHeld(folder, record, options));
 }
 
-async function publishedWhileHeld(folder, record, { now, progressed = async () => {}, syncFolder }) {
-  const last = record.commitNumber();
-  const views = viewsOf(folder, record, { now, progressed, syncFolder });
+async function publishedWhileHeld(folder, record, options) {
+  const views = viewsOf(folder, record, options);
+  return publishedAgainWhereLost(folder, () => publishedFromTheMark(folder, record, views), () => publishedFromTheFirst(record, views));
+}
+
+async function publishedFromTheMark(folder, record, views) {
   const mark = await markAsWritten(folder);
-  if (mark !== undefined && describesTheRecord(mark, record.commitToken)) {
-    for (let commit = mark.commit + 1; commit <= last; commit += 1) await views.commitPublished(commit);
-    return markOf(record, Math.max(mark.commit, last));
-  }
+  if (mark === undefined || !describesTheRecord(mark, record.commitToken)) return publishedFromTheFirst(record, views);
+  const last = record.commitNumber();
+  for (let commit = mark.commit + 1; commit <= last; commit += 1) await views.commitPublished(commit);
+  return markOf(record, Math.max(mark.commit, last));
+}
+
+async function publishedFromTheFirst(record, views) {
+  const last = record.commitNumber();
   await views.setAside();
   const touched = [];
   for (let commit = 1; commit <= last; commit += 1) touched.push(...(await views.commitMadeEqual(commit, last)).touched);
-  await views.markMoved(last, touched);
+  await views.markMade(last, touched);
   return markOf(record, last);
+}
+
+/**
+ * What `write` gives; or, where the views were taken away under it (`failedWriteComesTo`), what
+ * `publishAgain` gives, tried again where they are taken away under it too.
+ *
+ * @throws {BoardRefusal} `bad-record` where the views were taken away under each of `MAX_COMMIT_TRIES` writes in a row
+ */
+async function publishedAgainWhereLost(folder, write, publishAgain) {
+  const { root } = folder.views;
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await (tries === 1 ? write() : publishAgain());
+    } catch (error) {
+      const comesTo = failedWriteComesTo(error, { root, tries, most: MAX_COMMIT_TRIES });
+      if (comesTo === 'not-a-loss') throw error;
+      if (comesTo === 'kept-away') throw new BoardRefusal('bad-record', `the board's views in ${root} were taken away under each of ${tries} tries to write them, so something outside the board keeps removing or replacing them; the board's record still holds every message, and a forwarder publishes the views again once they are left alone. The last try failed with: ${error.message}`);
+    }
+  }
 }
 
 /** A commit of the record's history, with the record's token for it. */
@@ -119,7 +151,8 @@ export async function recordMadeWhereThereIsNone(folder, { clock, progressed }) 
  * (`commitMadeEqual`): the commit's file, the links of its records, its refusals, the heads it wrote
  * that are still their members' heads at the mark, and the pages that hold its records. A view that
  * is the record's is left as it is, so nothing is written or synced for a commit whose views are
- * whole.
+ * whole. Where the mark or a folder of the views is lost, every view is published again
+ * (`publishedAgainWhereLost`), which checks every commit.
  *
  * @param {object} folder the board folder, as `boardFolder` gives it
  * @param {import('./record-reads.mjs').RecordStore} record the record, open for writing
@@ -127,18 +160,23 @@ export async function recordMadeWhereThereIsNone(folder, { clock, progressed }) 
  * @param {{ now: () => number, progressed?: () => Promise<void>, syncFolder?: (folder: string) => Promise<void> }} options as `publish` takes them
  * @returns {Promise<number | undefined>} the commit it checked; `previous` where the mark covers none
  * @throws {import('./record-hold.mjs').RecordUnavailable} as `publish` throws it
- * @throws {BoardRefusal} `bad-record` as `publish` refuses, and where the mark cannot be read
+ * @throws {BoardRefusal} as `publish` refuses
  */
 export async function checkNext(folder, record, previous, options) {
   return record.whileHeld(() => nextCheckedWhileHeld(folder, record, previous, options));
 }
 
-async function nextCheckedWhileHeld(folder, record, previous, { now, progressed = async () => {}, syncFolder }) {
-  const { commit: mark } = await readMark(folder);
-  const commit = nextToCheck(previous, mark);
-  if (commit === 0) return previous;
-  await viewsOf(folder, record, { now, progressed, syncFolder }).commitMadeEqual(commit, mark);
-  return commit;
+async function nextCheckedWhileHeld(folder, record, previous, options) {
+  const views = viewsOf(folder, record, options);
+  const checked = async () => {
+    const { commit: mark } = await readMark(folder);
+    const commit = nextToCheck(previous, mark);
+    if (commit === 0) return previous;
+    await views.commitMadeEqual(commit, mark);
+    return commit;
+  };
+  const allPublished = async () => (await publishedFromTheFirst(record, views)).commit || undefined;
+  return publishedAgainWhereLost(folder, checked, allPublished);
 }
 
 /**
@@ -151,8 +189,8 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
     await progressed();
     return wrote;
   };
-  const markMoved = async (commit, touched) => {
-    await made(() => ownedViewWritten(writer, folder.views.mark, { commit, text: markText(markOf(record, commit)) }, now));
+  const markWritten = async (commit, touched, { overTheOneThere }) => {
+    await made(() => ownedViewWritten(writer, folder.views.mark, { commit, text: markText(markOf(record, commit)) }, now, { overTheOneThere }));
     for (const member of touched) await made(() => olderViewsRemoved(folder, member, commit));
   };
   /**
@@ -209,7 +247,8 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
   };
   return {
     commitMadeEqual,
-    markMoved,
+    /** Writes the mark where there is none, once every view it covers is written. */
+    markMade: (commit, touched) => markWritten(commit, touched, { overTheOneThere: false }),
     /**
      * Sets every view aside: the views folder is renamed aside in one step, so members are refused
      * from then on rather than reading part of it, and then removed, with progress reported as it
@@ -226,10 +265,14 @@ function viewsOf(folder, record, { now, progressed = async () => {}, syncFolder 
       await progressed();
       for (const name of await namesInFolder(folder.root)) if (name.startsWith(SET_ASIDE)) await removedWithProgress(path.join(folder.root, name), progressed);
     },
+    /**
+     * Publishes the commit after the mark. The mark is written only over the one there, which vouches
+     * for the views before the commit: a mark lost meanwhile may have taken those with it.
+     */
     commitPublished: async (commit) => {
-      await made(() => ownedViewWritten(writer, folder.views.mark, { commit: commit - 1, text: markText({ ...markOf(record, commit - 1), next: tokened(record, commit) }) }, now));
+      await made(() => ownedViewWritten(writer, folder.views.mark, { commit: commit - 1, text: markText({ ...markOf(record, commit - 1), next: tokened(record, commit) }) }, now, { overTheOneThere: true }));
       const { touched } = await commitMadeEqual(commit, commit);
-      await markMoved(commit, touched);
+      await markWritten(commit, touched, { overTheOneThere: true });
     },
   };
 }
@@ -292,13 +335,14 @@ function markOrUndefined(text) {
 
 /**
  * Makes the owned view at `place` (a page or the mark) `view`, where `isReplacedBy` says the view
- * there is replaced by it. A place that holds no whole version is removed and written again.
+ * there is replaced by it. A place that holds no whole version is removed and written again. With
+ * `overTheOneThere`, it is written only over a view that is there.
  *
  * @returns {Promise<boolean>} whether it wrote the view
  * @throws {BoardRefusal} `bad-record` where this process may not read the place, or the view could not
- *   be written in `MAX_COMMIT_TRIES` tries
+ *   be written in `MAX_COMMIT_TRIES` tries, or none is there with `overTheOneThere`
  */
-async function ownedViewWritten(writer, place, view, now) {
+async function ownedViewWritten(writer, place, view, now, { overTheOneThere = false } = {}) {
   for (let tries = 0; tries < MAX_COMMIT_TRIES; tries += 1) {
     const { text, version, damaged, unreadable } = await readOwnedRecord(place);
     if (unreadable !== undefined) throw unreadableView(`${place}: ${unreadable}`);
@@ -306,6 +350,7 @@ async function ownedViewWritten(writer, place, view, now) {
       await rm(place, { recursive: true, force: true });
       continue;
     }
+    if (text === undefined && overTheOneThere) throw badView(`${place} is not there to be written over`);
     if (!isReplacedBy(text, view)) return false;
     if (await commitOwnedRecord(writer, place, version, view.text, now)) return true;
   }

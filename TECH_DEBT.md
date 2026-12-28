@@ -112,8 +112,9 @@ The forwarder checks the views every pass against the record, one commit's views
 again, and makes any view that is lost or damaged equal to the record's. Where it got to is kept in the forwarder lease,
 so the next forwarder goes on from there: while forwarders run, every commit is checked within as many passes as the
 mark has commits, a pass every watch interval, however long each forwarder lives. Where the mark is lost or damaged, or
-names another history, as when an older copy of the record is put back, every view is set aside and published again from
-the first commit, at a cost that grows with the board's history, and members are refused while it runs. A member's read
+names another history, as when an older copy of the record is put back, or where a folder of the views goes away while
+the forwarder writes in it, every view is set aside and published again from the first commit, at a cost that grows with
+the board's history, and members are refused while it runs. A member's read
 that meets a lost or damaged view where another view names it, or a lost mark or head where the board shows it had one,
 is refused `bad-record`, saying the forwarder publishes it again, or, in a wait such as `listen`, waits for it. A view
 no other view the member reads names cannot be told from one never written: a lost link of a message the member's head

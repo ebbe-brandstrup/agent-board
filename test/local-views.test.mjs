@@ -5,7 +5,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost, serialiseRecord } from '../src/records.mjs';
 import { markText, pageOf, publicationOf } from '../src/local/view-publication.mjs';
 import {
-  describesTheRecord, isHeldUnread, standInNamed, headAt, headsBefore, isReplacedBy, linkName, nextToCheck, NO_MARK, PAGE_SIZE, pagesFrom, parseHead, parseMark, parsePage, parsePointer, parseRefusal, recordInLine, ViewNotRead,
+  badView, describesTheRecord, failedWriteComesTo, isHeldUnread, standInNamed, headAt, headsBefore, isReplacedBy, linkName, nextToCheck, NO_MARK, PAGE_SIZE, pagesFrom, parseHead, parseMark, parsePage, parsePointer, parseRefusal, recordInLine, unreadableView, ViewNotRead,
 } from '../src/local/views.mjs';
 import { standInFor } from '../src/unreadable.mjs';
 
@@ -214,4 +214,40 @@ test('a view whose text the forwarder did not publish is refused bad-record', ()
   ]) {
     assert.throws(() => read(text), (error) => error instanceof ViewNotRead && error.code === 'bad-record' && !error.message.includes('SECRET'), text);
   }
+});
+
+/** A failure of the file system on `places`, as Node throws it. */
+const failedOn = (code, ...places) => Object.assign(new Error(`${code}: failed`), { code, path: places[0], dest: places[1] });
+const cameTo = (error, tries = 1) => failedWriteComesTo(error, { root: '/board/views', tries, most: 3 });
+
+test('a view taken away under a write, or found lost or damaged by it, has every view published again, whichever part of the views it was and however the file system says so', () => {
+  for (const error of [
+    failedOn('ENOENT', '/board/views'),
+    failedOn('ENOENT', '/board/views/commits'),
+    failedOn('ENOENT', '/board/views/.staging/a.tmp', '/board/views/commits/1'),
+    failedOn('ENOENT', '1.0.5:run/builder:run/critic', '/board/views/messages/a.post'),
+    failedOn('EINVAL', '/board/views/.staging/a.tmp', '/board/views/members/run/critic/.heads/1'),
+    failedOn('ENOTDIR', '/board/views/threads/a'),
+    failedOn('EEXIST', '/board/views/members'),
+    badView('the mark is not there'),
+  ]) assert.equal(cameTo(error), 'publish-again', `${error.code} on ${error.path}`);
+});
+
+test('views taken away under each of the most writes in a row are kept away, which no further write puts right', () => {
+  const lost = failedOn('ENOENT', '/board/views/commits');
+  assert.deepEqual([1, 2, 3, 4].map((tries) => cameTo(lost, tries)), ['publish-again', 'publish-again', 'kept-away', 'kept-away']);
+});
+
+test('a write that failed for anything but a view taken away is no loss, so the views there are left as they are', () => {
+  for (const error of [
+    failedOn('ENOSPC', '/board/views/.staging/a.tmp'),
+    failedOn('EACCES', '/board/views/commits'),
+    failedOn('EIO', '/board/views/commits/1'),
+    failedOn('ENOENT', '/board/forwarders/lease'),
+    failedOn('ENOENT', '/board/views-set-by-hand/a'),
+    failedOn('ENOENT'),
+    unreadableView('/board/views/published: EACCES'),
+    new TypeError('a fault of the code'),
+    undefined,
+  ]) assert.equal(cameTo(error), 'not-a-loss', String(error));
 });

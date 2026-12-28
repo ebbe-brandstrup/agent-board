@@ -251,6 +251,19 @@ test("a first commit whose place's folder is removed before each try but its las
   assert.deepEqual([tries, await readOwnedRecord(place)], [MAX_COMMIT_TRIES, { text: 'made on the last try', version: 0 }]);
 });
 
+test("a first commit whose place's folder is removed once, while its stage in another folder is kept, makes the folder again and lands", async () => {
+  const root = await newFolder();
+  const writer = writerInBoard(root, path.join(root, 'views', '.staging'));
+  const place = path.join(root, 'views', 'members', 'a-page');
+  let tries = 0;
+  const beforeMakingThePlace = async () => {
+    tries += 1;
+    if (tries === 1) await rm(path.dirname(place), { recursive: true });
+  };
+  assert.equal(await commitOwnedRecord(writer, place, -1, 'the first', now, { beforeMakingThePlace }), true);
+  assert.deepEqual([tries, await readOwnedRecord(place)], [2, { text: 'the first', version: 0 }]);
+});
+
 test('a commit whose temporary is removed before each try to land it is refused bad-record after a bounded number of tries, rather than trying for ever', async () => {
   const { own, place } = await newRecord();
   await commit(own, place, -1, 'v0');
