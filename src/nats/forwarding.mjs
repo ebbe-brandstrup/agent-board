@@ -57,8 +57,8 @@ const MOST_RETURNED = 20;
  * progresses, after each request it decides (`runForwarding`). A request the server does not answer
  * in time is asked again for the connection lease, so a slow server holds the forwarder, whose
  * record then lapses; a read it leaves unanswered for that long refuses the one request whose decision
- * needs it, and `signal` ends any wait for an answer, or for a connection being made, at once; a connection that closes, as a server restarted or a
- * network dropped closes it, is made again at the next pass or renewal, so it does not stop a
+ * needs it, and `signal` ends any wait for an answer, or for a connection being made, at once; a
+ * connection that closes, as a server restarted or a network dropped closes it, is made again at the next pass or renewal, so it does not stop a
  * watching forwarder, which says why it cannot reach the server (`runForwarding`). A credential the
  * server refuses stops it, with that refusal. A board that does not name this build's form, as one
  * another build made, or one whose provisioning was cut short, is refused before it serves. Once it

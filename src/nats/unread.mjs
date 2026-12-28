@@ -13,7 +13,8 @@ import { answeredWalk } from '../walk.mjs';
  *
  * The `unread` bucket holds one entry per post, which the server copies from the board a moment after the
  * board holds it, so the member's entries are its unread messages, but for those not copied yet, and those no
- * longer unread whose entry is left, as the newest is (`lookWalk`), or as one is whose forwarder ended between returning it and removing its entry. A message is no longer unread
+ * longer unread whose entry is left, as the newest is (`lookWalk`), or as one is whose forwarder ended
+ * between returning it and removing its entry. A message is no longer unread
  * once the board holds a fact that ends that (`KINDS_ENDING_UNREAD`), which every answer here asks for, so
  * an entry left behind is given to nobody. An entry is asked for without its message's text, however many
  * there are.
