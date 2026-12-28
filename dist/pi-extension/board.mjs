@@ -6368,13 +6368,23 @@ async function readViews(folder, read2, { afterListing = async () => {
 } } = {}) {
   for (; ; ) {
     const began = await folderThere(folder.views.root);
-    const isWhereItBegan = async () => await folderThere(folder.views.root) === began;
-    try {
-      const answer = await read2(viewsAt(folder, await readMark(folder), afterListing));
-      if (await isWhereItBegan()) return answer;
-    } catch (error) {
-      if (!(error instanceof ViewRemoved) && !(error instanceof ViewNotRead && !await isWhereItBegan())) throw error;
-    }
+    const { startsAgain, comesTo } = await outcomeOf2(async () => {
+      const mark = await readMark(folder);
+      if (began === void 0 && mark !== NO_MARK) throw new ViewRemoved();
+      return read2(viewsAt(folder, mark, afterListing));
+    });
+    if (!startsAgain && await folderThere(folder.views.root) === began) return comesTo();
+  }
+}
+async function outcomeOf2(read2) {
+  try {
+    const answer = await read2();
+    return { comesTo: () => answer };
+  } catch (error) {
+    if (error instanceof ViewRemoved) return { startsAgain: true };
+    return { comesTo: () => {
+      throw error;
+    } };
   }
 }
 async function folderThere(place) {
@@ -7004,7 +7014,7 @@ var WAKE_RECORDS = ownRecords({ place: "wakes", what: "wake record", empty: EMPT
 var readWakeRecord = WAKE_RECORDS.read;
 var commitWakeRecord = WAKE_RECORDS.commit;
 async function changeWakeRecord(folder, member, change2, timing) {
-  const changed2 = await WAKE_RECORDS.change(folder, member, async (record) => change2(record, await noLongerUnreadAmong(folder, member, handedIds(record))), timing);
+  const changed2 = await WAKE_RECORDS.change(folder, member, async (record) => change2(record, await unlessTheViewsCannotBeRead(() => noLongerUnreadAmong(folder, member, handedIds(record)), /* @__PURE__ */ new Set())), timing);
   return changed2 !== void 0;
 }
 async function noLongerUnreadAmong(folder, member, ids) {
@@ -8637,6 +8647,9 @@ async function publishedAgainWhereLost(folder, write, publishAgain) {
       return await (tries === 1 ? write(being) : publishAgain(being));
     } catch (error) {
       const comesTo = failedWriteComesTo(error, { roots: [root, being.root], tries, most: MAX_COMMIT_TRIES });
+      if (comesTo !== "publish-again" && error?.syscall !== void 0) await viewsLeftRemoved(folder, async () => {
+      }).catch(() => {
+      });
       if (comesTo === "not-a-loss") throw error;
       if (comesTo === "kept-away") throw new BoardRefusal("bad-record", `the board's views in ${root} were taken away under each of ${tries} tries to write them, so something outside the board keeps removing or replacing them; the board's record still holds every message, and a forwarder publishes the views again once they are left alone. The last try failed with: ${error.message}`);
     }
@@ -9176,10 +9189,10 @@ async function forwardOnce(folder, run2, { progressed, stopped }) {
   const grantsNow = async () => (await tablesNow()).grants;
   const lookedBy = await tablesNow();
   try {
-    const taken2 = await decideRequests(folder, run2, { lookedBy, tablesNow }, pass, progressed);
-    await progressed();
     if (!run2.leftRemoved) await viewsLeftByOthersRemoved(folder, record, { progressed });
     run2.leftRemoved = true;
+    const taken2 = await decideRequests(folder, run2, { lookedBy, tablesNow }, pass, progressed);
+    await progressed();
     await publish(folder, record, { now: run2.clock.now, progressed });
     const outcomes = localUndeliverableStore({ folder, record, sayFault });
     const appendsOutcomes = [
