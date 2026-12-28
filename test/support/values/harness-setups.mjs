@@ -27,7 +27,10 @@ const MODEL = 'scripted';
  * null where it runs them at its start; `exit` and `compact`, what is typed to end a session and to
  * compact it; `restart`, what is typed between turns to start the session again in its own process, null where the
  * flow types none; `savesUnsentOnExit`, whether a session that exits mid-turn saves what was handed to it
- * and not yet sent to its model into the conversation a later session takes up, as measured by the exit case; `abort`, the keys that abort a running turn; `clearEditor`, the keys that empty the prompt editor of what an abort left in it; `takesBack`, for a harness that queues a wake sent mid-turn and takes it back into the editor at an abort, whether a window's screen shows the message `id` `queued`, and `taken` back into the editor and out of the queue, null where the harness takes nothing back; `reloadKeepingRun`, what is typed to build the harness's door anew in the same run, null where nothing does; `compacted`, what its window shows once it has compacted; `offers`, for each of
+ * and not yet sent to its model into the conversation a later session takes up, as measured by the exit case; `abort`, the keys that abort a running turn; `clearEditor`, the keys that empty the prompt editor of what an abort left in it; `takesBack`, for a harness that queues a wake sent mid-turn and takes it back into the editor at an abort, whether a window's screen shows the message `id` `queued`, and `taken` back into the editor and out of the queue, null where the harness takes nothing back; `reloadKeepingRun`, what is typed to build the harness's door anew in the same run, null where nothing does; `compacted`, what its window shows once it has compacted; `summarises`, what the request a compaction makes of the model
+ * asks for, null where no case compacts mid-turn; `taskEnded`, for a harness that refuses a command typed while its turn's hooks run, where under its home it
+ * keeps a session's record, whether such a record says its last task ended, and what its window shows while a task runs, null where nothing typed is refused;
+ * `toolAborted`, whether a window's screen shows that the abort of a turn that ran `file`'s held tool was carried out, null where no case aborts a running tool; `offers`, for each of
  * `OFFERS` (`harness-offers.mjs`), true where the harness offers it, otherwise why it does not; `sendNow`, the keys that send a line
  * typed mid-turn at once rather than queue it for the turn's end. `name` is what the harness is called.
  */
@@ -72,6 +75,9 @@ export const HARNESS_SETUPS = Object.freeze({
     takesBack: null,
     reloadKeepingRun: null,
     compacted: /Compacted/i,
+    summarises: /<summary> block/,
+    taskEnded: null,
+    toolAborted: null,
     offers: Object.freeze({
       resume: true,
       continue: true,
@@ -116,6 +122,13 @@ export const HARNESS_SETUPS = Object.freeze({
     takesBack: null,
     reloadKeepingRun: null,
     compacted: /Context compacted/,
+    summarises: null,
+    taskEnded: Object.freeze({
+      records: ({ home }) => path.join(home, '.codex', 'sessions'),
+      says: (record) => [...record.matchAll(/"type":"event_msg","payload":\{"type":"(task_started|task_complete|turn_aborted)"/g)].at(-1)?.[1] !== 'task_started',
+      running: 'esc to interrupt',
+    }),
+    toolAborted: null,
     offers: Object.freeze({
       resume: true,
       continue: true,
@@ -163,6 +176,9 @@ export const HARNESS_SETUPS = Object.freeze({
     }),
     reloadKeepingRun: '/reload',
     compacted: /Compacted from/,
+    summarises: null,
+    taskEnded: null,
+    toolAborted: null,
     offers: Object.freeze({
       resume: true,
       continue: true,
@@ -208,13 +224,16 @@ export const HARNESS_SETUPS = Object.freeze({
     takesBack: null,
     reloadKeepingRun: null,
     compacted: /steps summarized/,
+    summarises: null,
+    taskEnded: null,
+    toolAborted: (screen, file) => screen.includes(file) && screen.slice(screen.lastIndexOf(file)).includes('Interrupted'),
     offers: Object.freeze({
       resume: true,
       continue: true,
       fork: true,
       compactionMidTurn: 'agy queues /compact typed while a turn runs until the turn has ended, so no turn runs across a compaction to keep its run',
       compactionKeepingReceiver: true,
-      restartInProcess: 'agy starts a new conversation in the same process with /clear as it does with /fork, which the fork case holds, and runs no hook until that conversation\'s first turn ends',
+      restartInProcess: 'agy starts a new conversation in the same process with /clear as it does with /fork, which the fork case holds, and runs no hook in it until its first prompt',
       abortEndsTurn: 'agy runs no hook when Escape aborts a turn, whether a tool runs or the model is answering, so its member reads working until its next prompt or the turn lease, and a message posted meanwhile waits for that prompt',
       wakeAfterAbort: 'agy runs no hook when Escape aborts a turn, so no receiver is started until its user types the next prompt',
       endOnModelError: true,
