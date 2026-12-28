@@ -4611,7 +4611,7 @@ var SUBCOMMANDS = commandTable({
   },
   listen: {
     form: "--as <id> [--timeout <ms>]",
-    does: "Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. It gives a message whatever became of it, one already read or returned to its sender included, and a message it gave stays unread until its caller marks it read with `board read`, so one that is not marked is returned if <id> is retired; `board facts` says what became of a message. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. The time to reach the board counts in --timeout. On a NATS board the server has 5 seconds at least to be reached, whatever --timeout is, and the look under way at the limit may take up to 10.25 seconds more; a server not reached, or one that answered no look, refuses it `no-board`.",
+    does: "Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. It gives a message whatever became of it, one already read or returned to its sender included, and a message it gave stays unread until its caller marks it read with `board read`, so one that is not marked is returned if <id> is retired; `board facts` says what became of a message. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. The time to reach the board counts in --timeout. On a NATS board the server has 5 seconds at least to be reached, whatever --timeout is, and the look under way at the limit may take up to 10.25 seconds more; a server not reached, or one that left the last look unanswered, refuses it `no-board`.",
     prints: "{ id, from, thread, text, verifiedBy }, with the `project` and `effort` the grants place it under, the `fields` its sender gave it and, as `attachments`, the path of each file sent with it, where it has them; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.",
     refuses: MEMBER_REFUSALS,
     run: async ({ as, timeout: timeout2 }, io2) => listenOnce(await io2.port({ timeout: timeout2 }), as, { timeout: timeout2 })
@@ -5862,6 +5862,19 @@ async function launchDetached({ entry, args, env, cwd, output }) {
 // src/local/forwarder-starting.mjs
 var STARTED_WATCH_MS = 200;
 var LOOK_MS = 20;
+function oneStartAtATime(attempt) {
+  let start;
+  let launch = Promise.resolve();
+  const begun = () => {
+    const over = Promise.withResolvers();
+    launch = over.promise;
+    return attempt(over.resolve).finally(() => {
+      over.resolve();
+      start = void 0;
+    });
+  };
+  return { ensure: () => start ??= begun(), launched: () => launch };
+}
 function startDecision({ lease, output, user, failedAt, now, length }) {
   if (isLive2(lease, now)) return "live";
   const failed = recentFailure({ lease, output, user, now, length });
@@ -5999,8 +6012,9 @@ function forwarderStarter(root, { timing, running, env, user = userInfo4().uid }
     const lease = await readForwarderLease(folder);
     return isLive2(lease, clock.now()) ? lease : void 0;
   };
-  async function start() {
+  async function start(launchIsOver) {
     const child = await launchedWhereAllowed(path13.join(root, newStartOutputName()));
+    launchIsOver();
     if (child === void 0) return false;
     return await liveOnceLookedEnough(child) !== void 0;
   }
@@ -6038,20 +6052,17 @@ function forwarderStarter(root, { timing, running, env, user = userInfo4().uid }
   async function observed() {
     return { lease: await readForwarderLease(folder), output: await boardOutput(), user, now: clock.now(), length: leases.forwarder };
   }
-  async function attempt() {
+  async function attempt(launchIsOver) {
     const decision = startDecision({ ...await observed(), failedAt });
     if (typeof decision === "object") throw new ForwarderFailed(decision.failed);
     if (decision !== "start") return decision === "live";
-    const started = await start();
+    const started = await start(launchIsOver);
     if (!started) failedAt = clock.now();
     const answer = answerAfterStart({ ...await observed(), started });
     if ("failed" in answer) throw new ForwarderFailed(answer.failed);
     return answer.hasForwarder;
   }
-  let asking;
-  return { ensure: () => asking ??= attempt().finally(() => {
-    asking = void 0;
-  }) };
+  return oneStartAtATime(attempt);
 }
 var ForwarderFailed = class extends BoardRefusal {
   constructor(why) {
@@ -6598,22 +6609,38 @@ async function namesIn2(folder) {
 // src/local/board-waits.mjs
 var POLL_MS2 = 20;
 function byTheDeadline(starter, { clock, deadline: deadline2 }) {
-  return { ensure: async () => await untilSettledOrDeadline(starter.ensure(), deadline2, clock) ?? false };
+  return { ...starter, ensure: async () => await untilSettledOrDeadline(starter.ensure(), deadline2, clock) ?? false };
 }
 function afterOpening(root, starter, now, operations) {
   let opening;
+  let asked = Promise.resolve();
   const open8 = async () => {
-    await boardFolderInThisForm(root, now);
-    await starter.ensure().catch(unlessTheForwarderFailed);
+    const asking = Promise.withResolvers();
+    asked = asking.promise;
+    try {
+      await boardFolderInThisForm(root, now);
+      const answer = starter.ensure();
+      asking.resolve();
+      await answer.catch(unlessTheForwarderFailed);
+    } finally {
+      asking.resolve();
+    }
   };
   const opened2 = () => opening ??= open8().catch((error) => {
     opening = void 0;
     throw error;
   });
-  return Object.fromEntries(Object.entries(operations).map(([name, operation]) => [name, async (...args) => {
+  const afterIt = Object.entries(operations).map(([name, operation]) => [name, async (...args) => {
     await opened2();
     return operation(...args);
-  }]));
+  }]);
+  return {
+    operations: Object.fromEntries(afterIt),
+    launched: async () => {
+      await asked;
+      await starter.launched();
+    }
+  };
 }
 function waitsUntil(timeout2, { clock, deadline: deadline2 }) {
   return Math.min(timeout2 === void 0 ? Infinity : clock.now() + timeout2, deadline2);
@@ -7760,7 +7787,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
   const timingAndStarter = { timing, starter };
   const waiting = { ...timing, askForForwarder: forwarderAskedForEachSlice(starter, timing) };
   const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives: harnessLives2, leases: timing.leases });
-  return asPort(afterOpening(root, starter, timing.clock.now, {
+  const { operations, launched } = afterOpening(root, starter, timing.clock.now, {
     post: (message) => post(folder, message, timingAndStarter),
     take: (member, { timeout: timeout2 } = {}) => take(folder, member, timeout2, waiting),
     markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
@@ -7801,7 +7828,8 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     thread: (reader, id) => threadGiven(folder, reader, id),
     records: (reader, { after } = {}) => readRecords(folder, reader, after),
     mayPost: (member) => grantedToPost(folder, member)
-  }));
+  });
+  return { port: asPort(operations), close: launched };
 }
 
 // src/local/forwarding.mjs
@@ -20297,33 +20325,73 @@ async function publishedAndFlushed(nc, subject, payload) {
 }
 
 // src/nats/letting-go.mjs
-function lettingGoBy({ clock, requestWait, signal, deadline: deadline2 = Infinity }, closing) {
-  let until = deadline2 + requestWait;
-  onceAborted(closing, onceAborted(signal, () => {
-    until = Math.min(until, clock.now() + requestWait);
+function patienceOf({ clock, requestWait, signal, deadline: deadline2 = Infinity }) {
+  const waiting = /* @__PURE__ */ new Set();
+  let end = deadline2;
+  let unanswered = 0;
+  let silentFor = 0;
+  let silentSince;
+  let counting = new AbortController();
+  const isOver = () => unanswered > 0 && silentFor >= requestWait;
+  const noted = (change2) => {
+    counting.abort();
+    if (silentSince !== void 0) silentFor += Math.max(0, clock.now() - silentSince);
+    silentSince = void 0;
+    change2();
+    if (isOver()) for (const giveUp of waiting) giveUp();
+    if (unanswered === 0 || end === Infinity || isOver()) return;
+    counting = new AbortController();
+    silentSince = Math.max(end, clock.now());
+    const left = silentSince - clock.now() + requestWait - silentFor;
+    clock.sleep(left, { signal: counting.signal }).then(() => noted(() => {
+      silentFor = requestWait;
+    }), () => {
+    });
+  };
+  onceAborted(signal, () => noted(() => {
+    end = Math.min(end, clock.now());
   }));
-  return async (work) => {
-    const settled = new AbortController();
-    const passed = Promise.withResolvers();
-    const waitItOut = () => {
-      if (until !== Infinity) clock.sleep(Math.max(0, until - clock.now()), { signal: settled.signal }).then(passed.resolve, () => {
+  return {
+    asking: async (ask, isAnswer = () => false) => {
+      noted(() => {
+        unanswered += 1;
       });
-    };
-    if (!signal?.aborted) waitItOut();
-    const leave = onceAborted(signal, waitItOut);
-    try {
-      return await Promise.race([work, passed.promise]);
-    } finally {
-      leave();
-      settled.abort();
+      let isAnswered2 = false;
+      try {
+        const answer = await ask();
+        isAnswered2 = true;
+        return answer;
+      } catch (error) {
+        isAnswered2 = isAnswer(error);
+        throw error;
+      } finally {
+        noted(() => {
+          unanswered -= 1;
+          if (isAnswered2) silentFor = 0;
+        });
+      }
+    },
+    within: async (work) => {
+      const { promise, resolve: resolve2 } = Promise.withResolvers();
+      waiting.add(resolve2);
+      if (isOver()) resolve2();
+      try {
+        return await Promise.race([work, promise]);
+      } finally {
+        waiting.delete(resolve2);
+      }
     }
   };
 }
-function finishingBy(timing, where) {
-  const within = lettingGoBy(timing);
+var WAITING_CALLS = ["request", "requestStored", "flush", "close"];
+function askingWith(patience, nc) {
+  const isAnswer = (error) => !isUnansweredInTime(error) && !nc.isClosed();
+  return withCalls(nc, Object.fromEntries(WAITING_CALLS.map((name) => [name, (...args) => patience.asking(async () => nc[name](...args), isAnswer)])));
+}
+function finishingBy(patience, where, requestWait) {
   return async (work) => {
-    const settled = await within(work.then((value) => ({ value })));
-    if (settled === void 0) throw new BoardRefusal("no-board", `the NATS board at ${where} left the command unanswered for ${timing.requestWait} milliseconds past its stop or its time limit`);
+    const settled = await patience.within(work.then((value) => ({ value })));
+    if (settled === void 0) throw new BoardRefusal("no-board", `the NATS board at ${where} left what the command asked of it unanswered for ${requestWait} milliseconds past its stop or its time limit`);
     return settled.value;
   };
 }
@@ -20498,13 +20566,13 @@ function isWrongLastSequence(error) {
 }
 
 // src/nats/board-client.mjs
-async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid2.next()}`] }, timing) {
+async function clientOver(connection, { server, inboxPrefix, views = () => [`view_${nuid2.next()}`] }, timing, patience = patienceOf({ ...timing, deadline: Infinity })) {
   const { clock: given4, requestWait, leases, signal } = timing;
+  const nc = askingWith(patience, connection);
   const closing = closingOf(nc, server);
   const whileOpen = whileOpenOn(nc, closing, server);
   const clock = clockWhileOpen(closing, given4, signal);
   const requestClock = clockWhileOpen(closing, given4);
-  const lettingGo = lettingGoBy(timing, closing);
   const viewsHeld = /* @__PURE__ */ new Set();
   const hold = () => {
     const { promise, resolve: resolve2 } = Promise.withResolvers();
@@ -20571,7 +20639,7 @@ async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid
     removeKey: async (name, key) => (await bucket(name)).purge(key, { ttl: MARKER_TTL }),
     isClosed: () => nc.isClosed(),
     close: async () => {
-      if (signal?.aborted) await lettingGo(Promise.all(viewsHeld));
+      if (signal?.aborted) await patience.within(Promise.all(viewsHeld));
       await nc.close();
     }
   };
@@ -20979,16 +21047,16 @@ function notA(what, text2) {
 // src/nats/connect.mjs
 var PINGS_OUTSTANDING = 2;
 var PINGS_PER_LEASE = 3;
-async function connectBoard(config, keeper, timing) {
+async function connectBoard(config, keeper, timing, patience) {
   if (keeper === void 0 || keeper === "") throw new BoardRefusal("no-credential", "the NATS board takes a member's credential from its keeper; start one with `board keep` and name its socket in BOARD_KEEPER");
   const claims = claimsOf((await askKeeper(keeper)).jwt);
   const member = MemberId.parse(claims.name);
   const authenticator = async (nonce) => askKeeper(keeper, { nonce });
-  const client = await openClient(config, { authenticator, inboxPrefix: SUBJECTS.inboxPrefix(member), views: () => SUBJECTS.views(member) }, timing, transportFor(config.server));
+  const client = await openClient(config, { authenticator, inboxPrefix: SUBJECTS.inboxPrefix(member), views: () => SUBJECTS.views(member) }, timing, { patience });
   return Object.freeze({ ...client, member, permissions: { pub: claims.nats.pub ?? { allow: [] } } });
 }
-async function connectWith(config, credential, timing, transport = transportFor(config.server)) {
-  return openClient(config, { authenticator: authenticatorOf(credential), inboxPrefix: "_INBOX" }, timing, transport);
+async function connectWith(config, credential, timing, how) {
+  return openClient(config, { authenticator: authenticatorOf(credential), inboxPrefix: "_INBOX" }, timing, how);
 }
 function authenticatorOf(credential) {
   const answer = credsAuthenticator(new TextEncoder().encode(credential));
@@ -21000,9 +21068,9 @@ function authenticatorOf(credential) {
     }
   };
 }
-async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, timing, transport) {
+async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, timing, { patience, transport = transportFor(server) } = {}) {
   const nc = await connecting(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(timing.leases.connection), reconnect: false, ...tlsFor(server, ca) }));
-  return clientOver(nc, { server, inboxPrefix, views }, timing);
+  return clientOver(nc, { server, inboxPrefix, views }, timing, patience);
 }
 function connectionLimits(lease) {
   return { timeout: lease, pingInterval: Math.ceil(lease / PINGS_PER_LEASE), maxPingOut: PINGS_OUTSTANDING };
@@ -21044,7 +21112,7 @@ function reconnecting(connect2, where, { signal, untilReached = { deadline: Infi
   const firstReached = async (deadline2) => {
     if (untilReached.signal?.aborted) throw stopOfTheRun(untilReached.signal.reason);
     const client = isOver(deadline2) ? void 0 : await untilSettledOrDeadline(unlessStopped(connected, untilReached.signal), deadline2, untilReached.clock);
-    if (client === void 0) throw new BoardRefusal("no-board", `the NATS board at ${where} cannot be reached: it had not answered by the command's time limit`);
+    if (client === void 0) throw new BoardRefusal("no-board", `the NATS board at ${where} cannot be reached: the command's time limit came before it was`);
     return client;
   };
   const open8 = async ({ reachedBy = untilReached.deadline } = {}) => {
@@ -22095,7 +22163,8 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
   const { clock } = timing;
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: "forwarder", permissions: forwarderPermissions() });
   const holder = randomBytes7(8).toString("hex");
-  const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server, { signal });
+  const patience = patienceOf({ ...timing, signal });
+  const connection = reconnecting(() => patience.asking(() => connectWith(config, credential, { ...timing, signal }, { patience })), config.server, { signal });
   const issued = issuedMembers();
   const settled = settledRetirements();
   const awaited = awaitedMessages(settled);
@@ -22103,7 +22172,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
   const retirements = publishedKeys(BUCKETS.retired);
   const mostReturned = watch === void 0 ? Infinity : MOST_RETURNED;
   const sayFault = sayingOnce(emit2);
-  const record = heldRecordOf(connection, holder, { ...timing, signal });
+  const record = heldRecordOf(connection, holder, timing, patience);
   const isAnotherRunning = () => connection.whileOpen((client) => hasForwarder(client, clock.now()));
   return runForwarding({
     where: config.server,
@@ -22121,8 +22190,7 @@ async function runNatsForwarder(config, { grants, input, watch, emit: emit2, sig
     close: () => connection.close()
   }, { watch, emit: emit2, signal, timing });
 }
-function heldRecordOf(connection, holder, timing) {
-  const within = lettingGoBy(timing);
+function heldRecordOf(connection, holder, timing, patience) {
   let mayBeHeld = false;
   return {
     put: () => connection.whileOpen(async (client) => {
@@ -22132,7 +22200,7 @@ function heldRecordOf(connection, holder, timing) {
     }),
     letGo: async () => {
       if (!mayBeHeld) return;
-      await within(connection.lettingGo(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder))).catch(() => {
+      await patience.within(connection.lettingGo(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder))).catch(() => {
       });
     }
   };
@@ -22494,8 +22562,10 @@ var PULL_MS = 3e4;
 var LEAST_PULL_MS = 250;
 var LOOK_PACE_MS = 500;
 function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harnessLives, connect: connect2 = connectBoard } = {}) {
-  const connection = reconnecting(() => connect2(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.finishingStop, deadline: timing.deadline, clock: timing.clock } });
-  const finishing = timing.finishingStop === void 0 ? (work) => work : finishingBy({ ...timing, signal: timing.finishingStop }, config.server);
+  const recordsItsEnd = timing.finishingStop !== void 0;
+  const patience = patienceOf({ ...timing, signal: timing.signal ?? timing.finishingStop, deadline: recordsItsEnd ? timing.deadline : Infinity });
+  const connection = reconnecting(() => patience.asking(() => connect2(config, env.BOARD_KEEPER, timing, patience)).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.finishingStop, deadline: timing.deadline, clock: timing.clock } });
+  const finishing = recordsItsEnd ? finishingBy(patience, config.server, timing.requestWait) : (work) => work;
   const as = (operation, reachedBy = () => void 0) => async (...args) => {
     if (timing.signal?.aborted) throw stopOfTheRun(timing.signal.reason);
     return finishing(unlessStopped(() => connection.whileOpen((opened2) => operation(opened2, ...args), { reachedBy: reachedBy(...args) }), timing.signal));
@@ -22541,7 +22611,9 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     records: asCaller((client, _reader, { after } = {}) => readRecords2(client, after)),
     mayPost: asCaller((client) => grantedToPost2(client))
   });
-  return { port, close: () => finishing(connection.close()) };
+  return { port, close: async ({ gaveUp = false } = {}) => {
+    if (!gaveUp) await finishing(connection.close());
+  } };
 }
 function withReceiversParts(made) {
   const unreadRef = {};
@@ -22602,11 +22674,9 @@ async function posts2(client, reader, from, { after } = {}) {
 async function take2(client, member, { timeout: timeout2 } = {}, { leases, deadline: commandEnds }) {
   const { clock } = client;
   const deadline2 = Math.min(clock.now() + (timeout2 ?? Infinity), commandEnds);
-  let wasAnswered = false;
   for (; ; ) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline2);
     const { answered: answered3, message: pulled } = await lookedOnce(client, member, deadline2, leases.redelivery);
-    wasAnswered ||= answered3;
     const message = pulled === void 0 ? void 0 : itemOf(pulled);
     if (message !== void 0 && !isSettledAsRecorded(message)) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
     if (pulled !== void 0) {
@@ -22615,7 +22685,7 @@ async function take2(client, member, { timeout: timeout2 } = {}, { leases, deadl
     }
     if (clock.now() < paced) await clock.sleep(paced - clock.now());
     if (clock.now() < deadline2) continue;
-    if (!wasAnswered) throw new BoardRefusal("no-board", "the board's server answered no look for a message, over a connection that is open");
+    if (!answered3) throw new BoardRefusal("no-board", "the board's server left the last look for a message unanswered, over a connection that is open, so whether one waits is not known");
     return void 0;
   }
 }
@@ -22849,7 +22919,7 @@ async function usersIssuedTo(client, member) {
 }
 async function asInstallation(config, signingSeed, work, timing) {
   const { credential } = await mintUser({ account: config.issuer, signingSeed, name: "installation", permissions: installationPermissions() });
-  const client = await connectWith(config, credential, timing, namingItsUser(transportFor(config.server), credential, INSTALLATION_NEEDS));
+  const client = await connectWith(config, credential, timing, { transport: namingItsUser(transportFor(config.server), credential, INSTALLATION_NEEDS) });
   try {
     return await client.whileOpen(work(client));
   } finally {
@@ -22937,8 +23007,7 @@ function forwardingOnNats(config, timing) {
   };
 }
 var ADAPTERS2 = {
-  local: ({ folder }, { env, running, timing }) => ({ port: openLocalBoard(folder, timing, { env, running }), forward: forwardingLocally(folder, timing), where: folder, view: defaultViewOf(folder), close: async () => {
-  } }),
+  local: ({ folder }, { env, running, timing }) => ({ ...openLocalBoard(folder, timing, { env, running }), forward: forwardingLocally(folder, timing), where: folder, view: defaultViewOf(folder) }),
   nats: (config, { env, timing }) => {
     const { port, close } = openNatsBoard(config, env, timing);
     const installation = { issue: (request) => issue(config, request, timing), revoke: (request) => revoke(config, request, timing), provision: (request) => provision(config, request, timing) };
@@ -23238,8 +23307,8 @@ function processIo() {
   return {
     board,
     port: async (limit) => (await board(limit)).port,
-    closeBoard: async () => {
-      await opened2?.close().catch(() => {
+    closeBoard: async (how) => {
+      await opened2?.close(how).catch(() => {
       });
     },
     clock: systemClock,
@@ -23303,7 +23372,7 @@ var THIS_PROCESS = {
   exit: () => process.exit()
 };
 async function ended(outcome2, io2, to = THIS_PROCESS) {
-  if (outcome2.gaveUp !== true) await io2.closeBoard();
+  await io2.closeBoard({ gaveUp: outcome2.gaveUp === true });
   finish(outcome2, to);
   await Promise.all([to.stdout, to.stderr].map((stream) => new Promise((resolve2) => stream.write("", resolve2))));
   to.exit();
@@ -24072,7 +24141,10 @@ function* receiverWalk({ member, harness, session, runStart, atTurnEnd = false, 
   const endedFirst = endedInItsProcess(yield { ask: ASKS3.process });
   if (endedFirst !== void 0) return { ...outcome2, ended: endedFirst };
   const end = endOf2({ longestWait: harness.longestWait, startedAt, timeout: timeout2 });
-  if (timeout2 <= 0) return { ...outcome2, ended: "timeout" };
+  if (timeout2 <= 0) {
+    yield { ask: ASKS3.presence };
+    return { ...outcome2, ended: "timeout" };
+  }
   const harnessProcess = yield { ask: ASKS3.harnessProcess };
   if (runStart?.keptForItsHolder && harnessProcess === void 0) return { ...outcome2, ended: "harness-process-unknown" };
   const input = { member, harness, session, runStart, harnessProcess, startedAt, timeout: timeout2, end, interval, receiver, outcome: outcome2 };
@@ -24087,8 +24159,8 @@ function* servedInItsPlace({ presence, harnessEnd, ...input }) {
   for (let starting = true; ; starting = false) {
     const ended2 = endedInItsProcess(yield { ask: ASKS3.process });
     if (ended2 !== void 0) return { ...outcome2, ended: ended2 };
-    if ((yield NOW2) >= startedAt + timeout2) return { ...outcome2, ended: "timeout" };
     const serving = yield { ask: ASKS3.presence };
+    if ((yield NOW2) >= startedAt + timeout2) return { ...outcome2, ended: "timeout" };
     const place = placeOf({ serving, own, newest: yield { ask: ASKS3.newest, holder: harness }, starting });
     if (place === "takes") {
       const arming = yield* armedInPlaceOf(serving.receiver, { session, receiver, presence, harness });
@@ -24355,7 +24427,7 @@ var RECEIVE = harnessDoor({
     `On ${harnessesWhere(({ handOver }) => handOver.by === "exit")} it ends once it has handed some over, and its harness has the next receiver started; on ${harnessesWhere(({ handOver }) => handOver.by === "command")} it goes on.`,
     `On ${harnessesWhere(({ earliestWake }) => earliestWake > 0)} it hands nothing over in its first second, as the harness would show its agent the message twice.`,
     "It also ends when the session ends or a newer receiver replaces it, and, waking nobody, --timeout milliseconds after the command started, where it had reached the board by then; one that had not is refused `no-board` then.",
-    "On a NATS board it has 5 seconds past its stop or its --timeout to record that it ended; where the server does not answer by then it is refused `no-board`, and the member reads as listening until the receiver's lease lapses.",
+    "On a NATS board it records that it ended as long as the server answers; once the server has left it without an answer for 5 seconds, past its stop or its --timeout, it is refused `no-board`, and the member reads as listening until the receiver's lease lapses.",
     "It records no turn and marks nothing read that a session was shown: the harness's other doors do. As it serves, it asks the board again for each read the member keeps on this machine.",
     `On ${harnessesWhere(receiverReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ session }) => session.from === "argument")} --session names the session; on ${harnessesWhere(({ session }) => session.from === "environment")} the session comes from the environment; on ${harnessesWhere(({ eventName }) => eventName.from === "argument")} --event names the event; on ${harnessesWhere(({ run: run2 }) => run2.from === "argument")} --session-start gives the reason a session started.`,
     `On ${harnessesWhere(({ hook }) => hook.waits)}, which waits for its hooks to end, the hook starts the receiver apart from itself, giving it --harness-process, and ends once that one listens.`
