@@ -167,3 +167,12 @@ What they share: a bound meant for one wait was laid over the work beside it, or
 - **The views' swap holds,** also with a forwarder stopped part way and replaced. Three gaps beside it, all older than this effort, are
   sent back: `board thread` can deny a thread while the views are set aside, a receiver started during a rebuild ends instead of waiting,
   and a publication that fails on a full disk keeps the space it took.
+
+## 2026-12-28: review of the tests
+
+- **Two guards had been lost with deleted cases,** and are being restored: that the recorder keeps its position, records what it sent and
+  refuses a member that may post, and that a NATS post gives up after the connection lease.
+- **Two cases could still fail under load:** a receiver whose limit passes before it sets out for the board answers `timeout` where its help says
+  `no-board`, a fault of the board, and one case of the port suite runs a 2 s limit while its port still connects.
+- **Cleanup:** the stand-in Codex could leave receivers where its hook failed as it was ended. Every cleanup is read for the same fault.
+- What the lost guards share: a case was judged held elsewhere by reading. From here each deletion is checked by a break.
