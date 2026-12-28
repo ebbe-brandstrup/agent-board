@@ -7,17 +7,18 @@ import { meaningOfUndeliverable } from '../../../src/outcomes.mjs';
 import { newFact } from '../../../src/records.mjs';
 import { SessionId } from '../../../src/session-id.mjs';
 import { msOfTime } from '../../../src/time-forms.mjs';
-import { handedAt } from '../../../src/wake-record.mjs';
+import { handedAt, handOverUnder } from '../../../src/wake-record.mjs';
 
 const [builder, critic] = [MEMBERS.builder, MEMBERS.critic].map((id) => MemberId.parse(id));
-const session = SessionId.parse('session-one');
+const [session, another] = ['session-one', 'session-two'].map((id) => SessionId.parse(id));
+const process = Object.freeze({ host: 'the-host', pid: 4242, startedAt: 'Tue Dec  1 09:59:00 2026' });
 const [first, second] = [msOfTime('2026-12-01T10:00:00.000Z'), msOfTime('2026-12-01T10:00:07.250Z')];
 const asId = (text) => BoardId.parse(text);
 
 /**
  * What every real board promises of a message's undeliverable fact at its store: the fact is kept as
  * written and given beside the others, the record's commit boundary takes one per message and none
- * after its read, and the forwarder reads a run's hand-overs at their first moment. When the fact is
+ * after its read, and the forwarder reads a run's hand-overs at their first moment, another conversation's of the same process among them. When the fact is
  * due is the core's rule and is not proven again here.
  *
  * Each case opens a board of its own, grants it `GRANTS` and starts its forwarder.
@@ -87,6 +88,15 @@ export function undeliverableSuite(openBoard) {
       assert.equal(await commit(port, [id], session, second), true);
       const seen = await board.wakeRecordAsTheForwarderReadsIt(critic);
       assert.deepEqual([...handedAt(seen.record, session)], [[id, first]]);
+    });
+
+    test("the forwarder reads a message's hand-over to another conversation of the serving one's harness process, with its moment", async () => {
+      const port = portAs();
+      const { id } = await post('handed to the other conversation');
+      assert.equal(await port.commitWake(critic, { session: another, ids: [id], at: first, holder: process, follows: await port.lastWake(critic) }), true);
+      const { record } = await board.wakeRecordAsTheForwarderReadsIt(critic);
+      const handOverTo = (holder) => handOverUnder(record, { id, session, process: holder });
+      assert.deepEqual([handOverTo(process), handOverTo({ ...process, pid: 4343 })], [{ since: first, toAnother: true }, undefined]);
     });
   });
 }

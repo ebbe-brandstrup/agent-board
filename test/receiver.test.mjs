@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { wakeRoom, wakeText } from '../src/receiver/frame.mjs';
 import { HARNESS_ROWS } from '../src/receiver/harness-rows.mjs';
-import { ASKS, RENEWALS_PER_LEASE } from '../src/receiver/receiver-walk.mjs';
+import { ASKS, RENEWALS_PER_LEASE, STANDING_BY_MS } from '../src/receiver/receiver-walk.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { applyBaseline } from '../src/member-events.mjs';
 import { stateOf } from '../src/member-state.mjs';
@@ -26,6 +26,23 @@ test('a receiver given no time left ends at its timeout without arming, waking n
   assert.deepEqual([outcome.ended, outcome.handedOver], ['timeout', []]);
   assert.deepEqual(asks.filter(({ ask }) => [ASKS.armed, ASKS.record, ASKS.run, ASKS.commit].includes(ask)), [], 'it asked nothing that arms it or wakes the session');
 });
+
+/** What a receiver's time limit can come before, by what it is given: any step of its own, and the reading of its harness process. */
+const LIMIT_COMES_BEFORE = {
+  'it starts': { timeout: 0 },
+  'its harness process is read': { timeout: 50, harnessProcess: (_ask, seen) => { seen.time += 100; return HARNESS; } },
+};
+for (const [step, { timeout, harnessProcess = () => HARNESS }] of Object.entries(LIMIT_COMES_BEFORE)) {
+  test(`a receiver whose time limit comes before ${step} ends as the board's own answer says: refused where the board was never reached, and at its timeout where it was`, async () => {
+    const unreached = () => { throw new BoardRefusal('no-board', 'cannot be reached'); };
+    for (const runStart of [undefined, { keptForItsHolder: true }]) {
+      const input = { harness: HARNESS_ROWS.agy, runStart, timeout };
+      await assert.rejects(walked(input, { harnessProcess, presence: unreached, armed: unreached }), refusedAs('no-board'), JSON.stringify(runStart));
+      const { ended, handedOver } = await walked(input, { harnessProcess });
+      assert.deepEqual([ended, handedOver], ['timeout', []]);
+    }
+  });
+}
 
 test('CAP1 an exit row commits one wake handing each unread message to its session, hands them over in it, oldest first, settles nothing, and ends', async () => {
   const [message, later] = [messageSaying('ready'), messageSaying('later')];
@@ -104,6 +121,19 @@ test('a wake each of whose messages the board holds read once it is committed ha
   const outcome = await walked({ harness: HARNESS_ROWS.claude, timeout: 2000 }, { unread: [message], facts: () => ({ delivered: 'then', read: 'later' }) }, asks);
   assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'timeout' });
   assert.deepEqual(commits(asks).map(({ ids: held }) => held), [ids(message)]);
+});
+
+test('a receiver whose board cannot tell how many messages wait, as while its views are made again, commits nothing then, and hands the message over once the board can', async () => {
+  const message = messageSaying('found as the views were set aside');
+  const asks = [];
+  let counts = 0;
+  const count = () => {
+    counts += 1;
+    return counts === 1 ? undefined : 1;
+  };
+  const { handedOver, ended } = await walked({ harness: HARNESS_ROWS.claude }, { unread: [message], count }, asks);
+  assert.deepEqual([handedOver, ended], [ids(message), 'handed-over']);
+  assert.deepEqual(asks.map(({ ask }) => ask).filter((ask) => [ASKS.count, ASKS.commit].includes(ask)), [ASKS.count, ASKS.count, ASKS.commit]);
 });
 
 test('a receiver leaves out of its wake a message whose read the board holds once the wake is committed, and hands the rest', async () => {
@@ -331,6 +361,16 @@ test("a receiver with nothing unread renews its waiter lease while it waits, for
   assert.ok(leases.length >= 3 * RENEWALS_PER_LEASE && gaps.every((gap) => gap === presence / RENEWALS_PER_LEASE), JSON.stringify(written));
 });
 
+test("a receiver's timeout counts from its start, so what its arming takes is taken from its wait, and one whose arming takes it all looks for nothing", async () => {
+  const armingFor = async (ms) => {
+    const asks = [];
+    const outcome = await walked({ harness: HARNESS_ROWS.codex, timeout: 2000 }, { record: ({ event }, seen) => { if (event.kind === 'waiter-armed') seen.time += ms; } }, asks);
+    return [outcome.ended, asks.at(-1).time, asks.some(({ ask }) => ask === ASKS.next)];
+  };
+  assert.deepEqual(await armingFor(1500), ['timeout', 2000, true]);
+  assert.deepEqual(await armingFor(2500), ['timeout', 2500, false]);
+});
+
 test('a receiver with nothing unread waits out its whole timeout, and no longer, before it ends', async () => {
   const asks = [];
   const outcome = await walked({ harness: HARNESS_ROWS.codex, timeout: 45_250 }, {}, asks);
@@ -371,27 +411,120 @@ test("a receiver asks for its member's kept reads once armed and after each rene
   assert.deepEqual(writesAndAsks, ['waiter-armed', askedUntilTheRenewal, ...Array(renewals).fill(['renewed', askedUntilTheRenewal]).flat(), 'waiter-ended']);
 });
 
-test('A17c a receiver whose run is kept for its harness process ends as superseded when a newer conversation starts under the same process, with no message arriving, and stays when not superseded', async () => {
+test("a receiver's ask for its member's kept reads ends by the receiver's own end, where that comes before the lease's next renewal", async () => {
+  const untilOf = async (input) => {
+    const asks = [];
+    await walked(input, {}, asks);
+    return asks.filter(({ ask }) => ask === ASKS.keptReads).map(({ until }) => until);
+  };
+  assert.deepEqual(await untilOf({ harness: HARNESS_ROWS.codex, timeout: 3000 }), [3000]);
+  assert.deepEqual(await untilOf({ harness: { ...HARNESS_ROWS.claude, longestWait: 4000 } }), [4000]);
+});
+
+const OTHER = 'another-session';
+const agyReceiver = { harness: HARNESS_ROWS.agy, runStart: { keptForItsHolder: true } };
+/** What the member's record holds while another conversation of the same process serves the member. */
+const servedByAnother = (more = {}) => ({ present: true, receiver: NEWER, session: OTHER, harness: HARNESS, servedUntil: Infinity, ...more });
+/** What the board holds of the process's conversations, each prompted once, in this order. */
+const promptedInOrder = (...prompted) => ({ prompted: prompted.map(String), holding: [] });
+
+test('A17c a receiver of an agy conversation that another of its process serves the member before stands by, writing nothing and handing nothing over, until its conversation is prompted or the other has left, and then arms in its place and serves', async () => {
+  const from = 3 * STANDING_BY_MS;
+  for (const [why, then] of Object.entries({
+    'its conversation is prompted': { conversations: (_ask, { time }) => (time < from ? promptedInOrder(session, OTHER) : promptedInOrder(OTHER, session)) },
+    'the other has left': { conversations: () => promptedInOrder(session, OTHER), says: (_ask, { time }) => (time < from ? undefined : 'gone') },
+  })) {
+    const asks = [];
+    const message = messageSaying('for whoever serves');
+    const outcome = await walked(agyReceiver, { unread: [message], presence: () => servedByAnother(), ...then }, asks);
+    assert.deepEqual([outcome.ended, outcome.handedOver], ['handed-over', ids(message)], why);
+    const standingBy = asks.filter(({ time }) => time < from);
+    assert.deepEqual([...new Set(standingBy.map(({ ask }) => ask))].sort(), [ASKS.conversations, ASKS.harnessProcess, ASKS.presence, ASKS.process, ASKS.says, ASKS.wait].sort(), why);
+    assert.ok(standingBy.filter(({ ask }) => ask === ASKS.conversations).every(({ holder }) => holder === HARNESS), why);
+    const [arming] = recorded(asks);
+    assert.deepEqual([arming.kind, arming.time, arming.replaces], ['waiter-armed', from, NEWER], why);
+  }
+});
+
+test('a receiver whose place another conversation of its process takes stands by from then on, does not end, and serves again once that one has left', async () => {
+  const [taken, back] = [2_000, 10_000];
+  const armed = (_ask, { time }) => (time < taken || time >= back ? RECEIVER : NEWER);
+  const presence = (_ask, { time }) => (time < taken ? { present: false } : servedByAnother());
+  const message = { ...messageSaying('late'), arrivesAt: 5_000 };
   const asks = [];
-  const outcome = await walked(
-    { harness: HARNESS_ROWS.agy, runStart: { keptForItsHolder: true } },
-    { unread: [], harnessProcess: () => HARNESS, superseded: (_ask, { looks }) => looks > 0 },
-    asks,
-  );
-  assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'superseded' });
-  assert.ok(asks.some(({ ask, session: s, holder }) => ask === ASKS.superseded && s.equals(session) && holder === HARNESS));
-  assert.deepEqual(commits(asks), []);
+  const outcome = await walked(agyReceiver, { unread: [message], armed, presence, conversations: () => promptedInOrder(session, OTHER), says: (_ask, { time }) => (time < back ? undefined : 'gone') }, asks);
+  assert.deepEqual([outcome.ended, outcome.handedOver], ['handed-over', ids(message)]);
+  assert.deepEqual(recorded(asks).filter(({ kind }) => kind === 'waiter-armed').map(({ time }) => time >= back), [false, true]);
+  assert.ok(asks.filter(({ ask }) => ask === ASKS.commit).every(({ time }) => time >= back));
+});
 
-  const notSupersededAsks = [];
-  const stayed = await walked(
-    { harness: HARNESS_ROWS.agy, runStart: { keptForItsHolder: true }, timeout: 1000 },
-    { unread: [], harnessProcess: () => HARNESS, superseded: () => false },
-    notSupersededAsks,
-  );
-  assert.equal(stayed.ended, 'timeout');
-  assert.ok(notSupersededAsks.some(({ ask }) => ask === ASKS.superseded));
+test('a receiver standing by looks again each time a waiter lease is renewed while the conversation that serves has had no receiver for a presence lease, asking its harness about its turn only then', async () => {
+  const asks = [];
+  await walked({ ...agyReceiver, timeout: 2 * PRESENCE_MS }, { presence: () => servedByAnother({ servedUntil: 0 }), conversations: () => promptedInOrder(session, OTHER), says: ({ ofItsTurn }) => (ofItsTurn ? 'running' : undefined) }, asks);
+  const looks = asks.filter(({ ask }) => ask === ASKS.says);
+  const ofItsTurn = looks.filter((look) => look.ofItsTurn);
+  assert.deepEqual([looks.length - ofItsTurn.length, ofItsTurn.map(({ time }) => time)], [PRESENCE_MS / STANDING_BY_MS, [1, 4 / 3, 5 / 3, 2].map((leases) => leases * PRESENCE_MS)]);
+});
 
-  const noHolderAsks = [];
-  await walked({ harness: HARNESS_ROWS.claude, timeout: 1000 }, { unread: [], superseded: () => true }, noHolderAsks);
-  assert.equal(noHolderAsks.some(({ ask }) => ask === ASKS.superseded), false);
+test('a receiver standing by waits out a board it cannot reach, where one that starts or serves then ends by its refusal', async () => {
+  const unreachable = () => { throw new BoardRefusal('no-board', 'the server cannot be reached'); };
+  const [out, back] = [5_000, 200_000];
+  const away = (answer) => (ask, seen) => (seen.time >= out && seen.time < back ? unreachable() : answer(ask, seen));
+  const waiting = { conversations: away(() => promptedInOrder(session, OTHER)), says: (_ask, { time }) => (time < back ? undefined : 'gone') };
+  const message = messageSaying('once the board is back');
+  const outcome = await walked(agyReceiver, { unread: [message], presence: away(() => servedByAnother()), ...waiting });
+  assert.deepEqual([outcome.ended, outcome.handedOver], ['handed-over', ids(message)]);
+  await assert.rejects(walked(agyReceiver, { presence: unreachable }), refusedAs('no-board'));
+  await assert.rejects(walked(agyReceiver, { armed: away(() => RECEIVER) }), refusedAs('no-board'));
+  await assert.rejects(walked(agyReceiver, { presence: (_ask, { time }) => { if (time > 0) throw new BoardRefusal('not-granted', 'the member was revoked'); return servedByAnother(); } }), refusedAs('not-granted'));
+});
+
+test('a receiver whose first look at what others of its process hold fails records its waiter ended, and throws its error', async () => {
+  const asks = [];
+  await assert.rejects(walked(agyReceiver, { conversations: () => { throw new BoardRefusal('board-failed', 'the record cannot be read'); } }, asks), refusedAs('board-failed'));
+  assert.deepEqual(recordedKinds(asks), ['waiter-armed', 'waiter-ended']);
+});
+
+test('a receiver that serves takes back what another conversation of its process was handed once that one has left, as it arms and at each renewal, and hands it over itself', async () => {
+  const conversations = () => ({ prompted: [], holding: [{ session: OTHER, since: 0 }, { session: session.toString(), since: 0 }] });
+  for (const [leftAt, takenBackAt] of [[0, 0], [12_000, 2 * PRESENCE_MS / RENEWALS_PER_LEASE]]) {
+    const message = messageSaying('handed to the other');
+    const unread = [];
+    const startRun = (ask) => { if (ask.session.toString() === OTHER) unread.push(message); };
+    const asks = [];
+    const outcome = await walked(agyReceiver, { unread, conversations, startRun, says: (_ask, { time }) => (time < leftAt ? undefined : 'gone') }, asks);
+    assert.deepEqual(outcome.handedOver, ids(message));
+    const [ofTheOther] = asks.filter(({ ask, session: of }) => ask === ASKS.startRun && of.toString() === OTHER);
+    assert.deepEqual([ofTheOther.time, ofTheOther.holder, ofTheOther.keptForItsHolder], [takenBackAt, HARNESS, false]);
+    assert.deepEqual([...new Set(asks.filter(({ ask }) => ask === ASKS.says).map(({ session: of }) => of))], [OTHER]);
+  }
+});
+
+test('a receiver standing by ends at its timeout, once it is stopped or its session has ended, and once a newer receiver of its own conversation or of another process is armed', async () => {
+  const waiting = { presence: () => servedByAnother(), conversations: () => promptedInOrder(session, OTHER) };
+  const at = (moment, before, after) => (_ask, { time }) => (time < moment ? before : after);
+  const ending = {
+    timeout: [{ timeout: 4_100 }, waiting],
+    stopped: [{}, { ...waiting, process: at(1_000, { stopped: false, sessionEnded: false }, { stopped: true, sessionEnded: false }) }],
+    'session-ended': [{}, { ...waiting, process: at(1_000, { stopped: false, sessionEnded: false }, { stopped: false, sessionEnded: true }) }],
+    'newer-receiver': [{}, { ...waiting, presence: at(1_000, servedByAnother(), { present: true, receiver: NEWER, session: session.toString(), harness: HARNESS }) }],
+    'not-armed': [{}, { ...waiting, presence: at(1_000, servedByAnother(), { present: false }) }],
+  };
+  for (const [ended, [input, observations]] of Object.entries(ending)) {
+    const asks = [];
+    assert.deepEqual(await walked({ ...agyReceiver, ...input }, observations, asks), { handedOver: [], failed: [], ended });
+    assert.deepEqual(recorded(asks), [], ended);
+  }
+  const waited = [];
+  await walked({ ...agyReceiver, timeout: 4_100 }, waiting, waited);
+  assert.equal(waited.at(-1).time, 4_100, 'at its timeout and not at its next look');
+  const ofAnotherProcess = at(1_000, servedByAnother(), servedByAnother({ harness: { ...HARNESS, pid: HARNESS.pid + 1 } }));
+  assert.equal((await walked(agyReceiver, { ...waiting, presence: ofAnotherProcess })).ended, 'newer-receiver');
+});
+
+test('a receiver whose row keeps no run for its process asks after no other conversation, and ends once a newer receiver is armed', async () => {
+  const asks = [];
+  const outcome = await walked({ harness: HARNESS_ROWS.claude }, { armed: (_ask, { looks }) => (looks > 0 ? NEWER : RECEIVER), conversations: () => promptedInOrder(session, OTHER), presence: () => servedByAnother() }, asks);
+  assert.equal(outcome.ended, 'newer-receiver');
+  assert.equal(asks.some(({ ask }) => [ASKS.conversations, ASKS.says].includes(ask)), false);
 });

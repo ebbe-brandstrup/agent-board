@@ -3,12 +3,15 @@ import { once } from 'node:events';
 import { accessSync, constants, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { commandPath } from './commands.mjs';
 import { NO_CASE, eventually, settles } from '../values/watchdog.mjs';
 import { isAnEndedReader } from '../values/ended-reader.mjs';
 import { stoppedInEveryThread } from '../values/process-states.mjs';
 import { helpArgsFor, isAccountedFor } from '../values/named-refusals.mjs';
 import { processIdentity, THIS_HOST } from '../../../src/harness-process.mjs';
+
+export { allInTurn } from '../values/in-turn.mjs';
 
 /**
  * Runs `board` with `args` in `env`, with `input.stdin`, where given, on its standard input.
@@ -20,14 +23,15 @@ export async function runBoard(args, env, input) {
 }
 
 /**
- * Runs the package's command `name` with `args` in `env`, with `stdin` on its standard input.
+ * Runs the package's command `name` with `args` in `env`, with `stdin` on its standard input, in the folder `cwd`, the
+ * test's own where not given.
  *
  * @returns {Promise<{ status: number, stdout: string, stderr: string }>}
  * @throws {Error} where the command fails in a way its contract does not tell of (`isAccountedFor`): a refusal
  *   whose code the contract leaves out, or an end that is not recognised, such as a crash
  */
-export async function runCommand(name, args, env, { stdin } = {}) {
-  const ended = await runProcess(process.execPath, [commandPath(name), ...args], { env, stdin });
+export async function runCommand(name, args, env, { stdin, cwd } = {}) {
+  const ended = await runProcess(process.execPath, [commandPath(name), ...args], { env, stdin, cwd });
   if (ended.status === 0 || isAccountedFor(name, ended, await helpOf(name, helpArgsFor(name, args)))) return ended;
   throw new Error(`${[name, ...args].join(' ')} exited ${ended.status} with no refusal its contract names, nor any other end recognised: ${ended.stdout}${ended.stderr}`);
 }
@@ -130,7 +134,8 @@ export async function textOf(stream) {
  * @returns {Promise<{ pid: number, child: import('node:child_process').ChildProcess, exited: Promise<unknown>,
  *   kill: (signal: string) => boolean, stop: () => Promise<void> }>} `pid` is the command's own;
  *   `kill` signals it while it runs, so a case can stop, resume or end it; `child` is the command,
- *   with its standard streams, and `exited` resolves with its exit status or the signal that ended
+ *   with its standard streams, whose outputs hold all it printed until the caller reads them, though it
+ *   ended before this resolved, and `exited` resolves with its exit status or the signal that ended
  *   it. A program the shell cannot run, one not found or a file that is not executable, ends with
  *   the shell's exit status for it, 126 or 127, and its reason on standard error.
  * @throws {Error} where `/bin/sh` could not be started, or its watcher did not say it runs within the
@@ -138,11 +143,20 @@ export async function textOf(stream) {
  */
 export async function startWatched(command, args, { env, stdio, cwd, ownGroup = false }) {
   const { child, exited, ready } = spawnWatched(command, args, { env, cwd, stdio, ownGroup });
+  keepWhatItPrints(child);
   await ready;
   const ended = () => child.exitCode !== null || child.signalCode !== null;
   const kill = (signal) => !ended() && child.kill(signal);
   const stop = () => stopped({ kill, ended, exited }, `${command} ${child.pid}`);
   return { pid: child.pid, child, exited, kill, stop };
+}
+
+/**
+ * Has a started command's piped outputs kept for whoever reads them later. Node drains an output nobody
+ * reads once the process has exited, so a stream of this process's own takes each and stands in its place.
+ */
+function keepWhatItPrints(child) {
+  for (const output of ['stdout', 'stderr']) if (child[output] !== null) child[output] = child[output].pipe(new PassThrough());
 }
 
 /**
@@ -382,24 +396,4 @@ async function childrenOf(pid) {
 export async function stopAll(stoppable) {
   const failed = (await Promise.allSettled(stoppable.map((one) => one.stop()))).find(({ status }) => status === 'rejected');
   if (failed !== undefined) throw failed.reason;
-}
-
-/**
- * Runs every step of a cleanup, one after another in the order given, whatever the steps before it
- * did, so a step that throws does not leave the later ones undone, such as a board whose port fails
- * to close still having its forwarders stopped.
- *
- * @param {(() => unknown)[]} steps
- * @throws the first failure among them, once every step has run
- */
-export async function allInTurn(steps) {
-  const failures = [];
-  for (const step of steps) {
-    try {
-      await step();
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  if (failures.length > 0) throw failures[0];
 }

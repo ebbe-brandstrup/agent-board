@@ -63,7 +63,7 @@ test('a key put that is conditional on the key\'s last revision is not asked aga
 test('a client is connected with the connection lease as its connect limit and its ping interval, and without reconnecting', async () => {
   const options = [];
   const nc = connectionToSlowServer({ answer: () => notFound() });
-  await connectWith({ server: 'nats://stub' }, 'a credential', timingOf({ connection: 9000 }, systemClock), async (given) => { options.push(given); return nc; });
+  await connectWith({ server: 'nats://stub' }, 'a credential', timingOf({ connection: 9000 }, systemClock), { transport: async (given) => { options.push(given); return nc; } });
   const { timeout, pingInterval, maxPingOut, reconnect, servers } = options[0];
   assert.deepEqual({ timeout, pingInterval, maxPingOut, reconnect, servers }, { timeout: 9000, pingInterval: 3000, maxPingOut: 2, reconnect: false, servers: 'nats://stub' });
 });

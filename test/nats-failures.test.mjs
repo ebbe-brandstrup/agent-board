@@ -14,7 +14,7 @@ import { clockWhileOpen, closingOf, connecting, whileOpenOn } from '../src/nats/
 import { SLOTS } from '../src/nats/layout.mjs';
 import { requestsOf } from '../src/nats/request-slots.mjs';
 import { newPost, serialiseRecord } from '../src/records.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { boundedClock } from './support/values/clock.mjs';
@@ -37,7 +37,7 @@ const refusalOf = (attempt) => attempt.then(
 );
 
 /** Connecting through a transport that fails with `error`. */
-const connectingFailedBy = (error) => connectWith({ server: SERVER }, 'a credential', timingOf(undefined, systemClock), async () => { throw error; });
+const connectingFailedBy = (error) => connectWith({ server: SERVER }, 'a credential', timingOf(undefined, systemClock), { transport: async () => { throw error; } });
 
 /** The client over a connection to a server, as the board makes it. */
 const clientOn = async (nc, timing = timingOf(undefined, systemClock), answering = answeringWhatIsPublished) => clientOver(await connecting(SERVER, async () => settlingEveryRequest(answering(nc), '_INBOX')), { server: SERVER, inboxPrefix: '_INBOX' }, timing);
@@ -73,8 +73,14 @@ describe('a failure of the connection to the NATS board', () => {
   }
 
   test('the system account cannot be reached either, so its work is refused no-board', async () => {
-    const refusal = await refusalOf(asSystem({ server: SERVER }, 'a credential', async () => assert.fail('it was reached'), timingOf(undefined, systemClock), async () => { throw socketError('ECONNREFUSED'); }));
-    assert.deepEqual([refusal.code, refusal.message.includes(SERVER)], ['no-board', true]);
+    const refusal = await refusalOf(asSystem({ server: SERVER }, 'a credential', async () => assert.fail('it was reached'), timingOf(undefined, systemClock), { transport: async () => { throw socketError('ECONNREFUSED'); } }));
+    assert.deepEqual([refusal.code, refusal.message.includes(SERVER), refusal.message.includes('ECONNREFUSED')], ['no-board', true, true], refusal.message);
+  });
+
+  test('a text that is no credential, given for the system account, is refused bad-credential once the server asks for one', async () => {
+    const asked = async ({ authenticator }) => authenticator('a nonce');
+    const refusal = await refusalOf(asSystem({ server: SERVER }, 'not a credentials file', async () => assert.fail('it was reached'), timingOf(undefined, systemClock), { transport: asked }));
+    assert.equal(refusal.code, 'bad-credential', refusal.message);
   });
 
   for (const [what, error] of [
@@ -229,9 +235,9 @@ describe('what the NATS server judged and refused', () => {
     new UserAuthenticationExpiredError('User Authentication Expired'),
     new ProtocolError('User Authentication Revoked'),
   ]) {
-    test(`a credential refused as "${error.message}" is refused not-granted`, async () => {
+    test(`a credential refused as "${error.message}" is refused not-granted, of the credential and not of one message`, async () => {
       const refusal = await refusalOf(connectingFailedBy(error));
-      assert.deepEqual([refusal.code, refusal.message.includes(error.message)], ['not-granted', true]);
+      assert.deepEqual([refusal.code, refusal.message.includes(error.message), isOfOneMessage(refusal)], ['not-granted', true, false]);
     });
   }
 
@@ -267,7 +273,7 @@ describe('a fault that is not the board\'s', () => {
   });
 
   test('a credential that cannot be read is refused bad-credential, not as a server out of reach', async () => {
-    const connecting = connectWith({ server: SERVER }, 'not a credentials file', timingOf(undefined, systemClock), async ({ authenticator }) => authenticator('nonce'));
+    const connecting = connectWith({ server: SERVER }, 'not a credentials file', timingOf(undefined, systemClock), { transport: async ({ authenticator }) => authenticator('nonce') });
     assert.equal((await refusalOf(connecting)).code, 'bad-credential');
   });
 });

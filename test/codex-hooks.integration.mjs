@@ -7,8 +7,9 @@ import { codexCalls } from './support/places/codex-calls.mjs';
 import { doorPath } from './support/places/commands.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { receiversWatching, resumeReceiversWatching, startCodex } from './support/places/codex-hooks.mjs';
+import { receiversWatching, startCodex } from './support/places/codex-hooks.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
+import { isStopped } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { harnessEvent, recordingOf } from './support/values/harness-events.mjs';
 import { codexHooksInstalled } from './support/values/harness-setups.mjs';
@@ -17,7 +18,8 @@ import { GRANTS, MEMBERS } from './support/values/members.mjs';
 /*
  * The case Codex's flow does not arrange: a receiver whose hook Codex ends at the hook's timeout
  * while it arms. A stand-in Codex process runs the hooks file's SessionStart command as Codex runs
- * it, with a short timeout, and a stand-in `codex` command records what the receiver queues.
+ * it, its timeout coming once the receiver is part way through arming, and a stand-in `codex`
+ * command records what the receiver queues.
  */
 
 const { critic } = MEMBERS;
@@ -25,12 +27,11 @@ const DOOR = doorPath('codex');
 /** The hooks file as a user installs it, with the board's door folder filled in. */
 const INSTALLED = JSON.parse(codexHooksInstalled(readFileSync(path.join(DOOR, 'hooks.json'), 'utf8'), DOOR)).hooks;
 
-/** The one hook the hooks file runs for `event`, its command with the board's folder filled in and its timeout in seconds. */
-function hookOf(event) {
+/** The command of the one hook the hooks file runs for `event`, with the board's folder filled in. */
+function commandOf(event) {
   const hooks = (INSTALLED[event] ?? []).flatMap((entry) => entry.hooks);
   assert.equal(hooks.length, 1, `the hooks file runs one command for ${event}`);
-  const [{ command, timeout }] = hooks;
-  return { command, timeout };
+  return hooks[0].command;
 }
 
 /** Loaded into a receiver's process, it stops the process once its first write of its member's record lands (`pause-in-record-write.mjs`). */
@@ -52,6 +53,22 @@ async function memberRecordPlace(board, member) {
   return boardFolder(folder).memberRecord(MemberId.parse(member));
 }
 
+/** The receiver that watches the process `pid` and has stopped itself (`PAUSED_IN_RECORD_WRITE`), or undefined where there is none yet. */
+async function stoppedReceiverWatching(pid) {
+  for (const receiver of await receiversWatching(pid)) if (await isStopped(receiver)) return receiver;
+  return undefined;
+}
+
+/** What `run` resolves to, `folder` closed to writes while it runs. */
+async function withNoWritesIn(folder, run) {
+  await chmod(folder, 0o555);
+  try {
+    return await run();
+  } finally {
+    await chmod(folder, 0o755);
+  }
+}
+
 /** A folder of a case's own, removed with the file's run. */
 const scratch = scratchFolders('board-codex-hooks-');
 
@@ -69,19 +86,19 @@ describe('the Codex hooks on a local board', () => {
     const slow = await startCodex({ env: calls.envOver(hookEnv({ ...board.envOf(critic), BOARD_MEMBER: critic, NODE_OPTIONS: PAUSED_IN_RECORD_WRITE })), cwd: DOOR });
     const recordPlace = await memberRecordPlace(board, critic);
     try {
-      const ended = await slow.hook({ ...hookOf('SessionStart'), timeout: 2 }, harnessEvent('codex', 'SessionStart'));
-      assert.equal(ended.signal, 'SIGKILL', 'Codex ended the hook at its timeout');
-      const [receiver] = await eventually(signal, () => receiversWatching(slow.pid), (left) => left.length === 1, 'the receiver outlives its hook');
-      await chmod(recordPlace, 0o555);
-      process.kill(receiver, 'SIGCONT');
-      const told = await eventually(signal, calls.calls, (list) => list.length > 0, 'the receiver tells its session');
+      const hook = slow.hook(commandOf('SessionStart'), harnessEvent('codex', 'SessionStart'));
+      const receiver = await eventually(signal, () => stoppedReceiverWatching(slow.pid), (pid) => pid !== undefined, 'the receiver is part way through arming');
+      slow.timeOut();
+      assert.equal((await hook).signal, 'SIGKILL', 'Codex ended the hook at its timeout');
+      assert.deepEqual(await receiversWatching(slow.pid), [receiver], 'the receiver outlives its hook');
+      const told = await withNoWritesIn(recordPlace, () => {
+        process.kill(receiver, 'SIGCONT');
+        return eventually(signal, calls.calls, (list) => list.length > 0, 'the receiver tells its session');
+      });
       assert.deepEqual(told.map(({ argv }) => argv.slice(0, 4)), [['queue', '--thread', recordingOf('codex', 'SessionStart').event.session_id, '--message']]);
       assert.match(told[0].argv[4], /failing with EACCES/);
     } finally {
-      await chmod(recordPlace, 0o755);
-      await resumeReceiversWatching(slow.pid);
-      await slow.kill();
-      await eventually(signal, () => receiversWatching(slow.pid), (left) => left.length === 0, 'the receiver ends');
+      await slow.end();
     }
   });
 });

@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { otlpSender } from '../src/recorder/otlp.mjs';
-import { virtualClock } from './support/values/clock.mjs';
-import { systemClock } from '../src/system-clock.mjs';
+import { steppedClock, virtualClock } from './support/values/clock.mjs';
 
 const LEASE = 10_000;
-const sender = (target, clock = systemClock) => otlpSender(target, { clock, lease: LEASE });
+/** A sender whose send lease ends only where the clock a case gives moves; on the clock it has otherwise, never. */
+const sender = (target, clock = steppedClock()) => otlpSender(target, { clock, lease: LEASE });
 
 /** A stand-in OTLP receiver answering each request with `status`, keeping what it was sent. */
 async function receiver(t, status = 200) {
@@ -50,6 +50,5 @@ test('a send the receiver does not answer before the send lease ends on the cloc
   await assert.rejects(sender({ endpoint }, clock)({ resourceSpans: [] }), /cannot be reached/);
   assert.deepEqual(clock.slept, [LEASE]);
   const { url } = await receiver(t);
-  const slowClock = { now: () => 0, sleep: (ms, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })) };
-  await sender({ endpoint: url }, slowClock)({ resourceSpans: [] });
+  await sender({ endpoint: url })({ resourceSpans: [] });
 });

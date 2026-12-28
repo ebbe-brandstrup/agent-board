@@ -2,7 +2,7 @@ import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { armedReceiverOf } from '../src/member-record.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { answerOfPresence, presenceOf, stateOf, withRetirement } from '../src/member-state.mjs';
+import { answerOfPresence, presenceOf, servedUntil, stateOf, withRetirement } from '../src/member-state.mjs';
 import { waiter, harness, text, at, record, attached, alive } from './support/values/member-records.mjs';
 
 test('a harness that ended is offline from its end', () => {
@@ -124,4 +124,8 @@ test("A55 a retired member's state, presence and heartbeat name its successor an
       assert.deepEqual(withRetirement(answer, { member, successor: undefined }), answer);
     }
   }
+});
+
+test('a session is served until its waiter ended, or else until its lease lapses, and by none where there is no waiter or no record', () => {
+  assert.deepEqual([undefined, record({}), attached({ until: text(20) }), record({ waiter: waiter.toString(), waiterEnded: text(10), harness })].map(servedUntil), [undefined, undefined, at(20), at(10)]);
 });

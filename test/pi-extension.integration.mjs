@@ -31,9 +31,8 @@ describe('the pi extension in real pi against the scripted model, with the board
     harness = await startRealHarness('pi', { program: installedHarness('pi').program, root, member: critic, boardEnvironment: { ...board.envOf(), ...slow.env }, boardFolder: board.folder });
     const stateNow = async () => (await board.run(['state', critic])).value.state;
     const printed = harness.print('hello');
-    await eventually(t.signal, slow.stopped, (stopped) => stopped.length > 0, 'a receiver is asked to stop while the end waits on the board');
-    const [running, stopped] = [await harness.receivers(), await slow.stopped()];
-    assert.ok(running.length > 0 && running.every((receiver) => stopped.includes(receiver)), `every receiver still running, ${running}, was asked to stop: ${stopped}`);
+    const receiversNow = async () => ({ running: await harness.receivers(), stopped: await slow.stopped() });
+    await eventually(t.signal, receiversNow, ({ running, stopped }) => stopped.length > 0 && running.length > 0 && running.every((receiver) => stopped.includes(receiver)), 'every receiver still running is asked to stop while the end waits on the board');
     assert.equal(await stateNow(), 'listening', 'the end is not recorded before the receivers are asked to stop');
     await slow.letGo(t.signal);
     await printed;

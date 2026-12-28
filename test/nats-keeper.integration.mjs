@@ -38,13 +38,10 @@ test("a keeper's folder is its user's alone, and goes with its socket when the k
 
 test('a keeper that cannot make its socket leaves no folder behind', async (t) => {
   const scratch = await mkdtemp(path.join(tmpdir(), 'board-keeper-test-'));
+  t.after(() => rm(scratch, { recursive: true, force: true }));
   const longFolder = path.join(scratch, 'a-folder-name-long-enough'.repeat(5));
   await mkdir(longFolder);
-  const restoreTmpdir = tmpdirSetTo(longFolder);
-  t.after(async () => {
-    restoreTmpdir();
-    await rm(scratch, { recursive: true, force: true });
-  });
+  t.after(tmpdirSetTo(longFolder));
   await assert.rejects(keep(credential));
   assert.deepEqual(await readdir(longFolder), []);
 });

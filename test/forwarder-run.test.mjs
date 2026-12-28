@@ -146,12 +146,12 @@ test('a pass whose failure the store does not outlive ends the run with it', asy
   await assert.rejects(runForwarding(door, optionsOf()), refused);
 });
 
-test('a run refused its record lets the store go and takes no pass', async () => {
+test('a run refused its record lets go of whatever taking it left, then the store, and takes no pass', async () => {
   const { door, asked } = doorOf();
   const running = new Error('another forwarder runs');
   door.take = async () => { asked.push('take'); throw running; };
   await assert.rejects(runForwarding(door, optionsOf()), running);
-  assert.deepEqual(asked, ['take', 'close']);
+  assert.deepEqual(asked, ['take', 'release', 'close']);
 });
 
 test('a run given an idle length and no watch is refused as bad-invocation, and asks nothing of the store', async () => {
@@ -173,7 +173,7 @@ test('a pass waiting on the store ends with the abort of the stop signal, and th
   assert.deepEqual(asked.filter((step) => step !== 'renew'), ['take', 'open', 'release', 'close']);
 });
 
-test('a take waiting for the record that ends with the abort of the stop signal is a stop, the store let go and no pass taken', async () => {
+test('a take waiting for the record that ends with the abort of the stop signal is a stop, what it took and the store let go and no pass taken', async () => {
   const { door, asked } = doorOf();
   const stopping = new AbortController();
   door.take = async () => {
@@ -183,7 +183,7 @@ test('a take waiting for the record that ends with the abort of the stop signal 
   };
   const lines = [];
   const ended = await runForwarding(door, optionsOf({ emit: (line) => lines.push(line), signal: stopping.signal }));
-  assert.deepEqual([lines, ended, asked], [[], { stopped: 'the-board' }, ['take', 'close']]);
+  assert.deepEqual([lines, ended, asked], [[], { stopped: 'the-board' }, ['take', 'release', 'close']]);
 });
 
 test('an abort of something other than the stop signal is a failure of the run', async () => {

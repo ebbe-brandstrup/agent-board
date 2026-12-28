@@ -10,12 +10,13 @@ import { recordTurnBeside } from '../receiver/state-door.mjs';
 import { stepTells } from '../receiver/step-told.mjs';
 import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from '../receiver/step-wait.mjs';
 import { timesPrompted } from '../receiver/transcript.mjs';
+import { receiverRuns } from './receiver-task.mjs';
 import { fileApart, promptKept } from '../receiver/turn-command.mjs';
 import { composeEventAnswer, serialiseAgyAnswer } from './event-answer.mjs';
 import { formatBoardCommand, memberIdentity } from './member-brief.mjs';
-import { reachDecision } from './reach-decision.mjs';
+import { countsAsPrompted, reachDecision } from './reach-decision.mjs';
 import { receiverCommand, stopInstruction } from './receiver-command.mjs';
-import { keptTurnStarts, turnStartsFile, withTurnBegun } from './turn-starts.mjs';
+import { begunByAPrompt, keptTurnStarts, turnStartsFile, withTurnBegun } from './turn-starts.mjs';
 
 /**
  * Each hook agy runs, by the name `board-agy-hook` is given: the agy event it is run for, how it
@@ -164,8 +165,8 @@ async function fileTheTurn({ input, io }) {
 
 /**
  * Tells the agent its member identity once per run and asks it to start the board's receiver where
- * `reachDecision` says this conversation needs one, recording the conversation as its process's
- * newest run so any older conversation's receiver under the same process ends immediately.
+ * `reachDecision` says this conversation needs one, recording the conversation as prompted where it
+ * was (`countsAsPrompted`), so its receiver serves before those of the conversations prompted earlier.
  */
 async function startConversation(context) {
   return reachOnStart({ ...context, trigger: 'session-start' });
@@ -187,20 +188,16 @@ async function reachOnStart({ name, event, member, pluginRoot, io, until, trigge
   const read = await byDeadline(io.port().then(async (port) => ({ port, presence: await port.ownPresence(member) })), until, io.clock);
   if (read.late) return { part: 'receiver', stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
   const { port, presence } = read.value;
-  if (harness !== undefined) {
-    try {
-      await byDeadline(port.startRun(member, SessionId.parse(event.conversationId), { holder: harness, keptForItsHolder: true }), until, io.clock);
-    } catch {
-      // Best-effort: superseding an older conversation's receiver must not block telling this one.
-    }
-  }
+  const session = SessionId.parse(event.conversationId);
+  const steps = await io.entriesOf(event.transcriptPath)();
+  if (countsAsPrompted({ trigger, begunByAPrompt: begunByAPrompt(await keptTurnStarts(event, io), steps) })) await recordAsPrompted({ port, member, session, harness, until, clock: io.clock });
   const prompts = await promptsSoFar(io, event.transcriptPath);
   const runKey = runKeyOf(event.conversationId, harness);
   const now = { armed: presence.receiver?.toString() ?? null, prompts, runKey };
   const last = await lastSendBack(io, record);
   const lastStartTold = last?.startTold;
   const needBrief = last?.briefRunKey !== runKey;
-  const needReceiver = reachDecision({ presence, here: { conversation: event.conversationId, harness }, trigger, now, last: lastStartTold }) === 'start';
+  const needReceiver = reachDecision({ presence, here: { conversation: event.conversationId, harness }, trigger, now, last: lastStartTold, receiverRuns: wasTold(last, runKey) && receiverRuns(steps) }) === 'start';
   if (!needBrief && !needReceiver) return [];
   const root = requirePluginRoot(pluginRoot);
   const contributions = [];
@@ -224,6 +221,20 @@ async function reachOnStart({ name, event, member, pluginRoot, io, until, trigge
 }
 
 /**
+ * Records `session` as prompted under the agy process `harness`, where that could be read. Where the board did
+ * not take the record, the conversation that served goes on serving, its receiver running, and this one's stands by, so
+ * the member stays reachable; the next prompt typed in this one records it again.
+ */
+async function recordAsPrompted({ port, member, session, harness, until, clock }) {
+  if (harness === undefined) return;
+  try {
+    await byDeadline(port.startRun(member, session, { holder: harness, keptForItsHolder: true, prompted: true }), until, clock);
+  } catch {
+    // The turn event the same hook records meets the same board, and reports why it could not be reached.
+  }
+}
+
+/**
  * Sends the agent back to start a receiver as `reachDecision` says, remembering in the conversation's
  * own folder, which agy gives its hooks for their state, what stood when it did. The record is
  * written before the answer, so a send-back it could not record is never made. Only the read of the
@@ -237,15 +248,15 @@ async function reachOnStart({ name, event, member, pluginRoot, io, until, trigge
  */
 async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, until }) {
   const record = sendBackRecordOf(event);
+  const harness = await io.harnessProcess();
   const read = await byDeadline(io.port().then((port) => port.ownPresence(member)), until, io.clock);
   if (read.late) return { part: 'receiver', stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
   const presence = read.value;
-  const harness = await io.harnessProcess();
   const here = { conversation: event.conversationId, harness };
   const runKey = runKeyOf(event.conversationId, harness);
   const now = { armed: presence.receiver?.toString() ?? null, prompts: timesPrompted(await io.readFile(event.transcriptPath)), runKey };
   const last = await lastSendBack(io, record);
-  if (reachDecision({ presence, here, trigger: 'turn-end', now, last: last?.stopTold }) === 'nothing') return undefined;
+  if (reachDecision({ presence, here, trigger: 'turn-end', now, last: last?.stopTold, receiverRuns: wasTold(last, runKey) && receiverRuns(await io.entriesOf(event.transcriptPath)()) }) === 'nothing') return undefined;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString() });
   const next = {
     ...(last?.briefRunKey === undefined ? {} : { briefRunKey: last.briefRunKey }),
@@ -259,6 +270,9 @@ async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, un
 function runKeyOf(conversationId, harness) {
   return harness ? `${conversationId}@${harness.host}:${harness.pid}:${harness.startedAt}` : conversationId;
 }
+
+/** Whether `told`, what the conversation keeps of its tellings, holds one of the agy process of `runKey`. */
+const wasTold = (told, runKey) => runKey !== undefined && [told?.startTold, told?.stopTold].some((telling) => telling?.runKey === runKey);
 
 async function promptsSoFar(io, transcriptPath) {
   if (typeof transcriptPath !== 'string' || transcriptPath === '') return 0;

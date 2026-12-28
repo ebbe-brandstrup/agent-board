@@ -61,7 +61,7 @@ test('A65 the unread entries of all retired members are one listing, which asks 
   const client = await clientOn(connection);
   const grants = grantsFrom({ members: { 'run/lead': {}, 'run/builder': {}, 'run/critic': { retiredTo: 'run/lead' }, 'run/tester': { retiredTo: 'run/lead' } } });
   const settled = settledRetirements();
-  const aPass = () => returnedToSenders(natsReturnStore(client, () => {}), { grants, settled, now: AT, progressed: async () => {} });
+  const aPass = () => returnedToSenders(natsReturnStore(client, () => {}), { grants, grantsNow: async () => grants, settled, now: AT, progressed: async () => {} });
 
   assert.equal(await aPass(), 2);
   assert.deepEqual(connection.made.map(({ filter_subjects: filters, headers_only: withoutText }) => [filters, withoutText]), [[['$KV.unread.run/critic.>', '$KV.unread.run/tester.>'], true]]);

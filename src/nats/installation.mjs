@@ -141,7 +141,7 @@ async function usersIssuedTo(client, member) {
 /** Runs `work` as a user of the installation's own, minted with the signing key for this run alone; a request it may not make is refused as `namingItsUser` says. */
 async function asInstallation(config, signingSeed, work, timing) {
   const { credential } = await mintUser({ account: config.issuer, signingSeed, name: 'installation', permissions: installationPermissions() });
-  const client = await connectWith(config, credential, timing, namingItsUser(transportFor(config.server), credential, INSTALLATION_NEEDS));
+  const client = await connectWith(config, credential, timing, { transport: namingItsUser(transportFor(config.server), credential, INSTALLATION_NEEDS) });
   try {
     return await client.whileOpen(work(client));
   } finally {

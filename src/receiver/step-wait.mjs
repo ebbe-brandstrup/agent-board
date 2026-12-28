@@ -17,6 +17,18 @@ export const STEP_WAIT_MS = 5_000;
 export const GIVEN_UP = 'the board did not answer by the deadline';
 
 /**
+ * What is left of a command's own time limit, for a part of its work that starts later than the command did.
+ *
+ * @param {import('../system-clock.mjs').Clock} clock
+ * @param {number} [timeout] the command's time limit from now, in milliseconds
+ * @returns {() => number | undefined} the milliseconds left whenever it is asked, 0 once none are; undefined where there is no limit
+ */
+export function timeLeftOf(clock, timeout) {
+  const end = clock.now() + (timeout ?? Infinity);
+  return () => (timeout === undefined ? undefined : Math.max(0, end - clock.now()));
+}
+
+/**
  * When a step started now ends: `STEP_WAIT_MS` on, or `timeout` on where a door was given a shorter one.
  *
  * @param {import('../system-clock.mjs').Clock} clock

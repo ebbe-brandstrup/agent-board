@@ -208,10 +208,10 @@ row's map gives it, and `check:docs` fails where the two disagree.
 
 | Event | Meaning |
 | --- | --- |
-| `SessionStart` | tells the agent its member and asks it to start the receiver; records the conversation as the process's newest run |
-| `PreInvocation` | turn-started; tells the agent of its prompt; on the first model call (`invocationNum: 0`), tells the agent its member and asks it to start the receiver if not yet told for this run, and records the conversation as the process's newest run |
+| `SessionStart` | tells the agent its member and asks it to start the receiver; records the conversation as the process's newest, which serves the member first |
+| `PreInvocation` | turn-started; tells the agent of its prompt; on the first model call (`invocationNum: 0`), tells the agent its member and asks it to start the receiver if not yet told for this run, and records the conversation as the process's newest where a prompt began the turn |
 | `PostInvocation` | in-turn; writes the read for what the model call was newly shown |
-| `Stop` | turn-ended; has the turn posted, and starts a receiver where none is attached for this conversation |
+| `Stop` | turn-ended; has the turn posted, and asks the agent to start the receiver where none is attached for this conversation |
 
 - **Hand-over:** the receiver runs as a background command and exits 0 having printed the message alone on standard
   output; agy shows the model what its background command printed, on standard output and standard error alike, so a
@@ -260,12 +260,31 @@ row's map gives it, and `check:docs` fails where the two disagree.
   `--settings` for one session) allows it, such as `command(node '<plugin folder>/board-receive.mjs')` for the
   receiver; its matching is shell-aware: exact rules match exact commands, while prefix rules allow quoted
   metacharacters (`;`, `$(...)`, quotes) and still prompt on unquoted `;`, `&&`, `|`, `>`, `&`, or a newline.
-- **Fork, clear and `/new`:** each starts a new conversation in the same agy process; `/new` fires `SessionStart` with
-  a new `conversationId` in that same parent process, and a background command started in the previous conversation
-  outlives `/new`. The door records the new conversation as the process's newest run (`startRun`) so the old
-  conversation's receiver ends immediately, and asks whether a waiter is attached for its own conversation so the new
-  conversation tells the agent its identity and asks it to start its receiver. A waiter attached for a conversation of
-  another agy process is that session's, and the door leaves it be.
+- **Several conversations in one process:** `/new`, `/clear` and `/fork` each start a new conversation in the same agy
+  process, and `/btw` asks its question in one of its own, which agy deletes once the answer is dismissed. `/new` fires
+  `SessionStart` with a new `conversationId`; `/fork` and `/btw` fire no `SessionStart` but `PreInvocation` with
+  `invocationNum` 0. A background command started in the previous conversation outlives them, and its end begins a turn
+  there, with `PreInvocation` and `Stop`, whichever conversation the user is in. Escape, a dismissal and a deletion from
+  `/resume` run no hook; the last two kill the conversation's background commands.
+- **Which of them serves the member:** of those whose receivers run, the one last prompted. The door asks each conversation
+  for a receiver of its own, and records a conversation as prompted (`startRun`) as it starts and as its user types into it;
+  the member's wake record keeps that order, for one agy process and its last 32 conversations. A receiver not to serve
+  stands by without ending (`placeOf`), so no conversation is given a turn by another. It looks every 2 seconds, and takes
+  the place where its conversation was prompted after the one that serves, or where that one has left, giving way for one
+  look to each conversation prompted after its own that is there still, as the board does not know which of those have a
+  receiver. A waiter attached for a
+  conversation of another agy process is that session's, and the door leaves it be.
+- **When a conversation has left:** the board goes by agy's own word (`hasLeft`), for the place and for the messages the
+  conversation was handed alike, which then go to the one that serves. agy names its data folder to every command its agent
+  runs, in `ANTIGRAVITY_APP_DATA_DIR`. It keeps a folder for each conversation there, `brain/<conversation id>`, that of a
+  `/btw` included: it was there while the model answered the question, and gone at the first look, 0.3 to 1 second after the
+  answer was dismissed or the conversation deleted from `/resume`. Such a conversation has left at once. One whose folder is there
+  has left once no receiver of it has waited for a presence lease and `conversation_summaries.db` says it is idle
+  (`CASCADE_RUN_STATUS_IDLE`), as it did within 1.5 seconds of Escape; it has not while the list says it runs
+  (`CASCADE_RUN_STATUS_RUNNING`), however long the turn. A `/btw` is never in that list: one that is there has left only a
+  turn lease after a receiver of it ended, as has any conversation where the list cannot be read or says anything else. The
+  board asks the list only once that presence lease has passed, a copy each time, as often as a waiter lease is renewed. None of
+  this is documented by agy; seen on agy 1.6.4.
 - **Before the first prompt:** a bare launch fires no hook until the first typed prompt, which fires `SessionStart`;
   `agy -i '<prompt>'` fires `SessionStart` at launch, and the door's `systemMessage` tells the agent its member
   identity and asks it to start the receiver in that first turn. Until that first hook runs, a bare launched session
@@ -280,7 +299,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
 - **An aborted turn:** Escape runs no hook, whether a tool runs or the model is answering, so the member reads
   `working` until its next prompt or the board's turn lease, then `deaf`. A message posted meanwhile waits, and is
   read when its user types the next prompt, each message shown to the model once; one still unread then gets its
-  undeliverable fact one undeliverable lease after the turn lease.
+  undeliverable fact one undeliverable lease after the turn lease. Where the agy process holds another conversation whose
+  receiver runs, that one serves instead once the stopped one has left.
 - **A model error:** a turn whose model call fails runs `Stop` and no `PostInvocation`, so the member listens and the
   call reads nothing; a wake it carried is read by the next call that is answered.
 - **Sandbox:** agy serves a language server on a loopback port, and runs each command in a terminal it opens.
@@ -399,10 +419,11 @@ Each requirement fills a field of the harness's row in the harness table.
 | Events that mark a turn's start, its progress and its end | `events` |
 | A way for a door to learn which event it was run for: a field of the event, or the hook or handler it runs in | `eventName` |
 | The harness's own record of a session's turns, which says what a person typed, what the agent ended with, and which turns ended and how | `turns` |
+| Where one process holds several conversations, each with a receiver: what says, without opening anything the harness uses, that one of them is gone, and that a turn runs in it. A harness that says neither may be supported without, and a conversation of it then counts as having left only a turn lease after its receiver ended; one whose process holds one conversation at a time needs none | `conversations` |
 | Whether the harness waits for a door to end before its session goes on, what it takes from the door's output, how it shows its user a door's message, and whether it shows the receiver's | `hook` |
 | For each capability a member relies on, the mechanism kind and proof criterion ids, or `not offered` with the reason | `capabilities` |
 
-A harness that cannot offer one of these is not supported. One that offers them all gets a row, a door, a section here
+A harness that cannot offer one of these is not supported, except where the table says it may do without. One that offers them all gets a row, a door, a section here
 and a flow of its own, which runs the installed harness against a scripted model in every full gate.
 
 Beside its row it needs its door's folder under `plugins/` and its entry among the doors the build makes, recorded

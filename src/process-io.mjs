@@ -16,7 +16,7 @@ import { RECEIVER_STOPS, processReading } from './receiver/harness-end.mjs';
 import { harnessAbove, startedByTheHarness } from './receiver/harness-parent.mjs';
 import { sessionEnded, sessionProcessId } from './receiver/session-parent.mjs';
 import { systemClock } from './system-clock.mjs';
-import { agyIdleness } from './agy/idle.mjs';
+import { agyIdleness, agySays } from './agy/idle.mjs';
 import { appendedEntries } from './turns/appended-entries.mjs';
 
 /**
@@ -52,11 +52,10 @@ const STOPPING = {
  * once it serves. The time of the event a door is run for is when the process its harness
  * started for it began (`startedByTheHarness`, `startOf`), read once.
  * The board is opened once, at its first use, with the command's time limit where it gives one, and
- * `closeBoard` lets it go. The board is given this
- * command's file and this process's environment, which a local board starts its forwarder from
- * (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
+ * `closeBoard` lets it go. The board is given this command's file and this process's environment, which a local
+ * board starts its forwarder from (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
  *
- * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, keptReads: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, begunTurns: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, clock: import('./system-clock.mjs').Clock, closeBoard: () => Promise<void> }}
+ * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, keptReads: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, begunTurns: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, clock: import('./system-clock.mjs').Clock, closeBoard: (how: { gaveUp: boolean }) => Promise<void> }}
  */
 export function processIo() {
   makeTerminalOutputsNow();
@@ -65,7 +64,7 @@ export function processIo() {
   let resolved;
   const boardEnv = () => (resolved ??= configFoundFromAnyFolder(process.env, () => process.cwd()));
   const config = () => (configured ??= readConfig({ env: boardEnv(), platform: process.platform, readFile: readFileSync, homedir: homedir() }));
-  const board = async ({ timeout } = {}) => (opened ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout }));
+  const board = async ({ timeout, signal, finishingStop } = {}) => (opened ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout, signal, finishingStop }));
   let above;
   const harnessAboveThis = () => (above ??= harnessAbove(sessionProcessId(), readProcess));
   let identity;
@@ -84,7 +83,7 @@ export function processIo() {
   return {
     board,
     port: async (limit) => (await board(limit)).port,
-    closeBoard: async () => { await opened?.close().catch(() => {}); },
+    closeBoard: async (how) => { await opened?.close(how).catch(() => {}); },
     clock: systemClock,
     keptReads: async (member) => keptReadsIn(config(), member),
     begunTurns: async (member) => begunTurnsIn(config(), member),
@@ -104,16 +103,22 @@ export function processIo() {
     harnessProcess,
     eventTime: () => (started ??= harnessAboveThis().then((above) => startOf(startedByTheHarness(above, process.pid), systemClock.now))),
     detach: ({ input, harnessProcess: watching, command }) => startedApart([...commandApart(command), '--harness-process', JSON.stringify(watching)], input),
-    receiverEffects: ({ watching } = {}) => {
+    receiverEffects: ({ watching, conversations = 'none', session } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
-      const clock = { now: systemClock.now, sleep: systemClock.sleep };
-      if (watching === undefined) return { ...clock, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput('stderr')), serving: () => {}, startedApart: false, starterReads: () => true };
+      const always = { now: systemClock.now, sleep: systemClock.sleep, says: CONVERSATIONS_SAID_BY[conversations]({ env: process.env, own: String(session) }) };
+      if (watching === undefined) return { ...always, stop: stopped, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput('stderr')), serving: () => {}, startedApart: false, starterReads: () => true };
       const watchedNow = async () => processReading({ signalled: stopped.aborted, parentChanged: sessionEnded(), between: 'detached', harness: await harnessLives(watching) });
       const starter = starterOf(process.env);
-      return { ...clock, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, 'ignore'), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
+      return { ...always, stop: stopped, process: watchedNow, harnessProcess: async () => watching, run: (argv) => runToItsEnd(argv, 'ignore'), serving: starter.serves, startedApart: starter.apart, starterReads: starter.reads };
     },
   };
 }
+
+/** What says whether another conversation of a receiver's harness process is there and in a turn, by the `conversations` its row names. */
+const CONVERSATIONS_SAID_BY = Object.freeze({
+  agy: ({ env, own }) => agySays({ dataFolder: env.ANTIGRAVITY_APP_DATA_DIR, own }),
+  none: () => async () => undefined,
+});
 
 /** Each standard output `standardOutput` has made, by its name. */
 const madeOutputs = {};
@@ -173,23 +178,20 @@ const THIS_PROCESS = {
 };
 
 /**
- * Ends a command run as its outcome says. Where the run gave up on work still waiting (`gaveUp`),
- * as a read step whose deadline came while the board had not answered, the process ends once both
- * standard outputs are written, with the same exit status and outputs it would have ended with by
- * itself, so a harness waiting for it is not held by a request nobody waits on. The board is not
- * closed then: closing waits for a connection still being made. Every other run closes the board,
- * then finishes.
+ * Ends a command run as its outcome says: closes the board, finishes, and ends the process once both
+ * standard outputs are written. Closing a local board waits for the launch of a forwarder still under way, so
+ * one is launched whatever the run gave up on. Whatever else the run left under way by then is work nobody
+ * waits on, such as a wait for that forwarder to serve or a connect the server has not answered, so it never
+ * holds the process, or a harness waiting for the process to end. A run that says it gave up on the board
+ * (`gaveUp`), as a read step whose deadline came while the board had not answered, closes it as such, which on a
+ * NATS board waits for nothing, as closing would wait for a connection still being made.
  *
  * @param {import('./command.mjs').Outcome} outcome
- * @param {{ closeBoard: () => Promise<void> }} io
+ * @param {{ closeBoard: (how: { gaveUp: boolean }) => Promise<void> }} io
  * @param {typeof THIS_PROCESS} [to] where the command finishes, this process unless given
  */
 export async function ended(outcome, io, to = THIS_PROCESS) {
-  if (outcome.gaveUp !== true) {
-    await io.closeBoard();
-    finish(outcome, to);
-    return;
-  }
+  await io.closeBoard({ gaveUp: outcome.gaveUp === true });
   finish(outcome, to);
   await Promise.all([to.stdout, to.stderr].map((stream) => new Promise((resolve) => stream.write('', resolve))));
   to.exit();
@@ -198,7 +200,7 @@ export async function ended(outcome, io, to = THIS_PROCESS) {
 /**
  * Prints a command's outcome on `to`'s standard output as one JSON value on its own line, or the
  * text an outcome carries for standard output alone, writes the outcome's standard error text, and
- * sets `to`'s exit status, leaving the process to end once its output is written.
+ * sets `to`'s exit status.
  *
  * @param {import('./command.mjs').Outcome} outcome
  * @param {{ stdout: { write: (text: string) => unknown }, stderr: { write: (text: string) => unknown }, exitCode?: number }} [to]

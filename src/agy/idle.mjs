@@ -1,10 +1,12 @@
-import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { access, copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadSqlite } from '../local/sqlite.mjs';
 
 /** What agy's own list of its conversations says of one that no turn goes on in. */
 const IDLE = 'CASCADE_RUN_STATUS_IDLE';
+/** What the board takes agy's list to say of a conversation; any other status says nothing. */
+const SAYS = Object.freeze({ [IDLE]: 'idle', CASCADE_RUN_STATUS_RUNNING: 'running' });
 
 /**
  * What agy's list of its conversations says of whether one is idle, as `agyTurns` takes it.
@@ -32,11 +34,36 @@ export function idleEntries(listed) {
  *   cannot be read, as one taken while agy wrote
  */
 export function agyIdleness({ conversationId, artifactDirectoryPath }) {
-  const file = path.join(path.dirname(path.dirname(String(artifactDirectoryPath))), 'conversation_summaries.db');
-  return () => withCopyOf(file, (copy) => idleEntries(listedIn(copy, conversationId)));
+  const dataFolder = path.dirname(path.dirname(String(artifactDirectoryPath)));
+  return async () => idleEntries(await listed(dataFolder, conversationId));
 }
 
-/** Runs `read` on a copy of the database `file` in a folder of its own, removed after; no entries where there is no database, or `read` finds none it can read. */
+/**
+ * What agy says of a conversation of the process a receiver runs in, as `receiverWalk` asks it (`ASKS.says`).
+ *
+ * agy keeps a folder for each conversation, one a `/btw` asked its question in included, from before its first hook until
+ * it is dismissed or deleted. Its list says whether a turn runs, and holds no conversation of a `/btw`.
+ *
+ * @param {{ dataFolder?: string, own: string }} given agy's data folder, which it names in the environment of each command its
+ *   agent runs, and the receiver's own conversation: where that has no folder there either, agy keeps them elsewhere and
+ *   says nothing here
+ * @returns {(asked: { session: string, ofItsTurn: boolean }) => Promise<'gone' | 'running' | 'idle' | undefined>}
+ */
+export function agySays({ dataFolder, own }) {
+  const isKept = (conversation) => access(path.join(dataFolder, 'brain', conversation)).then(() => true, (error) => error.code !== 'ENOENT');
+  return async ({ session, ofItsTurn }) => {
+    if (dataFolder === undefined) return undefined;
+    if (!(await isKept(session))) return await isKept(own) ? 'gone' : undefined;
+    return ofItsTurn ? SAYS[(await listed(dataFolder, session))?.status] : undefined;
+  };
+}
+
+/** The conversation's row in agy's list, read from a copy; undefined where there is none, or no list it can read. */
+function listed(dataFolder, conversationId) {
+  return withCopyOf(path.join(dataFolder, 'conversation_summaries.db'), (list) => list.prepare('SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?').get(conversationId));
+}
+
+/** Runs `read` on a copy of the database `file` in a folder of its own, removed after; undefined where there is no database, or `read` finds none it can read. */
 async function withCopyOf(file, read) {
   const { DatabaseSync } = await loadSqlite();
   const folder = await mkdtemp(path.join(tmpdir(), 'board-agy-list-'));
@@ -51,7 +78,7 @@ async function withCopyOf(file, read) {
     }
   } catch (error) {
     if (error.code !== 'ERR_SQLITE_ERROR' && error.code !== 'ENOENT') throw error;
-    return [];
+    return undefined;
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
@@ -67,5 +94,3 @@ async function copyDatabase(file, copy) {
   });
   await copyFile(file, copy);
 }
-
-const listedIn = (list, conversationId) => list.prepare('SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?').get(conversationId);

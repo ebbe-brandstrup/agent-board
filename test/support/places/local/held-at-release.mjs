@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { commandPath } from '../commands.mjs';
+import { letGoOfReader, makeNamedPipe } from '../named-pipe.mjs';
 import { runProcess, valueOf } from '../run-board.mjs';
 import { eventually } from '../../values/watchdog.mjs';
 
@@ -24,7 +25,7 @@ import { eventually } from '../../values/watchdog.mjs';
  *
  * @param {string} scratch a folder of the case's own
  * @returns {Promise<{ run: (board: object, args: string[]) => Promise<{ status: number, value: unknown }>, arm: () => Promise<void>,
- *   stopping: (signal: AbortSignal) => Promise<number>, letGo: () => Promise<void> }>} `stopping`
+ *   stopping: (signal: AbortSignal) => Promise<number>, letGo: (signal: AbortSignal) => Promise<void> }>} `stopping`
  *   resolves to the pid of the forwarder that waits, once one does
  */
 export async function entryHeldAtRelease(scratch) {
@@ -32,6 +33,8 @@ export async function entryHeldAtRelease(scratch) {
   const control = path.join(scratch, 'control');
   await mkdir(folder);
   await mkdir(control);
+  const go = path.join(control, 'go');
+  await makeNamedPipe(go);
   const entry = path.join(folder, 'board.mjs');
   await writeFile(entry, heldAtRelease({ control, board: pathToFileURL(commandPath('board')).href }));
   const stopping = path.join(control, 'stopping');
@@ -39,19 +42,19 @@ export async function entryHeldAtRelease(scratch) {
     run: async (board, args) => valueOf(await runProcess(process.execPath, [entry, ...args], { env: board.envOf() })),
     arm: () => writeFile(path.join(control, 'armed'), ''),
     stopping: async (signal) => Number(await eventually(signal, () => readFile(stopping, 'utf8').catch(() => ''), (pid) => pid !== '', 'a forwarder ending idle waits before it lands the release of its lease')),
-    letGo: () => writeFile(path.join(control, 'go'), ''),
+    letGo: (signal) => letGoOfReader(signal, go, 'the forwarder ending idle waits on its pipe, and is let go'),
   };
 }
 
 function heldAtRelease({ control, board }) {
   return `import fsp from 'node:fs/promises';
-import { existsSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 const control = ${JSON.stringify(control)};
 const link = fsp.link;
 fsp.link = async (from, to) => {
-  if (isOwnRelease(String(from), String(to)) && tookTheTurn()) await letGo();
+  if (isOwnRelease(String(from), String(to)) && tookTheTurn()) await fsp.readFile(path.join(control, 'go'));
   return link(from, to);
 };
 syncBuiltinESMExports();
@@ -78,22 +81,6 @@ function tookTheTurn() {
   writeFileSync(path.join(control, 'stopping.tmp'), String(process.pid));
   renameSync(path.join(control, 'stopping.tmp'), path.join(control, 'stopping'));
   return true;
-}
-
-function letGo() {
-  const go = path.join(control, 'go');
-  return new Promise((resolve) => {
-    const watcher = watch(control, () => {
-      if (existsSync(go)) {
-        watcher.close();
-        resolve();
-      }
-    });
-    if (existsSync(go)) {
-      watcher.close();
-      resolve();
-    }
-  });
 }
 `;
 }

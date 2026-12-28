@@ -1,6 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { ASKS, recorderWalk, SPANS_PER_SEND } from '../src/recorder/recorder-walk.mjs';
+import { recordBoard } from '../src/recorder/recording.mjs';
 import { rowsOf } from '../src/recorder/rows.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -175,4 +176,17 @@ test('a watching recorder says each pass that recorded something, goes on past a
 
 test('a recorder that is not watching fails on a board it cannot reach', async () => {
   await assert.rejects(walkOf({ fail: { records: () => new BoardRefusal('no-board', 'the board went away') } }), refusedAs('no-board'));
+});
+
+test('a recorder asks the board whether its member may post there, and one that may is refused as may-post before its view is opened', async () => {
+  const asked = [];
+  const port = { mayPost: async (member) => { asked.push(String(member)); return true; } };
+  await assert.rejects(recordBoard({ port, member: recorder, file: FILE, where: WHERE, emit: () => {} }), refusedAs('may-post'));
+  assert.deepEqual(asked, [String(recorder)]);
+});
+
+test('a recorder stopped while the board has yet to answer its first ask says it stopped, as one stopped later does', async () => {
+  const stop = new AbortController();
+  const port = { mayPost: async () => { stop.abort(); throw stop.signal.reason; } };
+  assert.deepEqual(await recordBoard({ port, member: recorder, file: FILE, where: WHERE, watch: 1000, emit: () => {}, signal: stop.signal }), { stopped: WHERE });
 });

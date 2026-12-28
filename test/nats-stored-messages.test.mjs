@@ -44,7 +44,7 @@ const READS = {
     return given[0];
   },
   'the last on each subject of a filter': async (client) => (await client.lastMessages('KV_forwarders', '$KV.forwarders.*'))[0],
-  'a pull': (client) => client.pullOne('BOARD', 'listener', 100),
+  'a pull': async (client) => (await client.pullOne('BOARD', 'listener', 100)).message,
 };
 
 for (const [what, read] of Object.entries(READS)) {

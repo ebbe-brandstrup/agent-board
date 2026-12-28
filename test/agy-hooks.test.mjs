@@ -356,6 +356,7 @@ function boardWithAHeldArming() {
   let held;
   const port = {
     ...ops,
+    conversationsUnder: async () => ({ prompted: [], holding: [] }),
     recordBaseline: async (member, event) => {
       const written = await ops.recordBaseline(member, event);
       const holding = held;
@@ -414,7 +415,7 @@ test('A11 session-start, first pre-invocation, and stop emit brief once per run 
   const started = await run('session-start', EVENTS['session-start'], fresh);
   assert.deepEqual([JSON.parse(started.stdout), started.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
   assert.equal(JSON.parse(fresh.files['/artifacts/scratch/agent-board-send-back.json']).startTold?.trigger, 'session-start');
-  assert.ok(fresh.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true })));
+  assert.ok(fresh.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true, prompted: true })));
 
   // Already present and already told for this run -> {}
   const alreadyPresent = reaching({ present: true, files: fresh.files });
@@ -489,7 +490,7 @@ test('A14 a new conversation id in the same process is told again with brief and
   const nextEvent = eventOf('SessionStart', { conversationId: nextConversation, rootConversationId: nextConversation });
   const second = await run('session-start', nextEvent, nextReaches);
   assert.deepEqual([JSON.parse(second.stdout), second.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
-  assert.ok(nextReaches.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === nextConversation && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true })));
+  assert.ok(nextReaches.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === nextConversation && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true, prompted: true })));
 });
 
 test('A14b the same conversation id under a new process is told again even when the told-record from the previous process exists in the conversation folder', async () => {
@@ -498,9 +499,55 @@ test('A14b the same conversation id under a new process is told again even when 
   const first = await run('pre-invocation', EVENTS['pre-invocation'], firstRun);
   assert.deepEqual(JSON.parse(first.stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
 
-  // Same conversation, same folder (with told-record from AGY_PROCESS), new process AGY_PROCESS_2
+  // Same conversation, same folder (with told-record from AGY_PROCESS), taken up by a prompt in a new process AGY_PROCESS_2
+  sharedFiles['/transcript'] = typed(2);
   const secondRun = reaching({ present: false, harnessProcess: AGY_PROCESS_2, files: sharedFiles });
   const second = await run('pre-invocation', EVENTS['pre-invocation'], secondRun);
   assert.deepEqual([JSON.parse(second.stdout), second.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
-  assert.ok(secondRun.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS_2, keptForItsHolder: true })));
+  assert.ok(secondRun.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS_2, keptForItsHolder: true, prompted: true })));
+});
+
+/** A conversation whose one typed prompt was answered in a turn that began at its first step, as its hooks leave it, `more` steps after it. */
+const answeredOnce = (...more) => ({
+  '/transcript': `${[{ type: 'USER_INPUT', content: 'prompt' }, { type: 'PLANNER_RESPONSE', content: 'done' }, ...more].map((step, index) => JSON.stringify({ step_index: index, ...step })).join('\n')}\n`,
+  '/artifacts/scratch/agent-board-turn-starts.json': '[0]',
+});
+
+const ANOTHER_RECEIVER = '01JDQ0000000000000000R0009';
+/** The steps of a conversation whose agent started its receiver in the background, and, where it `ended`, of the turn its end began. */
+const receiverStarted = ({ ended = false } = {}) => [
+  { source: 'MODEL', type: 'RUN_COMMAND', content: `Tool is running as a background task with task id: the-run/task-3\nTask Description: ${COMMAND}\nTask logs are available at: file:///logs` },
+  ...(ended ? [{ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: 'Task id "the-run/task-3" finished with result: OK' }] : []),
+];
+const toldIn = (runKey) => ({ briefRunKey: runKey, startTold: { trigger: 'session-start', armed: null, prompts: 0, runKey } });
+/** The files of a conversation told in `harness`'s run to start its receiver, by the steps of its transcript since. */
+const toldAndStarted = (steps, harness = AGY_PROCESS) => ({
+  ...answeredOnce(...steps),
+  '/artifacts/scratch/agent-board-send-back.json': JSON.stringify(toldIn(`${CONVERSATION}@${harness.host}:${harness.pid}:${harness.startedAt}`)),
+});
+
+test("A25 a turn a background command's end began in a conversation whose receiver stands by for another of its process claims nothing for it and asks for no receiver, at its first model call and at its end", async () => {
+  const reaches = reaching({ present: true, presentFor: 'conversation-2', armed: ANOTHER_RECEIVER, files: toldAndStarted(receiverStarted()) });
+  for (const name of ['pre-invocation', 'stop']) assert.deepEqual(await run(name, EVENTS[name], reaches), { stdout: '{}', stderr: '' }, name);
+  assert.deepEqual(reaches.calls.filter(([call]) => call === 'startRun'), []);
+});
+
+test('A25 a conversation is asked for a receiver while another of its process serves where its own has ended, and where the one its transcript shows was started in an earlier agy process', async () => {
+  for (const [why, files] of Object.entries({ ended: toldAndStarted(receiverStarted({ ended: true })), 'of an earlier process': toldAndStarted(receiverStarted(), AGY_PROCESS_2) })) {
+    const reaches = reaching({ present: true, presentFor: 'conversation-2', armed: ANOTHER_RECEIVER, files });
+    const { stdout } = await run('stop', EVENTS.stop, reaches);
+    assert.equal(JSON.parse(stdout).decision, 'continue', why);
+  }
+});
+
+test("A25 a turn a background command's end began in the conversation last prompted of its process, as where its receiver was retired, asks for a receiver", async () => {
+  const { stdout } = await run('pre-invocation', EVENTS['pre-invocation'], reaching({ present: false, files: answeredOnce() }));
+  assert.deepEqual(JSON.parse(stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
+});
+
+test('A25 a conversation its user goes back to and types into is recorded as prompted again, and asks for its receiver', async () => {
+  const reaches = reaching({ present: true, presentFor: 'conversation-2', files: answeredOnce({ type: 'USER_INPUT', content: 'back again' }) });
+  const { stdout } = await run('pre-invocation', EVENTS['pre-invocation'], reaches);
+  assert.deepEqual(JSON.parse(stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
+  assert.deepEqual(reaches.calls.filter(([call]) => call === 'startRun'), [['startRun', critic.toString(), CONVERSATION, JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true, prompted: true })]]);
 });

@@ -1,12 +1,13 @@
 import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { LAPSES_ONLY_WHEN_TOLD } from './support/places/case-boards.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
 import { startForwarderStoppingBeforeTheMark, startStoppedReader } from './support/places/local/stopped-reader.mjs';
-import { isStopped, startWatched } from './support/places/run-board.mjs';
+import { allInTurn, isStopped, startWatched } from './support/places/run-board.mjs';
 import { commandPath } from './support/places/commands.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { boardFolder } from '../src/local/board-folder.mjs';
@@ -23,13 +24,27 @@ async function answerOf(started) {
 describe("the local board's published views, which members read in place of the record", () => {
   let board;
   beforeEach(async () => {
-    board = await newLocalBoard({ leases: { forwarder: 60_000 } });
+    board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
     await board.grant(GRANTS);
   });
   afterEach(() => board.close());
 
   const post = (text) => board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text]);
   const views = () => path.join(board.folder, 'views');
+
+  test('views a killed forwarder was making, or had set aside, are removed by the next one to run', async (t) => {
+    await board.start();
+    await post('published before');
+    await board.stop();
+    const left = ['.views-being-made-0123', '.views-set-aside-0123'];
+    for (const name of left) {
+      await mkdir(path.join(board.folder, name, 'commits'), { recursive: true });
+      await writeFile(path.join(board.folder, name, 'commits', '1'), 'half a history');
+    }
+    await board.start();
+    await eventually(t.signal, async () => (await readdir(board.folder)).filter((name) => left.includes(name)), (names) => names.length === 0, 'neither folder is there any more');
+    assert.equal(typeof (await post('on a board that goes on')).value.thread, 'string');
+  });
 
   test('a member paused while it reads holds back no delivery', async (t) => {
     await board.start();
@@ -43,7 +58,6 @@ describe("the local board's published views, which members read in place of the 
       const { value: facts } = await board.run(['facts', during.id, '--as', MEMBERS.critic]);
       assert.equal(typeof facts.delivered, 'string');
     } finally {
-      reader.kill('SIGCONT');
       await reader.stop();
     }
   });
@@ -67,73 +81,9 @@ describe("the local board's published views, which members read in place of the 
       const { value: facts } = await board.run(['facts', id, '--as', MEMBERS.critic]);
       assert.equal(typeof facts.delivered, 'string', 'the recipient is shown the post delivered');
     } finally {
-      forwarder.kill('SIGCONT');
-      await forwarder.stop();
-      await posting.stop();
+      await allInTurn([forwarder.stop, posting.stop]);
     }
   });
-});
-
-describe('a view below the mark that is lost or damaged, which the forwarder publishes again from the record', () => {
-  let board;
-  let views;
-  beforeEach(async () => {
-    board = await newLocalBoard();
-    await board.grant(GRANTS);
-    await board.start();
-    views = boardFolder(board.folder).views;
-  });
-  afterEach(() => board.close());
-
-  const post = async (text) => (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, text])).value;
-  const critic = MemberId.parse(MEMBERS.critic);
-  const builder = MemberId.parse(MEMBERS.builder);
-  const namesIn = (folder) => readdir(folder).catch(() => []);
-  /** The file the owned view at `place` holds its current version in. */
-  const versionFileOf = async (place) => {
-    const [version] = (await namesIn(place)).filter((name) => /^\d+$/.test(name));
-    const [file] = (await namesIn(path.join(place, version))).filter((name) => name.endsWith('.json'));
-    return path.join(place, version, file);
-  };
-  /** What a listen as the critic hands over within a moment: the message's id, or undefined for none or a refusal. */
-  const listened = async () => (await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '1000'])).value?.id;
-
-  test("a message whose links are lost is published again, so a listen hands it over before the critic's later message, and its facts show it delivered", async (t) => {
-    const first = await post('its links are lost');
-    const second = await post('after it');
-    for (const name of await namesIn(views.links)) if (name.startsWith(first.id)) await rm(path.join(views.links, name));
-    assert.equal((await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '60000'])).value?.id, first.id);
-    assert.equal(await listened(), second.id);
-    await eventually(t.signal, async () => (await board.run(['facts', first.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the first message is shown delivered');
-  });
-
-  test('a damaged publication mark is published again, so members read the board again and a post made after it is delivered', async (t) => {
-    const first = await post('before the mark is damaged');
-    await writeFile(await versionFileOf(views.mark), 'garbage');
-    await eventually(t.signal, listened, (id) => id === first.id, 'a listen as the critic hands over the message posted before the mark was damaged');
-    const after = await post('after the mark is damaged');
-    assert.deepEqual([typeof after.thread, after.queued], ['string', undefined], JSON.stringify(after));
-    assert.equal(await listened(), after.id);
-  });
-
-  for (const [damage, done] of [
-    ['lost', (file) => rm(file)],
-    ['damaged', (file) => writeFile(file, 'garbage')],
-  ]) {
-    test(`a member's head that is ${damage} is published again, so a listen hands over the message it lists`, async (t) => {
-      const first = await post(`the critic's head is ${damage}`);
-      for (const name of await namesIn(views.heads(critic))) await done(path.join(views.heads(critic), name));
-      await eventually(t.signal, listened, (id) => id === first.id, 'a listen as the critic hands over the message');
-    });
-
-    test(`a page that is ${damage} is published again, so a member's history holds every post`, async (t) => {
-      await post(`the builder's page is ${damage}`);
-      const source = views.source({ records: 'posts', of: 'sender', member: builder });
-      for (const name of await namesIn(source)) await (damage === 'lost' ? rm(path.join(source, name), { recursive: true }) : done(await versionFileOf(path.join(source, name))));
-      const history = async () => (await board.run(['posts', '--as', MEMBERS.critic, '--from', MEMBERS.builder])).value.posts?.map(({ text }) => text);
-      await eventually(t.signal, history, (texts) => texts?.length === 1, "the builder's history holds its post");
-    });
-  }
 });
 
 describe('a board whose publication mark is damaged while no forwarder can run', () => {

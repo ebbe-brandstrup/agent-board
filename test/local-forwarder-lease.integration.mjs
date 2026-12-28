@@ -1,6 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { isLive, readForwarderLease } from '../src/local/forwarder-record.mjs';
 import { runForwarder } from '../src/local/forwarding.mjs';
@@ -14,7 +15,8 @@ import { boardOf, critic, LEASE_MS, liveHolderAt, WATCH_MS, writePost } from './
 /*
  * A forwarder's lease as the local board keeps it: renewed while the forwarder waits on a record
  * another connection holds or runs a long pass, ended when the board or the lease is removed, and
- * naming the process that holds it, its start time included where the host reads one.
+ * naming the process that holds it, its start time included where the host reads one. And the order of
+ * its pass, as the record it opens sees it.
  */
 
 /** The expiries the board's forwarder lease holds, noted each time the clock sleeps. */
@@ -104,6 +106,29 @@ test("a forwarder whose decision and publication each take most of its lease kee
   };
   const ended = await runForwarder(root, { emit: () => {}, timing, openRecord });
   assert.deepEqual([ended.pass.recorded, liveAtPublication], [1, true]);
+});
+
+test('views another forwarder left half made or set aside are gone before a request is decided, as the space they hold may be what the decision needs', async () => {
+  const { root, folder, timing } = await boardOf();
+  await writePost(folder);
+  const left = ['.views-being-made-0123', '.views-set-aside-0123'];
+  let thereAtTheDecision;
+  const openRecord = (file, options) => {
+    for (const name of left) {
+      mkdirSync(path.join(root, name, 'commits'), { recursive: true });
+      writeFileSync(path.join(root, name, 'commits', '1'), 'half a history');
+    }
+    const record = openRecordForWriting(file, options);
+    return {
+      ...record,
+      decideAll: async (...args) => {
+        thereAtTheDecision = readdirSync(root).filter((name) => left.includes(name));
+        return record.decideAll(...args);
+      },
+    };
+  };
+  const ended = await runForwarder(root, { emit: () => {}, timing, openRecord });
+  assert.deepEqual([ended.pass.recorded, thereAtTheDecision], [1, []]);
 });
 
 test('a forwarder asked to stop while it decides ends at the next step of its pass, before it publishes, saying what it decided, its decision kept, and the next forwarder publishes it', async () => {

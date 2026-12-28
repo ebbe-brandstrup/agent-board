@@ -62,6 +62,24 @@ describe('a suite', () => {
 `;
 
 /**
+ * A file of cases, as `node --test` runs one, in which the first cleanup of a case, of a suite and of
+ * the file each fails, with another registered after it that says it ran.
+ */
+const FAILING_CLEANUPS = `
+import { after, describe, test } from ${JSON.stringify(WATCHDOG)};
+
+const failing = (whose) => () => { throw new Error('the first cleanup of ' + whose + ' fails'); };
+const saying = (whose) => () => { console.log('the second cleanup of ' + whose + ' ran'); };
+const registered = (register, whose) => { register(failing(whose)); register(saying(whose)); };
+
+registered(after, 'the file');
+describe('a suite', () => {
+  registered(after, 'the suite');
+  test('a case', (t) => registered((cleanup) => t.after(cleanup), 'the case'));
+});
+`;
+
+/**
  * The file's run by `node --test` with no flag beside the reporter, as one file is run by hand, with
  * the watchdog lowered to `ms`. The runner marks the processes it starts as its own; the run is made
  * without that mark, so it runs as a runner of its own. The run is killed after `FIXTURE_RUN_MS`, a
@@ -106,5 +124,16 @@ describe('the watchdog', () => {
     const { code, stdout } = await runAlone(file, 300);
     assert.equal(code, 1, stdout);
     assert.match(stdout, /its teardown found something still running/);
+  });
+
+  test('every cleanup of a case, of a suite and of the file runs though the one before it fails, and each failure is reported', async () => {
+    const file = path.join(folder, 'cleanups.test.mjs');
+    await writeFile(file, FAILING_CLEANUPS);
+    const { code, stdout } = await runAlone(file, 300);
+    assert.equal(code, 1, stdout);
+    for (const whose of ['the case', 'the suite', 'the file']) {
+      assert.match(stdout, new RegExp(`the first cleanup of ${whose} fails`));
+      assert.match(stdout, new RegExp(`the second cleanup of ${whose} ran`));
+    }
   });
 });

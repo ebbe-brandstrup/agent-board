@@ -103,7 +103,7 @@ command, `board-recorder`, which [keeps the board as a view](#the-board-as-a-vie
 | `board show <msg> --as <id>` | the message whole, as `board posts` lists a post, when `--as` is its recipient or may read its sender's posts; otherwise refused `unknown-message`, exactly as for an id the board does not hold; refused `bad-record` where `--as` may read it and the board cannot |
 | `board brief --as <id> [--command <name>]` | `{ "frame", "identity" }`: the shared frame wording and the member-specific identity naming `--as` and the board command (`--command`, defaulting to `board`) |
 | `board agy-recipe --as <id> --plugin <name> [--prompt <text>]` | `{ "rules", "settings", "launch" }`: the agy `command(...)` allow rules for `--as` and `--plugin`, the `permissions.allow` settings object, and the one-line session launch command |
-| `board forward [--watch <ms>] [--idle <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something (with `--idle`, none), `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it, or, with `--idle` (local board only, and only with `--watch`), once its passes have taken no request, and left no delivered message on the board waiting for its read or its undeliverable fact, for that many milliseconds; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input; with `--watch` there, it keeps running while it cannot reach the server, printing `{ "refused": "no-board", "why" }` when that starts and whenever the reason changes, and `{ "forwarding" }` again once it reaches the server, and it ends, refused `not-granted`, where the server refuses its credential; on either board it also prints, once each, what the board holds and it cannot read, `{ "unreadable": { "record", "why" } }`, and what a fault of its own stopped it doing, `{ "failed": { "at", "why" } }`, and goes on with everything else |
+| `board forward [--watch <ms>] [--idle <ms>] [--grants <name>]` | runs the board's forwarder: `{ "forwarding": "<board folder or server>" }`, then a line for each pass that changed something (with `--idle`, none), `{ "grants": { "faults": [{ "table", "why" }] } }` whenever what the grants tables leave out changes, and `{ "stopped": "<board folder or server>" }` once SIGTERM or SIGINT stops it, or, with `--idle` (local board only, and only with `--watch`), once its passes have taken no request, and left no delivered message on the board waiting for its read or its undeliverable fact, for that many milliseconds; on a NATS board it reads the grants tables in the folder `--grants` names, and an account signing key from standard input, and says it is forwarding once each member may list whom it may post to; with `--watch` there, it keeps running while it cannot reach the server, printing `{ "refused": "no-board", "why" }` when that starts and whenever the reason changes, and `{ "forwarding" }` again once it reaches the server, and it ends, refused `not-granted`, where the server refuses its credential; on either board it also prints, once each, what the board holds and it cannot read, `{ "unreadable": { "record", "why" } }`, and what a fault of its own stopped it doing, `{ "failed": { "at", "why" } }`, and goes on with everything else |
 | `board issue --as <id> --grants <name>` | on a NATS board, `{ "member", "credential" }`: a new credential for the member, minted under the grants tables in the folder `--grants` names, with the account signing key read from standard input |
 | `board revoke --as <id>` | on a NATS board, `{ "revoked", "users" }` once the server refuses every credential issued to the member until then; it reads `{ "signingKey", "operatorKey", "system" }` from standard input: an account signing key, the operator key, and a credential of the system account |
 | `board provision` | on a NATS board, `{ "provisioned": "<server>" }` once the streams and buckets the board writes are made, as the user whose credential is read from standard input; until it has finished once, `board forward` refuses the board, `bad-record` |
@@ -182,7 +182,9 @@ member no table defines, as one left behind when a member's table is removed, gr
 table stands. A member two tables give different users is defined by neither. Each such fault is printed by the
 forwarder, `{ "grants": { "faults": [...] } }` with each table's name and why, when it first appears and when it is
 put right, and a member it leaves undefined is refused `not-granted` with a reason naming the table, so whoever runs
-the forwarder sees it in its output and the member in its refusal.
+the forwarder sees it in its output and the member in its refusal. A table that is not JSON, as one read while it is
+being saved, does not say whom it concerns: while there is one, a request that has reached the forwarder and that the
+other tables do not allow waits, answered `queued`, and is decided once every table can be read.
 
 **What the board holds and cannot read concerns only those who may read it.** A damaged message keeps its place: a
 listen, a session's wake and a list of posts give `{ "id", "unreadable" }` there, saying why, and go on to the next. A
@@ -446,8 +448,9 @@ A member's session hears the board through a **receiver**, the `board-receive` c
 The receiver waits on the member's inbox, keeps the member present while it runs, and wakes the session with its unread
 messages the way that harness takes text without anything typed. A member has one receiver: starting one retires the
 one before, and a receiver ends with its session. A member is present while its receiver runs: a receiver that ends
-as the member's receiver, however it ends, a signal included, withdraws the member's presence as it ends, and one
-killed outright leaves it to lapse with the receiver's lease.
+as the member's receiver, however it ends, a signal included, withdraws the member's presence as it ends. One
+killed outright, or whose NATS server leaves it without an answer for 5 seconds past its stop or its time limit, leaves it to
+lapse with the receiver's lease.
 
 **A wake is bounded.** Each wake is a model turn, so a receiver wakes its session at most once per **wake interval**,
 the board's `wakeInterval` setting in milliseconds (10,000 unless the configuration sets one), counted from the
@@ -481,11 +484,15 @@ recorded as any read is, and both stand. `board state` gives each state's `means
 
 **No message ends in silence.** The forwarder writes a message's undeliverable fact once, for as long as the board's
 `undeliverable` lease, no session of its recipient was in reach to read it: no receiver or heartbeat of the member's
-was attached, or the session its receiver serves was handed the message and did not read it, or the grants no longer
-define the member.
+was attached, or the session its receiver serves, or another conversation of the same harness process, was handed the
+message and did not read it, or the grants no longer define the member.
 A session in a turn holds the fact back while its turn lasts, since a turn reads what reached it; nothing else does, so
 a harness that reports no turns still gets every fact. A turn is the harness process's that claimed it, so a turn a
-process left claimed when it was killed ends once another process takes the session up and arms its receiver. A member dropped from the grants is handed nothing more on a
+process left claimed when it was killed ends once another process takes the session up and arms its receiver. Where one
+harness process holds several conversations, as agy's does, the turn that counts is the one of the conversation the message
+was handed to. The board records only the turns of the conversation that serves, so another's is taken to last a `turn` lease
+from the hand-over: its sender is told an `undeliverable` lease after that, 15 minutes at the defaults, as with one
+conversation that hangs, whatever goes on in the others meanwhile. A member dropped from the grants is handed nothing more on a
 local board, and on a NATS board once its credential is revoked.
 
 **A run of a session is handed each message once.** A receiver learns its session from its harness. Before each wake
@@ -540,7 +547,8 @@ which prints only what the agy event it answers takes, and the doors of Claude C
 their user or, at a prompt, their agent is to be told.
 
 `board-receive --timeout` ends the receiver quietly after that many milliseconds, waking nothing, where that comes
-before its row's longest wait. The time counts from when the command opens the board. It is never needed for a
+before its row's longest wait. The time counts from the command's start, so opening
+the board and arming are part of it; a board not reached by then is refused `no-board`. A receiver its hook starts apart from itself counts from its own start. It is never needed for a
 harness's limit, which the row already knows, and it never makes a receiver renew. `board-read` waits on the board for
 5 seconds at most, or for `--timeout` where that is shorter: a read whose request is on the board by then is printed
 queued and left for the forwarder, and any other is kept and asked for again.
@@ -609,7 +617,13 @@ that session alone rather than in a profile every terminal reads. A session with
 plugin does nothing in it. Because a bare agy launch fires no hook until the first typed prompt, start a session that
 should be reachable from launch with `agy -i '<first prompt>'`. At each turn's end where no receiver serves the conversation, as after a fork too, the
 plugin sends the agent back to start its receiver, one exact command it names, and asks again only once a
-receiver was armed, a prompt typed or a board message answered since.
+receiver was armed, a prompt typed or a board message answered since. Where one agy process holds several conversations,
+as after `/new`, `/fork` or `/clear`, each runs a receiver of its own and the board serves the one last typed into. Where
+that one has none, as after Escape in its first turn, or is gone, as after a `/btw` is dismissed or a conversation deleted,
+another serves instead, and is handed what that one was handed and did not read: within seconds where that one is gone or never
+ran a receiver, and, where Escape cut short its turn, once its receiver has been away for 30 seconds, the presence lease, and
+up to 10 seconds more. Each conversation you typed into later and that has no receiver adds 2 seconds to the first and 10 to the second.
+The conversation you type into takes over within 2 seconds of its receiver's start, or within 10 while another's turn has run past 30 seconds.
 agy asks its user before it runs a command unless a rule in its settings allows it. Start a session with `--settings`
 carrying rules for this session only (generated by `board agy-recipe --as <id> --plugin <name>`) so the receiver,
 `board post`, `board show` and `board ask` run without approval prompts:

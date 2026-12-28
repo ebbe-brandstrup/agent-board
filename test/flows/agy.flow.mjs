@@ -1,10 +1,10 @@
 import { describe, before, after, afterEach, casesInOrder, test as standaloneTest, eventually } from '../support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { access, readFile, writeFile } from 'node:fs/promises';
+import { access, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { newLocalBoard } from '../support/places/local/board-factory.mjs';
 import { scratchFolders } from '../support/places/scratch.mjs';
-import { allInTurn, isRunning } from '../support/places/run-board.mjs';
+import { allInTurn } from '../support/places/run-board.mjs';
 import { GRANTS, MEMBERS } from '../support/values/members.mjs';
 import { runCommand } from '../support/values/scripted-model/script.mjs';
 import { installedHarness, startRealHarness } from '../support/places/real-harness/real-harness.mjs';
@@ -17,15 +17,11 @@ const { builder, critic } = MEMBERS;
 const installed = installedHarness('agy');
 const newScratch = scratchFolders('board-agy-parity-');
 
-const sendBackRecord = (harness, session) =>
-  path.join(harness.folders.home, '.gemini', 'antigravity-cli', 'brain', session, 'scratch', 'agent-board-send-back.json');
-
-describe('agy parity: launch reachability (A22), resume reachability (A23) and /new supersession (A25)', { skip: installed.leftOut }, () => {
+describe('agy parity: launch reachability (A22), resume reachability (A23) and the conversations of one process (A25)', { skip: installed.leftOut }, () => {
   let board;
   let harness;
   let window;
   let session;
-  let launchRunKey;
 
   before(async () => {
     board = await newLocalBoard({ leases: { undeliverable: 2000 } });
@@ -46,18 +42,24 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and /
   const stateNow = async () => (await board.run(['state', critic])).value.state;
   const sessionNow = async () => (await board.memberRecord(critic))?.session;
   const becomes = (signal, state) => eventually(signal, stateNow, (now) => now === state, `${critic} is ${state}`);
+  /** Asserts that the `from`th turn the model was asked carries what the board's `hook` tells it, to start the receiver, and that the model ran the command it names. */
+  const askedToStartItsReceiver = (from, hook) => {
+    const { text, added = '', decision } = harness.model.turns[from];
+    const asked = `${text}\n${added}`;
+    assert.match(asked, new RegExp(`injected by a ${hook} hook:`), 'what the model was first asked');
+    assert.match(asked, /^Start the agent board's receiver now: /m, 'what the model was first asked');
+    assert.match(decision.shell ?? '', /board-receive\.mjs/);
+    assert.ok(asked.includes(`\n${decision.shell}\n`), 'the model ran the command it was told to');
+  };
   const noReceiverLeft = (signal) => eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 0, 'no receiver runs once the harness has ended');
 
-  test('A22 launching agy with -i arms its receiver during the first turn via SessionStart without Stop send-back, and a post is handed once and answered', async ({ signal }) => {
+  test('A22 launching agy with -i has its agent told to start its receiver as the session starts, and a post is handed once and answered', async ({ signal }) => {
     window = await harness.start(['-i', 'hello'], { firstPrompt: null });
     await becomes(signal, 'listening');
     session = await sessionNow();
     assert.ok(session, 'the member record names the session');
     await eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 1, 'one receiver runs for the session');
-    const record = JSON.parse(await readFile(sendBackRecord(harness, session), 'utf8'));
-    assert.equal(record.startTold?.trigger, 'session-start', `expected SessionStart (session-start) trigger in send-back record: ${JSON.stringify(record)}`);
-    assert.equal(record.stopTold, undefined, `expected no Stop send-back needed: ${JSON.stringify(record)}`);
-    launchRunKey = record.startTold.runKey;
+    askedToStartItsReceiver(0, 'SessionStart');
 
     const posted = await post('a22 launch wake');
     const facts = await eventually(signal, () => factsOf(posted), ({ answered }) => answered !== undefined, `message ${posted.id} is answered`);
@@ -66,19 +68,16 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and /
     await becomes(signal, 'listening');
   });
 
-  test('A23 resuming agy with --conversation arms its receiver via PreInvocation without Stop send-back, and a post is handed once under the same conversation id', async ({ signal }) => {
+  test('A23 resuming agy with --conversation has its agent told to start its receiver before the first model call, and a post is handed once under the same conversation id', async ({ signal }) => {
     await harness.exit(window);
     await becomes(signal, 'offline');
     await noReceiverLeft(signal);
 
+    const from = harness.model.turns.length;
     window = await harness.resume(session);
     await becomes(signal, 'listening');
     assert.equal(await sessionNow(), session, 'resumed under the same conversation id');
-    const record = JSON.parse(await readFile(sendBackRecord(harness, session), 'utf8'));
-    assert.ok(record.startTold?.runKey, `resumed run recorded startTold.runKey: ${JSON.stringify(record)}`);
-    assert.notEqual(record.startTold.runKey, launchRunKey, 'startTold recorded for the new process run');
-    assert.equal(record.startTold.trigger, 'first-model-call', `expected PreInvocation (first-model-call) trigger on resume: ${JSON.stringify(record)}`);
-    assert.notEqual(record.stopTold?.runKey, record.startTold.runKey, `expected no Stop send-back on resumed run: ${JSON.stringify(record)}`);
+    askedToStartItsReceiver(from, 'PreInvocation');
 
     const posted = await post('a23 resume wake');
     await eventually(signal, () => factsOf(posted), ({ answered }) => answered !== undefined, `message ${posted.id} is answered`);
@@ -87,7 +86,7 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and /
     await becomes(signal, 'listening');
   });
 
-  test('A25 /new in a live agy process exits the old conversation receiver on its own with no message sent, arms a new receiver, and hands a post once to the new conversation', async ({ signal }) => {
+  test("A25 after /new in a live agy process the new conversation's receiver serves, the old conversation's stands by and its model is asked nothing, and a post is handed once, to the new one", async ({ signal }) => {
     await becomes(signal, 'listening');
     const [oldPid] = await eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 1, 'one receiver runs before /new');
     const oldSession = await sessionNow();
@@ -95,21 +94,37 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and /
     await window.type('before-new-marker');
     await eventually(signal, () => window.screen(), (shown) => shown.includes('before-new-marker'), 'marker prompt appears in pane before /new');
     await becomes(signal, 'listening');
+    const answeredBefore = harness.model.turns.length;
+    const askedInTheOld = () => harness.model.turns.slice(answeredBefore).filter(({ text }) => text.includes(oldSession));
 
     await window.type('/new');
     await eventually(signal, () => window.screen(), (shown) => !shown.includes('before-new-marker'), 'agy clears the old conversation pane after /new');
     await window.type('hello in new conversation');
-
-    await eventually(signal, () => isRunning(oldPid), (running) => !running, `old receiver ${oldPid} exits on its own after /new`);
-    await eventually(signal, sessionNow, (now) => now !== undefined && now !== oldSession, 'member record switches to the new conversation');
+    const newSession = await eventually(signal, sessionNow, (now) => now !== undefined && now !== oldSession, 'member record switches to the new conversation');
     await becomes(signal, 'listening');
-    const receivers = await eventually(signal, () => harness.receivers(), (pids) => pids.length === 1 && pids[0] !== oldPid, 'a new receiver runs for the new conversation');
-    assert.notEqual(receivers[0], oldPid);
 
     const posted = await post('a25 after new');
     await eventually(signal, () => factsOf(posted), ({ answered }) => answered !== undefined, `message ${posted.id} is answered`);
     assert.equal(harness.model.handOvers(posted.id), 1, 'message handed once to the new conversation');
     await becomes(signal, 'listening');
+    assert.equal(await sessionNow(), newSession);
+    assert.ok((await harness.receivers()).includes(oldPid), "the old conversation's receiver runs on");
+    assert.deepEqual(askedInTheOld(), [], 'the old conversation was asked nothing');
+  });
+
+  test('A25 a side question asked with /btw and dismissed leaves the member reachable: the conversation it was asked in serves again, not one prompted before it, and its post is handed once and answered, with nothing typed', async ({ signal }) => {
+    const [before, stood] = [await sessionNow(), await harness.receivers()];
+    await window.type('/btw what is this');
+    await eventually(signal, sessionNow, (now) => now !== before, "the member record switches to the side question's conversation");
+    await becomes(signal, 'listening');
+    await window.keys('Escape');
+    await eventually(signal, () => harness.receivers(), (pids) => pids.length === stood.length && pids.every((pid) => stood.includes(pid)), "the side question's receiver goes with it");
+
+    const posted = await post('a25 after btw');
+    await eventually(signal, () => factsOf(posted), ({ answered }) => answered !== undefined, `message ${posted.id} is answered`);
+    assert.equal(harness.model.handOvers(posted.id), 1, 'message handed once');
+    const [asked] = harness.model.turns.filter(({ text, added = '' }) => `${text}\n${added}`.includes(posted.id));
+    assert.ok(asked.text.includes(before), 'handed to the conversation the question was asked in');
   });
 });
 

@@ -34,7 +34,8 @@ describe('board-agy-hook on a local board', () => {
   afterEach(() => board.close());
 
   const hookEnv = () => ({ ...board.envOf(critic), BOARD_MEMBER: critic, PLUGIN_ROOT });
-  const invoke = (name, stdin) => runCommand('board-agy-hook', [name], hookEnv(), { stdin });
+  /** Runs the hook in the board folder, so the `board-turn` it starts apart from itself, which outlives it, works there and ends as the board is closed. */
+  const invoke = (name, stdin) => runCommand('board-agy-hook', [name], hookEnv(), { stdin, cwd: board.folder });
 
   test("fed agy's SessionStart, it prints an injectSteps systemMessage with the member brief and receiver instruction", async () => {
     const transcriptPath = path.join(folder, 'transcript.jsonl');

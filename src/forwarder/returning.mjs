@@ -62,12 +62,17 @@ export function settledRetirements() {
 }
 
 /** The kinds of ask a pass over the retired members makes, each answered as `returningPass` says. */
-export const RETURN_ASKS = Object.freeze({ unread: 'unread', append: 'append' });
+export const RETURN_ASKS = Object.freeze({ unread: 'unread', grants: 'grants', append: 'append' });
 
 /**
  * One pass over the retired members, as the asks it makes of the board: it returns the unread messages
  * of each member the grants retire and the run has not settled, and settles those members once the
  * returns are appended. It asks nothing where every retirement is settled.
+ *
+ * `grants` say only whose messages it looks for. A return is final, and a message may have been posted
+ * since those were read, to a member no longer retired by then. So the grants are read again once the
+ * messages are found, and each is returned as those say: to the successor they name, and not at all
+ * where they do not retire its member.
  *
  * With `most` it returns no more messages than that, so its length does not grow with a mailbox, and
  * settles those members only where it was given fewer; otherwise it leaves them part-way, and the next pass
@@ -82,6 +87,7 @@ export const RETURN_ASKS = Object.freeze({ unread: 'unread', append: 'append' })
  * @returns {Generator<object, number, unknown>} whose result is how many facts were written. Its asks:
  *   - `{ ask: RETURN_ASKS.unread, members, most }`: the messages to `members`, as `ReturnStore`'s `unreadOf`
  *     gives them
+ *   - `{ ask: RETURN_ASKS.grants }`: the grants as the tables give them now, asked where a message is unread
  *   - `{ ask: RETURN_ASKS.append, decided }`: appends `decided` as `ReturnStore`'s `append` does, and
  *     answers how many facts it wrote
  *   An ask that fails ends the pass with that error, no member settled or part-way.
@@ -92,21 +98,28 @@ export function* returningPass({ grants, settled, now, most = Infinity }) {
   const unsettled = settled.toLookAt(retired);
   if (unsettled.length === 0) return 0;
   const unread = yield { ask: RETURN_ASKS.unread, members: unsettled.map(({ member }) => member), most };
-  const written = yield { ask: RETURN_ASKS.append, decided: returnsOf(unread, { retired: unsettled, now }) };
-  if (unread.length < most) unsettled.forEach(settled.settle);
-  else settled.leavePartWay(unsettled);
+  const stillRetired = unread.length === 0 ? unsettled : retirementsAmong(unsettled, yield { ask: RETURN_ASKS.grants });
+  const written = yield { ask: RETURN_ASKS.append, decided: returnsOf(unread, { retired: stillRetired, now }) };
+  if (unread.length < most) stillRetired.forEach(settled.settle);
+  else settled.leavePartWay(stillRetired);
   return written;
 }
 
+/** The retirements `grants` state of the members `lookedFor` names, each with the successor `grants` give it. */
+function retirementsAmong(lookedFor, grants) {
+  const members = new Set(lookedFor.map(({ member }) => member.toString()));
+  return retiredMembers(grants).filter(({ member }) => members.has(member.toString()));
+}
+
 /**
- * The return of each unread message, by its recipient and naming that recipient's successor. A message
- * to a member that is not among `retired` is refused, as `newFact` refuses a return with no successor.
+ * The return of each unread message to a member among `retired`, by its recipient and naming that
+ * recipient's successor.
  *
  * @returns {Return[]} in the order of `unread`
  */
 function returnsOf(unread, { retired, now }) {
   const successors = new Map(retired.map(({ member, successor }) => [member.toString(), successor]));
-  return unread.map((message) => {
+  return unread.filter(({ to }) => successors.has(to.toString())).map((message) => {
     const { id, to } = message;
     return { fact: newFact({ fact: 'returned', about: id, by: to, at: now, successor: successors.get(to.toString()) }), message };
   });
@@ -119,6 +132,7 @@ function returnsOf(unread, { retired, now }) {
  * @param {ReturnStore} store
  * @param {object} pass `grants`, `settled`, `now` and `most` as `returningPass` takes them
  * @param {import('../grants.mjs').Grants} pass.grants
+ * @param {() => Promise<import('../grants.mjs').Grants>} pass.grantsNow reads the grants tables
  * @param {ReturnType<typeof settledRetirements>} pass.settled
  * @param {string} pass.now
  * @param {number} [pass.most]
@@ -126,9 +140,10 @@ function returnsOf(unread, { retired, now }) {
  * @returns {Promise<number>} how many facts it wrote
  * @throws what the store raised, and what `progressed` throws, no member settled by this pass
  */
-export function returnedToSenders(store, { grants, settled, now, most, progressed }) {
+export function returnedToSenders(store, { grants, grantsNow, settled, now, most, progressed }) {
   return answeredWalk(returningPass({ grants, settled, now, most }), {
     [RETURN_ASKS.unread]: ({ members, most: bound }) => store.unreadOf(members, progressed, bound),
+    [RETURN_ASKS.grants]: () => grantsNow(),
     [RETURN_ASKS.append]: ({ decided }) => store.append(decided, progressed),
   }, 'a pass over the retired members');
 }

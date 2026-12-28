@@ -2,18 +2,24 @@ import { stateOf } from '../member-state.mjs';
 import { outcomeOf } from '../outcomes.mjs';
 import { newFact } from '../records.mjs';
 import { msOfTime, timeText } from '../time-forms.mjs';
-import { handedAt as handOversOf } from '../wake-record.mjs';
+import { handOverUnder } from '../wake-record.mjs';
 
 /**
  * When the forwarder writes a message's undeliverable fact: the board's rule that no message ends in
  * silence, decided from values the forwarder observed, the same on every board.
  *
  * A message is **out of reach** while no live session of its recipient can be handed it: no waiter
- * is attached, or the run the attached waiter serves, as its harness process holds it, was handed the
- * message already and has not read it, as a session that dropped a hand-over has, or nothing can be handed to the member at all,
+ * is attached, or a run of the attached waiter's harness process was handed the message already and has not read it, as a
+ * session that dropped a hand-over has, or nothing can be handed to the member at all,
  * because the grants do not define it or its wake record, which every hand-over is committed to,
- * cannot be read. A turn in progress holds the fact back, since it reads what reached it. Nothing
- * else does: a lapsed turn claim, or none ever written, leaves the decision to the baseline.
+ * cannot be read.
+ *
+ * A turn in progress holds the fact back, since it reads what reached it, and nothing else does. Whose turn is judged by the run
+ * the message was handed to. Handed to the run the waiter serves, or to none, that is the member's: a lapsed turn claim,
+ * or none ever written, leaves the decision to the baseline. Handed to another conversation of the same process, it is that
+ * conversation's: the member's record says nothing of it, so its turn is taken to begin with the hand-over and to last a
+ * turn lease, as the claim of a turn no event renews does. What the conversation that serves does meanwhile neither holds the
+ * fact back nor hurries it. A process that has ended runs no turn in any conversation, so its member's state alone counts.
  *
  * @typedef {{ id: string | import('../ids.mjs').BoardId, at: string, facts: Record<string, unknown> }} AwaitedMessage a message the
  *   forwarder looks at: its id, when it was delivered, and the facts held of it, by kind
@@ -25,28 +31,27 @@ import { handedAt as handOversOf } from '../wake-record.mjs';
  * Whether the message gets its undeliverable fact now, and what it records.
  *
  * It does where the message has no outcome yet (`outcomeOf`: neither a read, a return
- * nor an undeliverable fact), it is out of reach, its member is not `working`, and `now` is at least `bound` past the last
- * moment it was in reach or held back: the latest of its delivery, the state's since, and its
- * hand-over to the run the waiter serves.
+ * nor an undeliverable fact), it is out of reach, no turn holds it back, and `now` is at least `bound` past the last
+ * moment it was in reach or held back: the latest of its delivery, its hand-over and the state's since, or, in place of
+ * the state's since, the lapse of the turn its hand-over to another conversation began.
  *
  * @param {object} input
  * @param {AwaitedMessage} input.message
- * @param {number | undefined} input.handedAt the moment of the message's first hand-over to the run
- *   the member's waiter serves, in milliseconds since the epoch; undefined where that run was not
- *   handed it
+ * @param {{ since: number, toAnother: boolean } | undefined} input.handOver the message's hand-over to a run of the
+ *   waiter's harness process, as `handOverUnder` gives it
  * @param {boolean} input.handable whether the member can be handed anything at all: the grants define
  *   it and its wake record can be read
  * @param {ReadState} input.state
  * @param {number} input.now milliseconds since the epoch
  * @param {number} input.bound milliseconds, the board's `undeliverable` lease
+ * @param {number} input.turnLease milliseconds, the board's `turn` lease
  * @returns {{ state: string, since?: string } | undefined} the state and since the fact records,
  *   `since` absent where the state's is unknown; undefined where no fact is written now
  */
-export function undeliverableNow({ message, handedAt, handable, state, now, bound }) {
+export function undeliverableNow({ message, handOver, handable, state, now, bound, turnLease }) {
   if (outcomeOf(message.facts) !== undefined) return undefined;
-  if (!isOutOfReach({ handable, waiterAttached: state.waiterAttached, handed: handedAt !== undefined })) return undefined;
-  if (state.state === 'working') return undefined;
-  if (!isPastBound(lastInReach({ message, handedAt, state }), now, bound)) return undefined;
+  if (!isOutOfReach({ handable, waiterAttached: state.waiterAttached, handed: handOver !== undefined })) return undefined;
+  if (!isPastBound(lastInReach({ message, handOver, state, turnLease }), now, bound)) return undefined;
   return state.since === undefined ? { state: state.state } : { state: state.state, since: state.since };
 }
 
@@ -64,12 +69,13 @@ export function undeliverableNow({ message, handedAt, handable, state, now, boun
  * @param {boolean} input.granted whether the grants define the member
  * @param {number} input.now milliseconds since the epoch
  * @param {number} input.bound milliseconds
+ * @param {number} input.turnLease milliseconds
  * @returns {{ state: string, since?: string } | undefined} as `undeliverableNow`
  */
-export function undeliverableGiven({ message, record, harnessLives, wakes, granted, now, bound }) {
+export function undeliverableGiven({ message, record, harnessLives, wakes, granted, now, bound, turnLease }) {
   const state = stateOf(record, { now, harnessLives });
   const handable = granted && 'record' in wakes;
-  return undeliverableNow({ message, handedAt: handedToWaitersRun(message, record, wakes), handable, state, now, bound });
+  return undeliverableNow({ message, handOver: handedUnderWaitersProcess(message, record, wakes), handable, state, now, bound, turnLease });
 }
 
 /**
@@ -83,11 +89,12 @@ export function undeliverableGiven({ message, record, harnessLives, wakes, grant
  *   what the pass observed of a recipient, as `undeliverableGiven` takes it
  * @param {number} input.now milliseconds since the epoch, the pass's time
  * @param {number} input.bound milliseconds
+ * @param {number} input.turnLease milliseconds
  * @returns {import('../records.mjs').Fact[]}
  */
-export function undeliverableFacts({ messages, observedOf, now, bound }) {
+export function undeliverableFacts({ messages, observedOf, now, bound, turnLease }) {
   return messages.flatMap((message) => {
-    const decided = undeliverableGiven({ message, ...observedOf(message.to), now, bound });
+    const decided = undeliverableGiven({ message, ...observedOf(message.to), now, bound, turnLease });
     return decided === undefined ? [] : [newFact({ fact: 'undeliverable', about: message.id, by: message.to, at: timeText(now), ...decided })];
   });
 }
@@ -114,14 +121,18 @@ function isOutOfReach({ handable, waiterAttached, handed }) {
   return !handable || !waiterAttached || handed;
 }
 
-/** The first hand-over of the message to the run the waiter serves, its session's as its harness process holds it, where the wake record holds one. */
-function handedToWaitersRun(message, record, wakes) {
+/** The message's hand-over to a run of the waiter's harness process, where the wake record holds one. */
+function handedUnderWaitersProcess(message, record, wakes) {
   if (record === undefined || !('record' in wakes)) return undefined;
-  return handOversOf(wakes.record, record.session, record.harness).get(message.id.toString());
+  return handOverUnder(wakes.record, { id: message.id.toString(), session: record.session, process: record.harness });
 }
 
-function lastInReach({ message, handedAt, state }) {
-  const moments = [msOfTime(message.at), state.since === undefined ? undefined : msOfTime(state.since), handedAt];
+/** The last moment the message was in reach or a turn held it back; no moment yet, `Infinity`, while the member's turn does. */
+function lastInReach({ message, handOver, state, turnLease }) {
+  const delivered = msOfTime(message.at);
+  if (handOver?.toAnother && state.state !== 'offline') return Math.max(delivered, handOver.since + turnLease);
+  if (state.state === 'working') return Infinity;
+  const moments = [delivered, state.since === undefined ? undefined : msOfTime(state.since), handOver?.since];
   return Math.max(...moments.filter((moment) => moment !== undefined));
 }
 

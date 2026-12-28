@@ -70,22 +70,22 @@ const KEYS_OF_UNREAD = '$KV.unread.';
 
 /**
  * A connection to a server whose `unread` bucket holds `entries`, each a subject and its sequence,
- * and whose board holds the records `stored` maps from their subjects. Both are as the case gives them
- * throughout: nothing written is kept. It answers every request at once and records each request's subject
+ * and whose board holds the records `stored` maps from their subjects, and lists the posts `posted`, each a subject
+ * and its sequence. All are as the case gives them throughout: nothing written is kept. It answers every request at once and records each request's subject
  * in `asked`, in order, so a case counts what a NATS module asks of the server.
  *
  * - A get by subject answers the record stored there, or that there is none.
  * - Every write to the board or to the bucket is answered as taken, whatever it expects, and the key of one to
  *   the bucket, as a key's removal is, is added to `removed`. A case about a write refused gives the refusal itself.
- * - Each view made is noted in `made`, by the configuration it was made with. A view made on the bucket is
+ * - Each view made is noted in `made`, by the configuration it was made with. A view is
  *   handed its first `handedAtOnce` entries, from the place it asks for on, as it is made, and the rest once it is asked about, whose
  *   answer says until then that they are pending, as a server does whose messages are still on their
  *   way to the view.
  * - Any other request is answered that nothing is there.
  *
- * @param {{ entries: { subject: string, seq: number, headers?: object }[], stored?: Map<string, string>, handedAtOnce?: number }} held
+ * @param {{ entries: { subject: string, seq: number, headers?: object }[], posted?: { subject: string, seq: number }[], stored?: Map<string, string>, handedAtOnce?: number }} held
  */
-export function connectionToUnreadBucket({ entries, stored = new Map(), handedAtOnce = entries.length }) {
+export function connectionToUnreadBucket({ entries, posted = [], stored = new Map(), handedAtOnce = entries.length }) {
   const asked = [];
   const removed = [];
   const made = [];
@@ -104,9 +104,9 @@ export function connectionToUnreadBucket({ entries, stored = new Map(), handedAt
   const answer = (subject, data) => {
     if (subject.startsWith('board.') || subject.startsWith(KEYS_OF_UNREAD)) return written(subject);
     const body = data?.length > 0 ? JSON.parse(new TextDecoder().decode(data)) : undefined;
-    const [, , kind, verb, , name] = subject.split('.');
+    const [, , kind, verb, stream, name] = subject.split('.');
     if (kind === 'CONSUMER' && verb === 'CREATE') {
-      const askedFor = entries.filter(({ seq }) => seq >= (body.config.opt_start_seq ?? 0));
+      const askedFor = (stream === 'BOARD' ? posted : entries).filter(({ seq }) => seq >= (body.config.opt_start_seq ?? 0));
       const view = { name: body.config.name, inbox: body.config.deliver_subject, delivered: 0, held: askedFor.slice(handedAtOnce) };
       views.set(view.name, view);
       made.push(body.config);

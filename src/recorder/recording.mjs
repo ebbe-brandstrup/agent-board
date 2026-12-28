@@ -31,8 +31,8 @@ import { openView } from './view.mjs';
  * @throws {BoardRefusal} `may-post` where the board takes a post from the member; `bad-view` for a
  *   file that is not a view, another board's view, or a view of another form than this recorder
  *   writes; and
- *   every refusal of a pass but `no-board` while watching. The abort of `signal` ending a wait once
- *   the view is open is a stop, not a failure.
+ *   every refusal of a pass but `no-board` while watching. The abort of `signal` ending a wait is a
+ *   stop, not a failure.
  */
 export async function recordBoard({ port, member, file, where, send, watch, emit, signal, clock }) {
   const opened = {};
@@ -50,7 +50,7 @@ export async function recordBoard({ port, member, file, where, send, watch, emit
       [ASKS.sleep]: () => sleptUnlessStopped(watch, signal, clock),
     }, "the recorder's walk");
   } catch (error) {
-    if (opened.view !== undefined && signal?.aborted && error?.name === 'AbortError') return { stopped: where };
+    if (signal?.aborted && error?.name === 'AbortError') return { stopped: where };
     throw error;
   } finally {
     opened.view?.close();

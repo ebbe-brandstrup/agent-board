@@ -1,10 +1,11 @@
-import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach, WATCHDOG_MS } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { chmod, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
+import { allInTurn } from './support/places/run-board.mjs';
 import { MAX_REQUEST_BYTES, postRequest, requestFileName, serialiseRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -23,18 +24,13 @@ describe("a member's file that the forwarder or another member cannot read", () 
   let signal;
   beforeEach(async (t) => {
     signal = t.signal;
-    board = await newLocalBoard();
+    board = await newLocalBoard({ leases: { presence: 10 * WATCHDOG_MS } });
     files = boardFiles(board.folder, signal);
     await board.grant(GRANTS);
     locked = [];
   });
-  afterEach(async () => {
-    try {
-      for (const where of locked) await chmod(where, 0o755).catch((error) => assert.equal(error.code, 'ENOENT', 'a locked file is gone only where its member tidied it away'));
-    } finally {
-      await board.close();
-    }
-  });
+  const unlockWhereItIs = (where) => chmod(where, 0o755).catch((error) => assert.equal(error.code, 'ENOENT', 'a locked file is gone only where its member tidied it away'));
+  afterEach(() => allInTurn([...locked.map((where) => () => unlockWhereItIs(where)), board.close]));
 
   const lock = async (where) => {
     await chmod(where, 0o000);
@@ -100,13 +96,7 @@ describe("the board's own records that a command cannot read", () => {
     await board.grant(GRANTS);
     locked = [];
   });
-  afterEach(async () => {
-    try {
-      for (const where of locked) await chmod(where, 0o755);
-    } finally {
-      await board.close();
-    }
-  });
+  afterEach(() => allInTurn([...locked.map((where) => () => chmod(where, 0o755)), board.close]));
   const lock = async (where) => {
     await chmod(where, 0o000);
     locked.push(where);

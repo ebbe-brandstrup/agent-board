@@ -2,7 +2,7 @@ import { describe, test, beforeEach, afterEach } from './support/values/watchdog
 import assert from 'node:assert/strict';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { firstRecordFile } from '../src/local/owned-record.mjs';
@@ -45,5 +45,26 @@ describe("the local board's unread posts to a member", () => {
     const state = path.dirname(boardFolder(board.folder).wakes(critic));
     const besideTheRecord = (await readdir(state)).filter((name) => name.includes('wakes') && name !== 'wakes');
     assert.deepEqual(besideTheRecord, []);
+  });
+
+  test("a member's run starts, is handed a message and has it released while the views are being made again, as each is told by its wake record alone", async () => {
+    const at = WAKE_AT_MS;
+    const { id } = await post('one');
+    await port.commitWake(critic, { session: otherSession, ids: [id], at });
+    await board.stop();
+    await rm(boardFolder(board.folder).views.root, { recursive: true });
+    await port.startRun(critic, session);
+    assert.equal(await port.commitWake(critic, { session, ids: [id], at: at + 1, follows: at }), true);
+    assert.equal(await port.commitWake(critic, { session, ids: [id], at: at + 2, follows: at + 1 }), false);
+    await port.releaseHandOver(critic, { session, ids: [id] });
+    assert.equal(await port.commitWake(critic, { session, ids: [id], at: at + 2, follows: at + 1 }), true);
+  });
+
+  test('how many messages wait for a run is not known while the views cannot be read, and is no refusal', async () => {
+    await post('one');
+    assert.equal(await port.unreadCount(critic, session), 1);
+    await board.stop();
+    await rm(boardFolder(board.folder).views.root, { recursive: true });
+    assert.equal(await port.unreadCount(critic, session), undefined);
   });
 });

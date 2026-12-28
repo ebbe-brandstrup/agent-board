@@ -61,6 +61,16 @@ export function presenceOf(record, reading) {
 }
 
 /**
+ * @param {MemberRecord | undefined} record
+ * @returns {number | undefined} until when a receiver of the session the record is about serves, in milliseconds since the
+ *   epoch: when its waiter ended, or else when its waiter's lease lapses; undefined where the record holds neither
+ */
+export function servedUntil(record) {
+  const until = record?.waiterEnded ?? record?.until;
+  return until === undefined ? undefined : msOfTime(until);
+}
+
+/**
  * What a command prints of a member's presence.
  *
  * @param {{ present: boolean, until?: string }} presence

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { grantsFromTables } from '../../../../src/grants.mjs';
+import { writeAtomically } from '../../../../src/local/files.mjs';
 import { MemberId } from '../../../../src/member-id.mjs';
 import { credentialFrom } from '../../../../src/nats/credential.mjs';
 import { issue } from '../../../../src/nats/installation.mjs';
@@ -10,7 +11,6 @@ import { keep } from '../../../../src/nats/keeper.mjs';
 import { openNatsBoard } from '../../../../src/nats/adapter.mjs';
 import { BUCKETS } from '../../../../src/nats/layout.mjs';
 import { SUBJECTS } from '../../../../src/nats/subjects.mjs';
-import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { Kvm } from '@nats-io/kv';
 import { systemTiming } from '../../values/clock.mjs';
 import { afterAPass } from '../pass-marker.mjs';
@@ -18,6 +18,7 @@ import { beganWith, CASE_WAKE_INTERVAL_MS } from '../case-boards.mjs';
 import { commandPath } from '../commands.mjs';
 import { NO_CASE } from '../../values/watchdog.mjs';
 import { allInTurn, runBoard, startWatched, stopAll, valueOf } from '../run-board.mjs';
+import { asTheAccount, patientTiming } from './administrator.mjs';
 import { startNatsServer } from './server.mjs';
 
 /**
@@ -46,7 +47,8 @@ import { startNatsServer } from './server.mjs';
  * - `placeRecordText(member, text)` puts `text` under the member's key in the `presence` bucket,
  *   as the installation's administrator, as a board written by an earlier version holds it there.
  * - `server` is the server's keys, or the account's where the board is made in one it is given.
- * - `grant(table, name?)` writes a table into the grants folder its forwarders read, and issues every
+ * - `grant(table, name?)` writes a table into the grants folder its forwarders read, whole or not at all
+ *   to a forwarder that reads it meanwhile, as every table here is written, and issues every
  *   member's credential again under the tables together; `writeGrantsText(name, text)` writes a
  *   table's text and `removeGrantsTable(name)` removes one, each issuing nothing, so each member
  *   keeps the credential it holds.
@@ -57,7 +59,8 @@ import { startNatsServer } from './server.mjs';
  *   `forwarderLines()` reads the lines the first forwarder printed.
  *
  * `leases` sets the board's lengths of time (`leases` in the configuration), such as `{ forwarder: 300 }`;
- * absent, the board's defaults. `account` is the board account the board is made in, such as an
+ * absent, the board's defaults. `setLeases(leases)` gives the configuration others in their place, which each
+ * command and forwarder started from then on reads, and one that runs already does not. `account` is the board account the board is made in, such as an
  * account on the file's server (`natsServerPerFile`); absent, the board has a server of its own.
  *
  * @returns {Promise<object>}
@@ -69,13 +72,15 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
   const grantsFolder = path.join(home, 'grants');
   await mkdir(grantsFolder);
   const configured = { adapter: 'nats', server: server.url, issuer: server.account, wakeInterval, leases };
-  await writeFile(config, JSON.stringify(configured));
+  const setLeases = (lengths) => writeFile(config, JSON.stringify({ ...configured, leases: lengths }));
+  await setLeases(leases);
   const ports = [];
   const presencePorts = new Map();
   const tables = new Map();
   let keepers = new Map();
   let forwarders = [];
   let first;
+  const allClosed = (each) => allInTurn([...each.values()].map((keeper) => keeper.close));
   const keeperOf = (member) => keepers.get(member) ?? keepers.get(first);
   const envOf = (member) => ({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state'), BOARD_KEEPER: keeperOf(member)?.socket ?? '' });
   const runAs = async (member, args, input) => valueOf(await runBoard(args, envOf(member), input));
@@ -92,6 +97,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     config,
     grantsFolder,
     envOf,
+    setLeases,
     openPort: (member, timing = systemTiming, keeper = keeperOf(member.toString())?.socket ?? '') => {
       const opened = openNatsBoard(configured, { BOARD_KEEPER: keeper }, timing);
       ports.push(opened);
@@ -105,34 +111,29 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     run: (args, input) => runAs(named(args), args, input),
     runText: (args, input) => runBoard(args, envOf(named(args)), input),
     as: (member) => ({ run: (args, input) => runAs(member, args, input) }),
-    placeRecordText: async (member, text) => {
-      const admin = await connect({ servers: server.url, authenticator: credsAuthenticator(new TextEncoder().encode(server.admin)) });
-      try {
-        await (await new Kvm(admin).open(BUCKETS.presence)).put(SUBJECTS.memberKey(MemberId.parse(member)), text);
-      } finally {
-        await admin.close();
-      }
-    },
+    placeRecordText: (member, text) => asTheAccount(server, async (nc) => {
+      await (await new Kvm(nc).open(BUCKETS.presence)).put(SUBJECTS.memberKey(MemberId.parse(member)), text);
+    }),
     grant: async (table, name = 'members') => {
       tables.set(name, table);
-      await writeFile(path.join(grantsFolder, `${name}.json`), JSON.stringify(table));
+      await board.writeGrantsText(name, JSON.stringify(table));
       const grants = grantsFromTables([...tables].map(([each, written]) => ({ name: `${each}.json`, text: JSON.stringify(written) })));
       const issued = new Map();
       try {
         for (const id of grants.members.keys()) {
-          const { credential } = await issue({ server: server.url, issuer: server.account }, { member: MemberId.parse(id), grants: grantsFolder, input: server.signingSeed }, systemTiming);
+          const { credential } = await issue({ server: server.url, issuer: server.account }, { member: MemberId.parse(id), grants: grantsFolder, input: server.signingSeed }, patientTiming);
           issued.set(id, await keep(await credentialFrom(credential, { account: server.account })));
         }
       } catch (error) {
-        for (const keeper of issued.values()) await keeper.close();
+        await allClosed(issued);
         throw error;
       }
       const replaced = keepers;
       keepers = issued;
       first = [...issued.keys()][0];
-      for (const keeper of replaced.values()) await keeper.close();
+      await allClosed(replaced);
     },
-    writeGrantsText: (name, text) => writeFile(path.join(grantsFolder, `${name}.json`), text),
+    writeGrantsText: (name, text) => writeAtomically(path.join(grantsFolder, `${name}.json`), text, systemTiming.clock.now),
     removeGrantsTable: (name) => rm(path.join(grantsFolder, `${name}.json`)),
     afterAPass: (marker) => afterAPass(board, marker),
     start: async () => {

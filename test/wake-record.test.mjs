@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
-import { EMPTY_WAKE_RECORD, handedAt, handedIds, handedTo, isRunSuperseded, lastWakeOf, parseWakeRecord, serialiseWakeRecord, WAKE_RECORD_CHANGES, withHandOverReleased, withRunStarted, withWake } from '../src/wake-record.mjs';
+import { conversationsUnder, EMPTY_WAKE_RECORD, handedAt, handedIds, handedTo, lastWakeOf, MOST_PROMPTED, parseWakeRecord, serialiseWakeRecord, WAKE_RECORD_CHANGES, withHandOverReleased, withRunStarted, withWake } from '../src/wake-record.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 
@@ -75,47 +75,54 @@ test('A16 a process id used again by a process started later is another process,
   assert.deepEqual([...handedTo(withRunStarted(handedInProcess(processOf(41)), keptFor(processOf(41, '1798059999.000001')), none), session)], []);
 });
 
-test('A17 a new conversation in the same process is another run, handed nothing yet, and accepts the same message', () => {
+test('A17 a new conversation in the same process is another run, which passes over a message handed to an older one, and is handed it once that run starts anew', () => {
   const p1 = processOf(41);
   const record = handedInProcess(p1);
-  assert.deepEqual([...handedTo(record, other, p1)], []);
-  const wokenOther = withWake(record, { session: other, ids: [a], at: at + 1, follows: at, holder: p1 }, none);
-  assert.deepEqual([...handedTo(wokenOther, other, p1)], [a]);
+  const wokenOther = (from, holder = p1) => withWake(from, { session: other, ids: [a], at: at + 1, follows: at, holder }, none);
+  assert.deepEqual([[...handedTo(record, other, p1)], wokenOther(record)], [[a], undefined]);
+  const takenBack = withRunStarted(record, { session, holder: p1 }, none);
+  assert.deepEqual([[...handedTo(takenBack, other, p1)], [...handedTo(wokenOther(takenBack), other, p1)]], [[], [a]]);
+  assert.deepEqual([[...handedTo(record, other, processOf(42))], [...handedTo(record, other)]], [[], []], 'a run of another process, and a question that names none');
+  assert.notEqual(wokenOther(record, processOf(42)), undefined);
+  const released = withHandOverReleased(record, { session, ids: [a], holder: p1 }, none);
+  assert.deepEqual([[...handedTo(released, other, p1)], conversationsUnder(released, p1).holding], [[], []], 'one whose hand-over failed');
 });
 
-test('A17b isRunSuperseded reports true for an older conversation once a newer conversation starts under the same process, false for the newest or another process or no holder, and newest round-trips through serialisation', () => {
+test('the conversations of a process that hold messages are named each with the moment of its last hand-over, and none of another process or of none', () => {
   const p1 = processOf(41);
-  const p2 = processOf(42);
-  const first = withRunStarted(EMPTY_WAKE_RECORD, { session, holder: p1, keptForItsHolder: true }, none);
-  assert.equal(isRunSuperseded(first, session, p1), false);
-  assert.equal(isRunSuperseded(first, session, undefined), false);
+  const twice = withWake(handedInProcess(p1), { session, ids: [b], at: at + 7, follows: at, holder: p1 }, none);
+  assert.deepEqual([p1, processOf(42), undefined].map((process) => conversationsUnder(twice, process).holding), [[{ session: session.toString(), since: at + 7 }], [], []]);
+});
 
-  const wokenFirst = withWake(first, { session, ids: [a], at, holder: p1 }, none);
-  assert.equal(isRunSuperseded(wokenFirst, session, p1), false);
+const promptedIn = (record, by, holder) => withRunStarted(record, { session: by, holder, keptForItsHolder: true, prompted: true }, none);
 
-  const second = withRunStarted(wokenFirst, { session: other, holder: p1, keptForItsHolder: true }, none);
-  assert.equal(isRunSuperseded(second, session, p1), true);
-  assert.equal(isRunSuperseded(second, other, p1), false);
-  assert.equal(isRunSuperseded(second, session, p2), false);
-  assert.equal(isRunSuperseded(second, session, undefined), false);
+test('A17b the conversations of a process are kept in the order they were last prompted, those of one process at a time, and round-trip through serialisation', () => {
+  const [p1, p2] = [processOf(41), processOf(42)];
+  const orders = (record) => [p1, p2, undefined].map((holder) => conversationsUnder(record, holder).prompted);
+  const [one, two] = [session, other].map(String);
+  assert.deepEqual(orders(EMPTY_WAKE_RECORD), [[], [], []]);
+  const first = withWake(promptedIn(EMPTY_WAKE_RECORD, session, p1), { session, ids: [a], at, holder: p1 }, none);
+  assert.deepEqual(orders(first), [[one], [], []]);
+  const second = promptedIn(first, other, p1);
+  assert.deepEqual(orders(second), [[one, two], [], []]);
+  assert.deepEqual(orders(promptedIn(second, session, p1)), [[two, one], [], []]);
+  assert.deepEqual(orders(promptedIn(second, session, p2)), [[], [one], []]);
+  assert.deepEqual(parseWakeRecord(serialiseWakeRecord(second)), second);
+});
 
-  const restarted = withRunStarted(second, { session, holder: p1, keptForItsHolder: true }, none);
-  assert.equal(isRunSuperseded(restarted, session, p1), false);
-  assert.equal(isRunSuperseded(restarted, other, p1), true);
+test('a process keeps the order of the conversations prompted last alone, as many as the record orders at most', () => {
+  const p1 = processOf(41);
+  const names = Array.from({ length: MOST_PROMPTED + 2 }, (_, index) => `conversation-${index}`);
+  const record = names.reduce((before, name) => promptedIn(before, SessionId.parse(name), p1), EMPTY_WAKE_RECORD);
+  assert.deepEqual(conversationsUnder(record, p1).prompted, names.slice(2));
+});
 
-  const otherProcess = withRunStarted(wokenFirst, { session: other, holder: p2, keptForItsHolder: true }, none);
-  assert.equal(isRunSuperseded(otherProcess, session, p1), false);
-  assert.equal(isRunSuperseded(otherProcess, other, p2), false);
-  const bothWoken = withWake(otherProcess, { session: other, ids: [a], at: at + 1, follows: at, holder: p2 }, none);
-  assert.deepEqual([[...handedTo(bothWoken, session, p1)], [...handedTo(bothWoken, other, p2)]], [[a], [a]]);
-  assert.equal(withWake(bothWoken, { session, ids: [a], at: at + 2, follows: at + 1, holder: p1 }, none), undefined);
-  assert.equal(withWake(bothWoken, { session: other, ids: [a], at: at + 2, follows: at + 1, holder: p2 }, none), undefined);
-
-  const roundTripped = parseWakeRecord(serialiseWakeRecord(second));
-  assert.deepEqual(roundTripped, second);
-  assert.equal(isRunSuperseded(roundTripped, session, p1), true);
-  assert.equal(isRunSuperseded(roundTripped, other, p1), false);
-  assert.throws(() => isRunSuperseded(EMPTY_WAKE_RECORD, 'the-session', undefined), refusedAsBadRecord);
+test("a receiver's start of a run leaves the order in which conversations were prompted as it was", () => {
+  const p1 = processOf(41);
+  const prompted = promptedIn(EMPTY_WAKE_RECORD, other, p1);
+  assert.deepEqual(conversationsUnder(withRunStarted(prompted, { session, holder: p1, keptForItsHolder: true }, none), p1).prompted, [other.toString()]);
+  assert.deepEqual(conversationsUnder(withRunStarted(EMPTY_WAKE_RECORD, { session, holder: p1, keptForItsHolder: true }, none), p1).prompted, []);
+  assert.throws(() => withRunStarted(EMPTY_WAKE_RECORD, { session, prompted: true }, none), refusedAsBadRecord);
 });
 
 test('a run kept for its holder names the process holding it: one started so with none is refused as bad-record, and a run no process was named for, as a row that keeps none leaves it, starts anew', () => {
@@ -156,7 +163,7 @@ test("the process holding a session's run is written with the record and read ba
 test('a run started, or one whose every message is read, leaves no holder and no run', () => {
   const started = withRunStarted(EMPTY_WAKE_RECORD, keptFor(processOf(41)), none);
   const read = withRunStarted(withWake(handedInProcess(processOf(41)), { session: other, ids: [b], at: at + 1, follows: at, holder: processOf(7) }, none), { session: other }, new Set([a]));
-  assert.deepEqual(JSON.parse(serialiseWakeRecord(started)), { runs: {}, newest: { 'a-host\u000041\u00001798059838.207102': 'the-session' } });
+  assert.deepEqual(JSON.parse(serialiseWakeRecord(started)), { runs: {} });
   assert.deepEqual(JSON.parse(serialiseWakeRecord(read)), { last: JSON.parse(serialiseWakeRecord(read)).last, runs: {} });
 });
 

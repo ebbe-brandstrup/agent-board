@@ -6,10 +6,17 @@ import { requireSessionId, SessionId } from './session-id.mjs';
 import { holding, parsedJson, shaped } from './shape.mjs';
 import { msOfTime, timeText } from './time-forms.mjs';
 
-const RECORD = { last: 'time?', runs: 'object', holders: 'object?', newest: 'object?' };
+const RECORD = { last: 'time?', runs: 'object', holders: 'object?', prompted: 'object?' };
+const PROMPTED = { process: 'object', conversations: 'list' };
 const HAND_OVER = { state: 'text', since: 'time' };
 const HAND_OVER_STATES = new Set(['handed', 'released']);
 const REFUSAL = { code: 'bad-record', what: "a member's wake record" };
+
+/**
+ * The most conversations a wake record orders. Past it the one prompted longest ago goes, and is then as one never recorded
+ * as prompted: it comes before every conversation the record orders, and has no order to another that went.
+ */
+export const MOST_PROMPTED = 32;
 
 /**
  * A member's wake record: when the member's session was last woken, and, for each of its sessions'
@@ -45,14 +52,15 @@ const REFUSAL = { code: 'bad-record', what: "a member's wake record" };
  * @typedef {Readonly<{ state: 'handed' | 'released', since: number }>} HandOver `since` in
  *   milliseconds since the epoch
  * @typedef {import('./process-identity.mjs').HarnessProcess} Holder
- * @typedef {{ last: number | undefined, runs: Readonly<Record<string, Readonly<Record<string, HandOver>>>>, holders: Readonly<Record<string, Holder>>, newest: Readonly<Record<string, string>> }} WakeRecord
+ * @typedef {{ last: number | undefined, runs: Readonly<Record<string, Readonly<Record<string, HandOver>>>>, holders: Readonly<Record<string, Holder>>, prompted: Readonly<{ process: Holder, conversations: readonly string[] }> | undefined }} WakeRecord
  *   `last` in milliseconds since the epoch; `runs` maps a session id to its run's hand-overs by
  *   message id; `holders` maps a session id whose run holds something to the process holding that run, where its wake named one;
- *   `newest` maps a process key to the newest session id started under that process
+ *   `prompted` is the conversations of the harness process that one was last prompted under, in the order they were last
+ *   prompted, at most `MOST_PROMPTED`, of which the last serves the member first (`placeOf`)
  */
 
 /** @type {WakeRecord} the record of a member never woken */
-export const EMPTY_WAKE_RECORD = Object.freeze({ last: undefined, runs: Object.freeze({}), holders: Object.freeze({}), newest: Object.freeze({}) });
+export const EMPTY_WAKE_RECORD = Object.freeze({ last: undefined, runs: Object.freeze({}), holders: Object.freeze({}), prompted: undefined });
 
 /** @param {WakeRecord} record @returns {number | undefined} when the member's session was last woken */
 export function lastWakeOf(record) {
@@ -64,10 +72,37 @@ export function lastWakeOf(record) {
  * @param {SessionId} session
  * @param {Holder} [process] the harness process asking, where its row keeps a run for its process
  * @returns {Set<string>} the ids of the messages the session's current run holds as handed, as
- *   `process` holds it (`runAsHeldBy`), which its receivers pass over; a released one is not among them
+ *   `process` holds it (`runAsHeldBy`), and of those another conversation the same process holds was handed, which may
+ *   still read them (`takenBack`): the session's receivers pass over both; a released one is not among them
  */
 export function handedTo(record, session, process) {
-  return new Set(Object.entries(runAsHeldBy(record, session, process)).filter(([, { state }]) => state === 'handed').map(([id]) => id));
+  const others = runsUnder(record, process).filter(([id]) => id !== session.toString()).map(([, run]) => run);
+  return new Set([runAsHeldBy(record, session, process), ...others].flatMap(idsHanded));
+}
+
+/** The run of each conversation that `process` holds; none where no process is named. */
+const runsUnder = (record, process) => Object.entries(record.runs).filter(([id]) => isSameProcess(record.holders[id], process));
+
+const handedIn = (run) => Object.entries(run).filter(([, { state }]) => state === 'handed');
+const idsHanded = (run) => handedIn(run).map(([id]) => id);
+
+/**
+ * What the record says of the conversations the harness process `process` holds.
+ *
+ * @param {WakeRecord} record
+ * @param {Holder} [process]
+ * @returns {{ prompted: readonly string[], holding: { session: string, since: number }[] }} `prompted`, those recorded as
+ *   prompted, in the order they last were; `holding`, those handed messages the record still holds, each with the moment of
+ *   its last hand-over, in milliseconds since the epoch. Both are empty where no process is named
+ */
+export function conversationsUnder(record, process) {
+  return {
+    prompted: isSameProcess(record.prompted?.process, process) ? record.prompted.conversations : [],
+    holding: runsUnder(record, process)
+      .map(([session, run]) => ({ session, moments: handedIn(run).map(([, { since }]) => since) }))
+      .filter(({ moments }) => moments.length > 0)
+      .map(({ session, moments }) => ({ session, since: Math.max(...moments) })),
+  };
 }
 
 /**
@@ -79,6 +114,25 @@ export function handedTo(record, session, process) {
  */
 export function handedAt(record, session, process) {
   return new Map(Object.entries(runAsHeldBy(record, session, process)).map(([id, { since }]) => [id, since]));
+}
+
+/**
+ * Which of a process's conversations a message was handed to: another than `session` that `process` holds, where its run
+ * holds the message as handed, as a receiver of `session` passes it over then (`handedTo`), and otherwise `session` itself,
+ * where its run holds the message, released or not.
+ *
+ * @param {WakeRecord} record
+ * @param {{ id: string, session: SessionId | string, process?: Holder }} message its id's text, the session that serves and the
+ *   harness process holding it
+ * @returns {{ since: number, toAnother: boolean } | undefined} the moment of its first hand-over to that run, and whether the
+ *   run is another conversation's; undefined where it was handed to none of them
+ */
+export function handOverUnder(record, { id, session, process }) {
+  const others = runsUnder(record, process).filter(([of]) => of !== session.toString());
+  const toAnother = others.map(([, run]) => run[id]).find((handOver) => handOver?.state === 'handed');
+  if (toAnother !== undefined) return { since: toAnother.since, toAnother: true };
+  const since = handedAt(record, session, process).get(id);
+  return since === undefined ? undefined : { since, toAnother: false };
 }
 
 /** @param {WakeRecord} record @returns {string[]} the ids of every message the record holds for any run, released or not, once each */
@@ -100,8 +154,8 @@ const change = (apply) => (record, input, noLongerUnread) => apply(stillUnread(r
  * (`runAsHeldBy`): where another process holds the run, the run starts anew first.
  *
  * A wake follows the last wake its receiver knows of, so where another receiver woke the session
- * since, the wake is refused and the interval is counted from that one. A wake holding a message the
- * run holds as handed is refused as well. The second check is the promise itself, that a run is
+ * since, the wake is refused and the interval is counted from that one. A wake holding a message its
+ * receiver passes over (`handedTo`) is refused as well. The second check is the promise itself, that a run is
  * handed each message once, unless its hand-over failed. The first refuses every such wake too,
  * except where two wakes are timed at the same millisecond, since a last wake is known only by its
  * time, and the second is kept for that case.
@@ -113,57 +167,46 @@ const change = (apply) => (record, input, noLongerUnread) => apply(stillUnread(r
  * @param {Set<string>} noLongerUnread the ids, among those the record holds, of messages the board holds
  *   as no longer unread
  * @returns {WakeRecord | undefined} undefined, refusing the wake whole, where the record's last wake
- *   is not `follows` or one of `ids` is handed to the run already
+ *   is not `follows` or one of `ids` is handed already, to the run or to another conversation of its process
  * @throws {BoardRefusal} `bad-record` for a session that is not a `SessionId` or an id that is not a board id
  */
 export const withWake = change((record, { session, ids, at, follows, holder }) => {
   const run = runAsHeldBy(record, session, holder);
   if (record.last !== follows) return undefined;
-  if (ids.some((id) => run[id]?.state === 'handed')) return undefined;
+  const passedOver = handedTo(record, session, holder);
+  if (ids.some((id) => passedOver.has(id))) return undefined;
   const handed = Object.fromEntries(ids.map((id) => [id, { state: 'handed', since: run[id]?.since ?? at }]));
   const holders = holder === undefined ? record.holders : { ...record.holders, [session.toString()]: holder };
-  return frozenRecord(at, { ...record.runs, [session.toString()]: { ...run, ...handed } }, holders, record.newest);
+  return frozenRecord(at, { ...record.runs, [session.toString()]: { ...run, ...handed } }, holders, record.prompted);
 });
 
 /**
  * The record once a new run of `session` has started, handed nothing yet, which leaves nothing of the
  * session in the record; or, where the run is `keptForItsHolder` and `holder` is the process holding
- * it, the record as it was. Whenever `holder` is named, `newest` records `session` as the newest
- * conversation started under that process.
+ * it, the record as it was. Where the session was `prompted`, it becomes the last of the conversations prompted under
+ * `holder`, and those of another process go, as one process at a time serves the member; any other start leaves their order
+ * as it is, as a receiver's start says nothing of what its user prompted.
  *
  * @param {WakeRecord} record
- * @param {{ session: SessionId, holder?: Holder, keptForItsHolder?: boolean }} run `holder` is
- *   required where `keptForItsHolder`
+ * @param {{ session: SessionId, holder?: Holder, keptForItsHolder?: boolean, prompted?: boolean }} run `holder` is
+ *   required where `keptForItsHolder` or `prompted`
  * @param {Set<string>} noLongerUnread as for `withWake`
  * @returns {WakeRecord}
  * @throws {BoardRefusal} `bad-record` for a session that is not a `SessionId`, and for a run kept for
- *   its holder that names none
+ *   its holder, or prompted under it, that names none
  */
-export const withRunStarted = change((record, { session, holder, keptForItsHolder = false }) => {
+export const withRunStarted = change((record, { session, holder, keptForItsHolder = false, prompted = false }) => {
   if (keptForItsHolder && holder === undefined) throw new BoardRefusal('bad-record', 'a run kept for the harness process holding it names that process');
-  const newest = holder === undefined ? record.newest : { ...record.newest, [processKeyOf(holder)]: session.toString() };
-  if (keptForItsHolder && isRunOf(record, session, holder)) return frozenRecord(record.last, record.runs, record.holders, newest);
+  if (prompted && holder === undefined) throw new BoardRefusal('bad-record', 'a conversation prompted under a harness process names that process');
+  const order = prompted ? withLastPrompted(record, session, holder) : record.prompted;
+  if (keptForItsHolder && isRunOf(record, session, holder)) return frozenRecord(record.last, record.runs, record.holders, order);
   const { [session.toString()]: _started, ...others } = record.runs;
-  return frozenRecord(record.last, others, record.holders, newest);
+  return frozenRecord(record.last, others, record.holders, order);
 });
 
-/**
- * Whether a newer conversation has started under `holder` since `session`.
- *
- * @param {WakeRecord} record
- * @param {SessionId} session
- * @param {Holder} [holder]
- * @returns {boolean}
- */
-export function isRunSuperseded(record, session, holder) {
-  const id = requireSessionId(session).toString();
-  if (holder === undefined) return false;
-  const current = record.newest[processKeyOf(holder)];
-  return current !== undefined && current !== id;
-}
-
-function processKeyOf(holder) {
-  return `${holder.host}\u0000${holder.pid}\u0000${holder.startedAt}`;
+function withLastPrompted(record, session, holder) {
+  const before = conversationsUnder(record, holder).prompted.filter((each) => each !== session.toString());
+  return { process: harnessProcessOf(holder), conversations: [...before, session.toString()].slice(-MOST_PROMPTED) };
 }
 
 /** Whether the session's run is held by `holder`: both name the same process. */
@@ -197,7 +240,7 @@ function runAsHeldBy(record, session, process) {
 export const withHandOverReleased = change((record, { session, ids, holder }) => {
   const run = runAsHeldBy(record, session, holder);
   const released = Object.fromEntries(ids.filter((id) => run[id] !== undefined).map((id) => [id, { state: 'released', since: run[id].since }]));
-  return frozenRecord(record.last, { ...record.runs, [session.toString()]: { ...runOf(record, session), ...released } }, record.holders, record.newest);
+  return frozenRecord(record.last, { ...record.runs, [session.toString()]: { ...runOf(record, session), ...released } }, record.holders, record.prompted);
 });
 
 /** Every change of a wake record, by name: each drops the messages that are no longer unread first. */
@@ -207,8 +250,8 @@ export const WAKE_RECORD_CHANGES = Object.freeze({ withWake, withRunStarted, wit
 export function serialiseWakeRecord(record) {
   const runs = Object.fromEntries(Object.entries(record.runs).map(([session, run]) => [session, Object.fromEntries(Object.entries(run).map(([id, { state, since }]) => [id, { state, since: timeText(since) }]))]));
   const holders = Object.keys(record.holders).length === 0 ? {} : { holders: record.holders };
-  const newest = Object.keys(record.newest).length === 0 ? {} : { newest: record.newest };
-  return JSON.stringify({ ...(record.last === undefined ? {} : { last: timeText(record.last) }), runs, ...holders, ...newest });
+  const prompted = record.prompted === undefined ? {} : { prompted: record.prompted };
+  return JSON.stringify({ ...(record.last === undefined ? {} : { last: timeText(record.last) }), runs, ...holders, ...prompted });
 }
 
 /**
@@ -219,15 +262,16 @@ export function serialiseWakeRecord(record) {
  * @throws {BoardRefusal} `bad-record` for text that is not what `serialiseWakeRecord` writes
  */
 export function parseWakeRecord(text) {
-  const { last, runs, holders = {}, newest = {} } = shaped(parsedJson(text, REFUSAL), RECORD, REFUSAL);
+  const { last, runs, holders = {}, prompted } = shaped(parsedJson(text, REFUSAL), RECORD, REFUSAL);
   const lastMs = last === undefined ? undefined : msOfTime(last);
   const parsedRuns = Object.entries(runs).map(([session, run]) => [sessionKey(session), parsedRun(run)]);
   const parsedHolders = Object.entries(holders).map(([session, holder]) => [sessionKey(session), harnessProcessOf(holder)]);
-  const parsedNewest = Object.entries(newest).map(([key, session]) => {
-    if (key.length === 0) throw new BoardRefusal('bad-record', "a process key in a member's wake record must be non-empty");
-    return [key, sessionKey(session)];
-  });
-  return frozenRecord(lastMs, Object.fromEntries(parsedRuns), Object.fromEntries(parsedHolders), Object.fromEntries(parsedNewest));
+  return frozenRecord(lastMs, Object.fromEntries(parsedRuns), Object.fromEntries(parsedHolders), prompted === undefined ? undefined : parsedPrompted(prompted));
+}
+
+function parsedPrompted(prompted) {
+  const { process, conversations } = shaped(prompted, PROMPTED, REFUSAL);
+  return { process: harnessProcessOf(process), conversations: conversations.map(sessionKey) };
 }
 
 const sessionKey = (session) => holding(REFUSAL, () => SessionId.parse(session)).toString();
@@ -258,12 +302,12 @@ function runOf(record, session) {
 
 function stillUnread(record, noLongerUnread) {
   const runs = Object.entries(record.runs).map(([session, run]) => [session, Object.fromEntries(Object.entries(run).filter(([id]) => !noLongerUnread.has(id)))]);
-  return { last: record.last, runs: Object.fromEntries(runs), holders: record.holders, newest: record.newest };
+  return { last: record.last, runs: Object.fromEntries(runs), holders: record.holders, prompted: record.prompted };
 }
 
 /** A frozen record, holding no run that holds nothing, and no holder of a run it does not hold. */
-function frozenRecord(last, runs, holders, newest = {}) {
+function frozenRecord(last, runs, holders, prompted) {
   const heldRuns = Object.fromEntries(Object.entries(runs).filter(([, run]) => Object.keys(run).length > 0));
   const holdersOfHeldRuns = Object.fromEntries(Object.entries(holders).filter(([session]) => Object.hasOwn(heldRuns, session)));
-  return deepFrozen({ last, runs: heldRuns, holders: holdersOfHeldRuns, newest });
+  return deepFrozen({ last, runs: heldRuns, holders: holdersOfHeldRuns, prompted });
 }

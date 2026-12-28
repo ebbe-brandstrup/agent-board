@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { meaningOfQueued } from '../src/records.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { connect, credsAuthenticator } from '@nats-io/transport-node';
-import { jetstreamManager } from '@nats-io/jetstream';
+import { managerOf } from './support/places/nats/administrator.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { listenWaiting } from './support/places/nats/listen-waiting.mjs';
 import { natsServerPerFile } from './support/places/nats/server.mjs';
@@ -30,25 +29,10 @@ const LONGER_THAN_A_CASE_WAITS = String(10 * WATCHDOG_MS);
 /** A command's answer with the message id it names written as `<id>`, so answers about two ids compare. */
 const answerWithoutId = ({ status, value }, id) => ({ status, value: JSON.parse(JSON.stringify(value).replaceAll(id, '<id>')) });
 
-/** A connection to a board account as the account's own user with no limits, closed once the case ends. */
-async function connected(t, { url, admin }) {
-  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(admin)) });
-  t.after(() => nc.close());
-  return nc;
-}
-
-/** How many requests for subjects of `filter` naming `id` the server has passed to `connection`, by subject. */
-function requestsCounted(connection, filter, id) {
-  const counted = new Map();
-  connection.subscribe(filter, { callback: (_, message) => {
-    if (message.subject.includes(id)) counted.set(message.subject, (counted.get(message.subject) ?? 0) + 1);
-  } });
-  return counted;
-}
-
-/** A board account's JetStream, reached as the account's own user with no limits, closed once the case ends. */
-async function asAdmin(t, server) {
-  return jetstreamManager(await connected(t, server));
+/** The most often any one subject naming `id` stands among `subjects`. */
+function mostOfOneNaming(id, subjects) {
+  const times = Map.groupBy(subjects.filter((subject) => subject.includes(id)), (subject) => subject);
+  return Math.max(0, ...[...times.values()].map(({ length }) => length));
 }
 
 async function consumerNames(jsm) {
@@ -93,21 +77,17 @@ describe('the NATS adapter', () => {
     const [reader, id] = [MemberId.parse(critic), BoardId.parse(posted.value.id)];
     const port = on.port(critic, { ...timingOf(undefined, systemClock), requestWait: SHORT_REQUEST_WAIT_MS });
     assert.equal((await port.show(reader, id)).text, 'before the pause');
-    const witness = await connected(t, on.server);
-    const asked = requestsCounted(witness, '$JS.API.DIRECT.GET.>', posted.value.id);
-    await witness.flush();
+    const before = on.server.published().length;
     const resume = await on.server.pause();
     const showing = port.show(reader, id);
-    await assert.rejects(witness.request('witness', '', { timeout: SHORT_REQUEST_WAIT_MS * 4 }), /timeout/i);
+    await eventually(t.signal, () => mostOfOneNaming(posted.value.id, on.server.published().slice(before)), (times) => times >= 2, 'a request of the show is asked again while the server is paused');
     await resume();
     assert.equal((await showing).text, 'before the pause');
-    await witness.flush();
-    assert.ok(Math.max(...asked.values()) >= 2, JSON.stringify([...asked]));
   });
 
   test('a receiver waiting with nothing to hand over makes no consumer on the server while it waits', async (t) => {
     const on = await inAnAccount();
-    const admin = await asAdmin(t, on.server);
+    const admin = await managerOf(t, on.server);
     const port = on.port(critic);
     const seen = new Set(await consumerNames(admin));
     let settled = false;
@@ -154,7 +134,7 @@ describe('the NATS adapter', () => {
 
   test('a request whose outcome the board refuses to store for its limits ends the forwarder with that refusal, stays in its slot, and is recorded once the board takes outcomes again', async (t) => {
     const on = await inAnAccount();
-    const jsm = await asAdmin(t, on.server);
+    const jsm = await managerOf(t, on.server);
     const [forwarder] = on.forwarderPids();
     await jsm.jetstream().publish('board.filler', '');
     const { config, state } = await jsm.streams.info(STREAM);
@@ -175,10 +155,12 @@ describe('the NATS adapter', () => {
 
   test('a post whose connection closes once its request is written reaches the board again, answers with its id, queued where its forwarder is paused, and is delivered once', async (t) => {
     const on = await opened();
-    const jsm = await asAdmin(t, on.server);
+    const jsm = await managerOf(t, on.server);
     const resume = await on.pauseForwarders();
+    t.after(resume);
     const posting = on.run(['post', '--from', builder, '--to', critic, 'cut short']);
-    await eventually(t.signal, () => jsm.streams.getMessage(REQUESTS, { next_by_subj: SUBJECTS.requestsOf(MemberId.parse(builder)), seq: 1 }).catch(() => null), (request) => request !== null, "the post's request is written to the board");
+    t.after(() => posting.catch(() => {}));
+    await eventually(t.signal, () => jsm.streams.getMessage(REQUESTS, { next_by_subj: SUBJECTS.requestsOf(MemberId.parse(builder)), seq: 1 }), (request) => request !== null, "the post's request is written to the board");
     await on.server.restart();
     const { status, value } = await posting;
     await resume();

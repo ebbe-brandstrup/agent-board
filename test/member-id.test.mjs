@@ -98,7 +98,7 @@ test('a member id refuses a whole id longer than an id may be, though each segme
   assert.throws(() => MemberId.fromSubjectTokens(tooLong.replaceAll('/', '.')), refusedAs('bad-member'));
 });
 
-test('the longest member id is as long as an id may be, and reads back unchanged', () => {
+test('A9 the longest member id is as long as an id may be, and reads back unchanged', () => {
   const longest = longestMemberId();
   assert.equal(longest.toString().length, MAX_MEMBER_ID_LENGTH);
   assert.ok(longest.segments.every((segment) => segment.length <= MAX_SEGMENT_LENGTH));

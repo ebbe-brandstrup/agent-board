@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { NoRespondersError, RequestError, TimeoutError } from '@nats-io/nats-core';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { take } from '../src/nats/adapter.mjs';
+import { openNatsBoard, take } from '../src/nats/adapter.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { clientOver } from '../src/nats/board-client.mjs';
 import { listing } from '../src/nats/stream-views.mjs';
@@ -63,7 +63,7 @@ function listenerClient({ pulls = [], clock }) {
     clock,
     stateConsumer: async (stream, config) => {
       calls.made.push(config);
-      return true;
+      return { stated: true };
     },
     pullOne: async (stream, consumer, wait) => {
       calls.waits.push(wait);
@@ -71,9 +71,9 @@ function listenerClient({ pulls = [], clock }) {
         if (calls.pulled > MOST_ASKS) assert.fail('pulled again without end');
         calls.pulled += 1;
         clock.advance(1000);
-        return undefined;
+        return { answered: true };
       }
-      return pulls.shift();
+      return { answered: true, message: pulls.shift() };
     },
   };
   return { client, calls };
@@ -148,6 +148,8 @@ async function memberClient({ answer, closed }, clock) {
   return { client: { ...client, member: critic }, asked };
 }
 
+const refusedWith = (code) => (error) => error instanceof BoardRefusal && error.code === code;
+
 /** An answer the server never gives: the request fails once the time it waits for one has passed. */
 const neverAnswered = (clock) => async (subject, { timeout }) => {
   await clock.sleep(timeout);
@@ -168,22 +170,20 @@ test('a wait whose connection closes settles and leaves nothing sleeping on its 
   assert.equal(clock.sleeping(), 0);
 });
 
-test('a wait for a server that answers nothing ends one request wait past its timeout at most, having pulled nothing', async (t) => {
+test('a wait for a server that answers nothing ends one request wait past its timeout at most, having pulled nothing, and is refused no-board', async (t) => {
   const clock = boundedClock();
   const { client, asked } = await memberClient({ answer: neverAnswered(clock) }, clock);
   const started = clock.now();
-  assert.equal(await settles(t.signal, take(client, critic, { timeout: 3000 }, timingOf(undefined, clock)), 'the wait ends'), undefined);
+  await assert.rejects(settles(t.signal, take(client, critic, { timeout: 3000 }, timingOf(undefined, clock)), 'the wait ends'), refusedWith('no-board'));
   assert.ok(clock.now() - started <= 3000 + REQUEST_WAIT_MS, `${clock.now() - started} ms`);
   assert.ok(asked.length > 0 && asked.every(isStatement), JSON.stringify(asked));
 });
 
 test('a wait whose last look the server answers as late as it may ends at most 10.25 s past its timeout', async (t) => {
   const clock = boundedClock();
-  const late = neverAnswered(clock);
-  const { client } = await memberClient({ answer: async (subject, options) => {
-    if (!isStatement(subject)) return late(subject, options);
-    await clock.sleep(REQUEST_WAIT_MS);
-    return apiReply(LISTENER_STATED);
+  const { client } = await memberClient({ answer: async (subject, { timeout }) => {
+    await clock.sleep(timeout);
+    return isStatement(subject) ? apiReply(LISTENER_STATED) : pullEnded();
   } }, clock);
   const started = clock.now();
   assert.equal(await settles(t.signal, take(client, critic, { timeout: 100 }, timingOf(undefined, clock)), 'the wait ends'), undefined);
@@ -228,6 +228,33 @@ test('a wait whose listener the server left unstated states it again, and hears 
   assert.equal((await take(client, critic, {}, timingOf(undefined, clock))).message.text, 'hello');
 });
 
+const listenerFailedAt = () => apiReply({ type: LISTENER_STATED.type, error: { code: 500, err_code: 10012, description: 'error creating store for consumer' } });
+
+/** A listener's wait of `timeout` on a server that fails to make the listener at the statements `fails(count)` says, by how many it was asked: the text it hears or the failure it ends in, and how long it took. */
+async function waitWhereMakingFails(fails, timeout) {
+  const clock = boundedClock();
+  const post = pulledPost();
+  let statements = 0;
+  const { client } = await memberClient({ answer: (subject) => {
+    if (!isStatement(subject)) return post;
+    statements += 1;
+    return fails(statements) ? listenerFailedAt() : apiReply(LISTENER_STATED);
+  } }, clock);
+  const started = clock.now();
+  const ended = await take(client, critic, { timeout }, timingOf({ connection: 4000 }, clock)).then(({ message }) => message.text, (error) => error.message);
+  return { ended, took: clock.now() - started };
+}
+
+test('a wait whose listener the server fails to make, as while it removes the last one, states it again and hears the message waiting', async () => {
+  assert.deepEqual(await waitWhereMakingFails((count) => count <= 2), { ended: 'hello', took: 1000 });
+});
+
+test("a wait whose listener the server goes on failing to make ends with the server's failure, once that has lasted the connection lease or the wait's time is over", async () => {
+  const always = () => true;
+  const failure = 'error creating store for consumer';
+  assert.deepEqual([await waitWhereMakingFails(always), await waitWhereMakingFails(always, 1500)], [{ ended: failure, took: 4000 }, { ended: failure, took: 1500 }]);
+});
+
 test('a wait with no time looks once, giving the server a quarter of a second to hand a message over', async () => {
   const clock = boundedClock();
   const { client, calls } = listenerClient({ clock });
@@ -235,15 +262,16 @@ test('a wait with no time looks once, giving the server a quarter of a second to
   assert.deepEqual(calls.waits, [250]);
 });
 
-test('a pull ends with no message where the server gives none, where it leaves the pull unanswered in time, and where no listener is there to answer it', async () => {
+test('a pull ends with no message where the server gives none, where no listener is there to answer it, and where the server leaves it unanswered in time, which alone it says was no answer', async () => {
   const unanswered = async () => { throw new TimeoutError(); };
   const noListener = async () => { throw new RequestError("no responders: 'x'", { cause: new NoRespondersError('x') }); };
   const ended = async () => ({ headers: { code: 409, description: 'Consumer Deleted' } });
-  for (const request of [unanswered, noListener, ended]) {
+  for (const [request, answered] of [[unanswered, false], [noListener, true], [ended, true]]) {
     let asks = 0;
     const nc = connectionFailing({ request: async (subject) => { asks += 1; if (asks > 1) assert.fail('asked again'); return request(subject); } });
     const client = await clientOver(nc, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timingOf(undefined, boundedClock()));
-    assert.equal(await client.pullOne('S', 'c', 100), undefined);
+    const pulled = await client.pullOne('S', 'c', 100);
+    assert.deepEqual([pulled.answered, pulled.message], [answered, undefined]);
   }
 });
 
@@ -252,4 +280,72 @@ test('a wait for a message that stays empty ends at its timeout on the clock', a
   const { client, calls } = listenerClient({ clock });
   assert.equal(await take(client, critic, { timeout: 2500 }, timingOf(undefined, clock)), undefined);
   assert.deepEqual(calls.waits, [2500, 1500, 500]);
+});
+
+test("a wait ends at its command's deadline, where that comes before the time it was given is over", async () => {
+  const clock = boundedClock();
+  const { client, calls } = listenerClient({ clock });
+  const start = clock.now();
+  assert.equal(await take(client, critic, { timeout: 2500 }, timingOf(undefined, clock, { deadline: start + 1500 })), undefined);
+  assert.deepEqual([calls.waits, clock.now()], [[1500, 500], start + 2000]);
+});
+
+test('a listen sets out to reach the board past the deadline of its command, however long it was given, and nothing else does', async () => {
+  const clock = steppedClock();
+  const { port, close } = openNatsBoard({ server: 'nats://127.0.0.1:9' }, { BOARD_KEEPER: '/no/keeper/here' }, timingOf(undefined, clock, { deadline: clock.now() }));
+  for (const timeout of [0, 1, 1500]) await assert.rejects(port.take(critic, { timeout }), refusedWith('no-credential'), 'it asked the keeper, which is the first step to the server');
+  await assert.rejects(port.facts(critic, BoardId.fresh(systemClock)), refusedWith('no-board'));
+  await close();
+});
+
+/** How long a listen whose limit is `limit` waits to reach a server that never answers its connect, in milliseconds. */
+async function longestReach(signal, limit) {
+  const clock = steppedClock();
+  const { port, close } = openNatsBoard({ server: 'nats://127.0.0.1:9' }, {}, timingOf(undefined, clock, { deadline: clock.now() + limit }), { connect: () => new Promise(() => {}) });
+  const listening = port.take(critic, { timeout: limit }).catch((error) => error);
+  await eventually(signal, clock.sleeping, (sleeping) => sleeping > 0, 'the listen waits for the server');
+  const longest = clock.longest();
+  clock.advance(longest);
+  assert.equal((await settles(signal, listening, 'the listen ends')).code, 'no-board');
+  await close();
+  return longest;
+}
+
+test('a listen has one request wait to reach the board, or its own limit where that is longer', async (t) => {
+  const reaches = [];
+  for (const limit of [0, 1, REQUEST_WAIT_MS + 1000]) reaches.push(await longestReach(t.signal, limit));
+  assert.deepEqual(reaches, [REQUEST_WAIT_MS, REQUEST_WAIT_MS, REQUEST_WAIT_MS + 1000]);
+});
+
+/** A listener's wait of `timeout` on a server that answers the requests `isAnswered(count)` says, by how many it was asked, and how many that was. */
+async function waitAnswered(isAnswered, timeout) {
+  const clock = boundedClock();
+  const late = neverAnswered(clock);
+  let asks = 0;
+  const { client } = await memberClient({ answer: async (subject, options) => {
+    asks += 1;
+    if (!isAnswered(asks)) return late(subject, options);
+    return isStatement(subject) ? apiReply(LISTENER_STATED) : pullEnded();
+  } }, clock);
+  const ended = await take(client, critic, { timeout }, timingOf(undefined, clock)).then(() => 'none', (error) => error.code);
+  return { ended, asks };
+}
+
+test('a wait whose last look the server left unanswered is refused no-board, though it answered the looks before it', async () => {
+  const { ended, asks } = await waitAnswered((count) => count <= 2, 3000);
+  assert.equal(ended, 'no-board');
+  assert.ok(asks > 2, `${asks} asks`);
+});
+
+test('a wait whose last look the server answered ends with none, though it left the looks before it unanswered', async () => {
+  const { ended, asks } = await waitAnswered((count) => count > 2, 12_000);
+  assert.equal(ended, 'none');
+  assert.ok(asks > 2, `${asks} asks`);
+});
+
+test('a wait whose listener is stated and whose pulls are never answered is refused no-board', async () => {
+  const clock = boundedClock();
+  const late = neverAnswered(clock);
+  const { client } = await memberClient({ answer: async (subject, options) => (isStatement(subject) ? apiReply(LISTENER_STATED) : late(subject, options)) }, clock);
+  await assert.rejects(take(client, critic, { timeout: 3000 }, timingOf(undefined, clock)), refusedWith('no-board'));
 });

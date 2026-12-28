@@ -222,14 +222,16 @@ async function recordIn(place, afterListingThePlace) {
 /**
  * Makes the place, holding the empty version folder the first version lands in, where it is not
  * there or holds nothing: a staged folder is renamed into it, which a place holding anything refuses.
- * A stage swept before the rename is staged again, and a stage emptied before it leaves an empty
- * place, which is made again, each within the commit's tries.
+ * A stage swept before the rename is staged again, a folder of the place's taken away before it is
+ * made again, and a stage emptied before it leaves an empty place, which is made again, each within
+ * the commit's tries.
  */
 async function placeMade(writer, place, now, beforeMakingThePlace) {
   for (let tries = 0; ; tries += 1) {
     const held = await namesIn(place);
     if (held !== undefined && held.length > 0) return;
     if (tries === MAX_COMMIT_TRIES) break;
+    await writer.makeFolder(path.dirname(place));
     const staged = path.join(writer.staging, temporaryNameFor(path.basename(place), now()));
     await writer.makeFolder(path.join(staged, String(NO_VERSION_YET)));
     await beforeMakingThePlace();

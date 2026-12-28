@@ -58,7 +58,8 @@ import { leaseSlice } from './liveness.mjs';
  *   decision, and no message the run follows waits for an outcome the forwarder writes (`isQuietPass`).
  * - `look()`: only for a run with `idle`: whether a pass would find work, looked for without doing
  *   any: a request waiting to be taken, or a member retired whose messages the run has not returned.
- * - `renew()`, `release(failure)`: renews and removes the record, `failure` being what ended the run,
+ * - `renew()`, `release(failure)`: renews and removes the record, or whatever a `take()` that failed or was
+ *   stopped may have left of one, and does nothing where nothing was taken, `failure` being what ended the run,
  *   where a failure did and not the run's own stop, for a store that tells it to whoever waits on the
  *   board. A renewal that fails ends the run, with
  *   its error, unless the store `outlives` it; a store whose renewal finds another forwarder's
@@ -83,14 +84,20 @@ import { leaseSlice } from './liveness.mjs';
  */
 export async function runForwarding(door, { watch, idle, emit, signal, timing }) {
   if (idle !== undefined && watch === undefined) throw new BoardRefusal('bad-invocation', 'an idle length ends a forwarder between the passes it watches for, so it needs a watch interval');
+  let failure;
   try {
     await door.take();
     return await forwardWhileHeld(door, { watch, idle, emit, signal, timing });
   } catch (error) {
     if (isTheRunsAbort(error, signal)) return { stopped: door.where };
+    failure = error;
     throw error;
   } finally {
-    await door.close();
+    try {
+      await door.release(failure);
+    } finally {
+      await door.close();
+    }
   }
 }
 
@@ -99,30 +106,22 @@ async function forwardWhileHeld(door, { watch, idle, emit, signal, timing }) {
   const said = { faults: [], unreached: undefined };
   const { clock } = timing;
   let busyAt = clock.now();
-  let failure;
-  try {
-    await door.open(renewal.progressed);
-    emit({ forwarding: door.where });
-    for (;;) {
-      const { faults, unreached, stopped, quiet, ...line } = await passOutlived(door, { watch, renewal, signal });
-      if (unreached === undefined && !stopped) await renewal.progressed();
-      if (watch !== undefined) sayReachWhereChanged(said, unreached ?? renewal.unreached(), { where: door.where, emit });
-      sayFaultsWhereChanged(said, faults, emit);
-      if (watch === undefined) return stopped ? { stopped: door.where } : line;
-      if (idle === undefined && didSomething(line)) emit(line);
-      if (stopped) return { stopped: door.where };
-      if (quiet !== true) busyAt = clock.now();
-      if (idle !== undefined && clock.now() - busyAt >= idle) {
-        if (!(await carriedOnAfterLastLook(door))) return { stopped: door.where };
-        busyAt = clock.now();
-      }
-      if (!(await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: unreached === undefined }))) return { stopped: door.where };
+  await door.open(renewal.progressed);
+  emit({ forwarding: door.where });
+  for (;;) {
+    const { faults, unreached, stopped, quiet, ...line } = await passOutlived(door, { watch, renewal, signal });
+    if (unreached === undefined && !stopped) await renewal.progressed();
+    if (watch !== undefined) sayReachWhereChanged(said, unreached ?? renewal.unreached(), { where: door.where, emit });
+    sayFaultsWhereChanged(said, faults, emit);
+    if (watch === undefined) return stopped ? { stopped: door.where } : line;
+    if (idle === undefined && didSomething(line)) emit(line);
+    if (stopped) return { stopped: door.where };
+    if (quiet !== true) busyAt = clock.now();
+    if (idle !== undefined && clock.now() - busyAt >= idle) {
+      if (!(await carriedOnAfterLastLook(door))) return { stopped: door.where };
+      busyAt = clock.now();
     }
-  } catch (error) {
-    if (!isTheRunsAbort(error, signal)) failure = error;
-    throw error;
-  } finally {
-    await door.release(failure);
+    if (!(await waitBetweenPasses(watch, { signal, clock: timing.clock, renewal, renewing: unreached === undefined }))) return { stopped: door.where };
   }
 }
 

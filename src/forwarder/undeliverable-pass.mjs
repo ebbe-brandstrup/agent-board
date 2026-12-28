@@ -1,4 +1,4 @@
-import { isDefined } from '../grants.mjs';
+import { areReadWhole, isDefined } from '../grants.mjs';
 import { harnessLives } from '../harness-process.mjs';
 import { outcomeOf } from '../outcomes.mjs';
 import { BoardRefusal } from '../refusal.mjs';
@@ -100,15 +100,17 @@ export function awaitedMessages({ posted: toldOf, isPartWay }) {
  *
  * What it observes of a recipient: its record, read as none where it cannot be read; whether the
  * record's harness process lives, as `here` sees it; its wake record, or why that cannot be read; and
- * whether the grants define it. A member's record or a wake record that cannot be read is said to
+ * whether the grants define it, or one of their tables that could not be read may (`areReadWhole`). A member's record or a wake record that cannot be read is said to
  * `sayFault` and decided as the core decides it, so none holds up the decision for another message.
  *
  * @param {UndeliverableStore} store
  * @param {ReturnType<typeof awaitedMessages>} awaited the messages the run follows
  * @param {object} pass
- * @param {import('../grants.mjs').Grants} pass.grants
+ * @param {() => Promise<import('../grants.mjs').Grants>} pass.grantsNow reads the grants tables, asked only once
+ *   messages are found due, so a message posted since the tables came to define its recipient is never
+ *   judged by tables that do not define it
  * @param {import('../timing.mjs').Timing} pass.timing its clock gives the pass's time and
- *   `leases.undeliverable` the bound
+ *   `leases.undeliverable` the bound, with `leases.turn`
  * @param {import('../harness-process.mjs').Host} pass.here
  * @param {import('./faults-said.mjs').SayFault} pass.sayFault
  * @param {() => Promise<void>} pass.progressed called after each message and each recipient the pass
@@ -117,11 +119,13 @@ export function awaitedMessages({ posted: toldOf, isPartWay }) {
  * @returns {Promise<number>} how many facts it wrote
  * @throws what the store raised, and what `progressed` throws
  */
-export async function undeliverableDecided(store, awaited, { grants, timing, here, sayFault, progressed }) {
-  const [now, bound] = [timing.clock.now(), timing.leases.undeliverable];
+export async function undeliverableDecided(store, awaited, { grantsNow, timing, here, sayFault, progressed }) {
+  const { undeliverable: bound, turn: turnLease } = timing.leases;
+  const now = timing.clock.now();
   const messages = await awaited.due(store, { now, bound, sayFault, progressed });
-  const observed = await observedRecipients(store, messages, { grants, here, sayFault, progressed });
-  const facts = undeliverableFacts({ messages, observedOf: (member) => observed.get(member.toString()), now, bound });
+  if (messages.length === 0) return 0;
+  const observed = await observedRecipients(store, messages, { grants: await grantsNow(), here, sayFault, progressed });
+  const facts = undeliverableFacts({ messages, observedOf: (member) => observed.get(member.toString()), now, bound, turnLease });
   const byId = new Map(messages.map((message) => [followedKey(message), message]));
   const decided = facts.map((fact) => ({ fact, message: byId.get(followedKey({ id: fact.about })) }));
   const written = await store.append(decided, progressed);
@@ -137,7 +141,7 @@ async function observedRecipients(store, messages, { grants, here, sayFault, pro
     const memberRecord = said(await store.memberRecordOf(to), `the record of ${to}`, sayFault);
     const wakes = said(await store.wakeRecordOf(to), `the wake record of ${to}`, sayFault);
     const record = 'record' in memberRecord ? memberRecord.record : undefined;
-    observed.set(to.toString(), { record, harnessLives: await harnessLives(record?.harness, here), wakes, granted: isDefined(grants, to) });
+    observed.set(to.toString(), { record, harnessLives: await harnessLives(record?.harness, here), wakes, granted: isDefined(grants, to) || !areReadWhole(grants) });
     await progressed();
   }
   return observed;

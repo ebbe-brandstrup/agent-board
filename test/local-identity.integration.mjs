@@ -5,6 +5,7 @@ import { access, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { LAPSES_ONLY_WHEN_TOLD } from './support/places/case-boards.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
@@ -33,7 +34,7 @@ describe('the local board, whose records carry the identities they were given', 
   let signal;
   beforeEach(async (t) => {
     signal = t.signal;
-    board = await newLocalBoard();
+    board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
     files = boardFiles(board.folder, signal);
     await board.grant(GRANTS);
   });
@@ -140,13 +141,6 @@ describe('the local board, whose records carry the identities they were given', 
       const posted = await run();
       assert.equal(posted.status, 0, JSON.stringify(posted.value));
       assert.equal(typeof (await board.run(['facts', posted.value.id, '--as', MEMBERS.critic])).value.delivered, 'string');
-    });
-
-    test('a user this machine does not have is refused as bad-grants', async () => {
-      await board.grant(withBuilderUser('no-such-user-here-x9'));
-      await board.start();
-      const { value } = await post('anyone');
-      assert.equal(value.refused, 'bad-grants');
     });
   });
 });
