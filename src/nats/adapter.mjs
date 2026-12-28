@@ -292,8 +292,8 @@ async function changeTurn(client, member, change) {
   return client.turns.change(change);
 }
 
-async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
-  await client.wakes.change((record, noLongerUnread) => withRunStarted(record, { session, holder, keptForItsHolder }, noLongerUnread));
+async function startRun(client, member, session, { holder, keptForItsHolder, newestOfItsProcess } = {}) {
+  await client.wakes.change((record, noLongerUnread) => withRunStarted(record, { session, holder, keptForItsHolder, newestOfItsProcess }, noLongerUnread));
 }
 
 async function runSuperseded(client, member, session, holder) {

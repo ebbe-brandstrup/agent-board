@@ -395,3 +395,10 @@ test('A17c a receiver whose run is kept for its harness process ends as supersed
   await walked({ harness: HARNESS_ROWS.claude, timeout: 1000 }, { unread: [], superseded: () => true }, noHolderAsks);
   assert.equal(noHolderAsks.some(({ ask }) => ask === ASKS.superseded), false);
 });
+
+test('a receiver started in a conversation another of its process has superseded arms nothing, so it takes no receiver from the newest one', async () => {
+  const asks = [];
+  const outcome = await walked({ harness: HARNESS_ROWS.agy, runStart: { keptForItsHolder: true } }, { harnessProcess: () => HARNESS, superseded: () => true }, asks);
+  assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'superseded' });
+  assert.deepEqual(asks.filter(({ ask }) => [ASKS.record, ASKS.startRun, ASKS.next, ASKS.serving].includes(ask)), []);
+});

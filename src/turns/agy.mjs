@@ -1,11 +1,10 @@
+import { BY_A_HOOK } from '../agy/turn-starts.mjs';
 import { turnLog } from './turn-log.mjs';
 
 /** What a person typed, as agy keeps it: its text between two tags, what agy adds for its model after them. */
 const TYPED = /^<USER_REQUEST>\n([\s\S]*)\n<\/USER_REQUEST>/;
 /** How agy tells its model that a hook refused the end of its turn, which goes on. */
 const REFUSED_END = 'Stop hook blocked termination:';
-/** The source agy gives a step a hook added. */
-const BY_A_HOOK = 'SYSTEM_SDK';
 /** The commands agy keeps as typed prompts though its model is not asked about them. */
 const AGY_COMMANDS = new Set(['/compact']);
 

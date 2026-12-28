@@ -208,7 +208,7 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.deepEqual([await nextId(port, { holder: another, timeout: NONE_WITHIN_MS }), await port.unreadCount(critic, session, another), await port.unreadCount(critic, session, holder)], [one.id.toString(), 1, 0]);
       await port.startRun(critic, session, { holder: another, keptForItsHolder: true });
       assert.equal(await nextId(port), one.id);
-      await port.startRun(critic, otherSession, { holder, keptForItsHolder: true });
+      await port.startRun(critic, otherSession, { holder, keptForItsHolder: true, newestOfItsProcess: true });
       assert.deepEqual([await port.runSuperseded(critic, session, holder), await port.runSuperseded(critic, otherSession, holder)], [true, false]);
     });
 

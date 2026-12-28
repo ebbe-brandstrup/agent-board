@@ -6998,9 +6998,10 @@ var withWake = change((record, { session, ids, at, follows, holder }) => {
   const holders = holder === void 0 ? record.holders : { ...record.holders, [session.toString()]: holder };
   return frozenRecord(at, { ...record.runs, [session.toString()]: { ...run2, ...handed } }, holders, record.newest);
 });
-var withRunStarted = change((record, { session, holder, keptForItsHolder = false }) => {
+var withRunStarted = change((record, { session, holder, keptForItsHolder = false, newestOfItsProcess = false }) => {
   if (keptForItsHolder && holder === void 0) throw new BoardRefusal("bad-record", "a run kept for the harness process holding it names that process");
-  const newest = holder === void 0 ? record.newest : { ...record.newest, [processKeyOf(holder)]: session.toString() };
+  if (newestOfItsProcess && holder === void 0) throw new BoardRefusal("bad-record", "the newest conversation of a harness process names that process");
+  const newest = !newestOfItsProcess ? record.newest : { ...record.newest, [processKeyOf(holder)]: session.toString() };
   if (keptForItsHolder && isRunOf(record, session, holder)) return frozenRecord(record.last, record.runs, record.holders, newest);
   const { [session.toString()]: _started, ...others } = record.runs;
   return frozenRecord(record.last, others, record.holders, newest);
@@ -7870,8 +7871,8 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
     inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
     nextUnread: (member, { session, holder, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout2, new Set(except.map(String)), waiting),
-    startRun: async (member, session, { holder, keptForItsHolder } = {}) => {
-      await changeWakeRecord(folder, member, (record, read2) => withRunStarted(record, { session, holder, keptForItsHolder }, read2), timing);
+    startRun: async (member, session, { holder, keptForItsHolder, newestOfItsProcess } = {}) => {
+      await changeWakeRecord(folder, member, (record, read2) => withRunStarted(record, { session, holder, keptForItsHolder, newestOfItsProcess }, read2), timing);
     },
     runSuperseded: async (member, session, holder) => isRunSuperseded((await readWakeRecord(await ownFoldersOf(folder, member))).record, requireSessionId(session), holder),
     commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read2) => withWake(record, { session, ids, at, follows, holder }, read2), timing),
@@ -22579,8 +22580,8 @@ async function turn(client) {
 async function changeTurn(client, member, change2) {
   return client.turns.change(change2);
 }
-async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
-  await client.wakes.change((record, noLongerUnread) => withRunStarted(record, { session, holder, keptForItsHolder }, noLongerUnread));
+async function startRun(client, member, session, { holder, keptForItsHolder, newestOfItsProcess } = {}) {
+  await client.wakes.change((record, noLongerUnread) => withRunStarted(record, { session, holder, keptForItsHolder, newestOfItsProcess }, noLongerUnread));
 }
 async function runSuperseded(client, member, session, holder) {
   return isRunSuperseded((await client.wakes.read()).record, requireSessionId(session), holder);
@@ -23570,6 +23571,7 @@ ${asks.map(({ thread: thread2, line }) => `- ${thread2} ${JSON.stringify(line)}`
 }
 
 // src/agy/turn-starts.mjs
+var BY_A_HOOK = "SYSTEM_SDK";
 function turnStartsFile({ artifactDirectoryPath }) {
   return `${artifactDirectoryPath}/scratch/agent-board-turn-starts.json`;
 }
@@ -23608,7 +23610,6 @@ function turnLog() {
 // src/turns/agy.mjs
 var TYPED = /^<USER_REQUEST>\n([\s\S]*)\n<\/USER_REQUEST>/;
 var REFUSED_END = "Stop hook blocked termination:";
-var BY_A_HOOK = "SYSTEM_SDK";
 var AGY_COMMANDS = /* @__PURE__ */ new Set(["/compact"]);
 var MEANS = {
   USER_INPUT: ({ content }) => {
@@ -24401,6 +24402,7 @@ function* receiverWalk({ member, harness, session, runStart, atTurnEnd = false, 
   if (timeout2 <= 0) return { ...outcome2, ended: "timeout" };
   const harnessProcess = yield { ask: ASKS3.harnessProcess };
   if (runStart?.keptForItsHolder && harnessProcess === void 0) return { ...outcome2, ended: "harness-process-unknown" };
+  if (runStart?.keptForItsHolder && (yield { ask: ASKS3.superseded, session, holder: harnessProcess })) return { ...outcome2, ended: "superseded" };
   const arming = yield* armedWaiter({ session, receiver, presence, harness: harnessProcess, atTurnEnd });
   if (arming === void 0) return { ...outcome2, ended: "not-needed" };
   const { waiter, renewalDue } = arming;

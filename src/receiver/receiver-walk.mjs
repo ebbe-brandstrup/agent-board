@@ -74,7 +74,8 @@ const keptReadsUntil = (until) => ({ ask: ASKS.keptReads, until });
  * given no time left (a `timeout` of 0 or less), which ends it at its timeout, or its row keeps its
  * run for its harness process and that process cannot be read, since a wake of such a run must name
  * the process holding it; where the process is gone nobody is there to wake, and the messages go to
- * the next run. It ends,
+ * the next run. Nor does it arm where such a row's process holds a newer conversation than its session's, whose receiver
+ * it would retire. It ends,
  * handing nothing more over, once a newer receiver is armed for the member or none is, once its
  * session has ended, once it is asked to stop, at its timeout or at its row's longest wait; it
  * checks each before every look and again before committing a wake. A row that hands over by
@@ -107,8 +108,8 @@ const keptReadsUntil = (until) => ({ ask: ASKS.keptReads, until });
  * - `{ ask: ASKS.record, event }`: anything, once `event` (`member-events.mjs`) is recorded on the member's record.
  * - `{ ask: ASKS.startRun, session, holder, keptForItsHolder }`: nothing, once a run of `session` is
  *   started, or kept where `keptForItsHolder` and the harness process `holder` holds it.
- * - `{ ask: ASKS.superseded, session, holder }`: whether a newer conversation has started under
- *   `holder` since `session`; asked only where `holder` is defined.
+ * - `{ ask: ASKS.superseded, session, holder }`: whether another conversation than `session` is the newest of `holder`;
+ *   asked only where the run is kept for `holder`.
  * - `{ ask: ASKS.lastWake }`: the time of the member's last wake, undefined where it was never woken.
  * - `{ ask: ASKS.wait, ms }`: nothing, once `ms` milliseconds have passed.
  * - `{ ask: ASKS.keptReads, until }`: anything, once the member's kept reads were asked for, whatever came of it,
@@ -162,6 +163,7 @@ export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = 
   if (timeout <= 0) return { ...outcome, ended: 'timeout' };
   const harnessProcess = yield { ask: ASKS.harnessProcess };
   if (runStart?.keptForItsHolder && harnessProcess === undefined) return { ...outcome, ended: 'harness-process-unknown' };
+  if (runStart?.keptForItsHolder && (yield { ask: ASKS.superseded, session, holder: harnessProcess })) return { ...outcome, ended: 'superseded' };
   const arming = yield* armedWaiter({ session, receiver, presence, harness: harnessProcess, atTurnEnd });
   if (arming === undefined) return { ...outcome, ended: 'not-needed' };
   const { waiter, renewalDue } = arming;

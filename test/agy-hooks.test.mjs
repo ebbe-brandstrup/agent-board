@@ -51,7 +51,7 @@ const asRecorded = (arg) => (arg?.constructor === Object ? JSON.stringify(arg) :
  * thenable, as a port is not, so awaiting it gives the board itself. `markRead` answers each ask of
  * a read, where `refusal` does not refuse every call.
  */
-function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, harnessProcess = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false, markRead = () => ({ recorded: true }), members = [] } = {}) {
+function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, harnessProcess = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false, markRead = () => ({ recorded: true }), members = [], superseded = false } = {}) {
   const calls = [];
   const startedApart = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
@@ -59,6 +59,7 @@ function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_
     ownPresence: () => ({ present, ...(present ? { session: presentFor, harness: presentIn } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
     markRead,
     members: () => members,
+    runSuperseded: () => superseded,
     changeTurn: (_member, change) => change(EMPTY_TURN_RECORD),
   };
   const operation = (name) => async (...args) => {
@@ -356,6 +357,7 @@ function boardWithAHeldArming() {
   let held;
   const port = {
     ...ops,
+    runSuperseded: async () => false,
     recordBaseline: async (member, event) => {
       const written = await ops.recordBaseline(member, event);
       const holding = held;
@@ -396,7 +398,7 @@ test("a Stop records the turn's end, then reads the member's presence and its ar
   const reaches = reaching({ files: { '/transcript': typed(1) } });
   await decisionOf(reaches);
   const turnEnded = JSON.stringify({ kind: 'turn-ended', session: CONVERSATION, at: MADE, turnLease: TURN_LEASE, harness: AGY_PROCESS });
-  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', critic.toString(), turnEnded], ['open'], ['ownPresence', critic.toString()]]);
+  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', critic.toString(), turnEnded], ['open'], ['ownPresence', critic.toString()], ['runSuperseded', critic.toString(), CONVERSATION, JSON.stringify(AGY_PROCESS)]]);
 });
 
 test('a model call whose transcript cannot be read still records its turn, and reports why it read nothing', async () => {
@@ -414,7 +416,7 @@ test('A11 session-start, first pre-invocation, and stop emit brief once per run 
   const started = await run('session-start', EVENTS['session-start'], fresh);
   assert.deepEqual([JSON.parse(started.stdout), started.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
   assert.equal(JSON.parse(fresh.files['/artifacts/scratch/agent-board-send-back.json']).startTold?.trigger, 'session-start');
-  assert.ok(fresh.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true })));
+  assert.ok(fresh.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true, newestOfItsProcess: true })));
 
   // Already present and already told for this run -> {}
   const alreadyPresent = reaching({ present: true, files: fresh.files });
@@ -489,7 +491,7 @@ test('A14 a new conversation id in the same process is told again with brief and
   const nextEvent = eventOf('SessionStart', { conversationId: nextConversation, rootConversationId: nextConversation });
   const second = await run('session-start', nextEvent, nextReaches);
   assert.deepEqual([JSON.parse(second.stdout), second.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
-  assert.ok(nextReaches.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === nextConversation && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true })));
+  assert.ok(nextReaches.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === nextConversation && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true, newestOfItsProcess: true })));
 });
 
 test('A14b the same conversation id under a new process is told again even when the told-record from the previous process exists in the conversation folder', async () => {
@@ -498,9 +500,36 @@ test('A14b the same conversation id under a new process is told again even when 
   const first = await run('pre-invocation', EVENTS['pre-invocation'], firstRun);
   assert.deepEqual(JSON.parse(first.stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
 
-  // Same conversation, same folder (with told-record from AGY_PROCESS), new process AGY_PROCESS_2
+  // Same conversation, same folder (with told-record from AGY_PROCESS), taken up by a prompt in a new process AGY_PROCESS_2
+  sharedFiles['/transcript'] = typed(2);
   const secondRun = reaching({ present: false, harnessProcess: AGY_PROCESS_2, files: sharedFiles });
   const second = await run('pre-invocation', EVENTS['pre-invocation'], secondRun);
   assert.deepEqual([JSON.parse(second.stdout), second.stderr], [injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`), '']);
-  assert.ok(secondRun.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS_2, keptForItsHolder: true })));
+  assert.ok(secondRun.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS_2, keptForItsHolder: true, newestOfItsProcess: true })));
+});
+
+/** A conversation whose one typed prompt was answered in a turn that began at its first step, as its hooks leave it, `more` steps after it. */
+const answeredOnce = (...more) => ({
+  '/transcript': `${[{ type: 'USER_INPUT', content: 'prompt' }, { type: 'PLANNER_RESPONSE', content: 'done' }, ...more].map((step, index) => JSON.stringify({ step_index: index, ...step })).join('\n')}\n`,
+  '/artifacts/scratch/agent-board-turn-starts.json': '[0]',
+});
+
+test("A25 a turn a background command's end began in a conversation another of its process has superseded claims nothing for it and asks for no receiver, at its first model call and at its end", async () => {
+  const reaches = reaching({ present: true, presentFor: 'conversation-2', superseded: true, files: answeredOnce() });
+  const before = structuredClone(reaches.files);
+  for (const name of ['pre-invocation', 'stop']) assert.deepEqual(await run(name, EVENTS[name], reaches), { stdout: '{}', stderr: '' }, name);
+  assert.deepEqual(reaches.calls.filter(([call]) => call === 'startRun'), []);
+  assert.equal(reaches.files['/artifacts/scratch/agent-board-send-back.json'], before['/artifacts/scratch/agent-board-send-back.json']);
+});
+
+test("A25 a turn a background command's end began in the newest conversation of its process, as where its receiver was retired, asks for a receiver", async () => {
+  const { stdout } = await run('pre-invocation', EVENTS['pre-invocation'], reaching({ present: false, files: answeredOnce() }));
+  assert.deepEqual(JSON.parse(stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
+});
+
+test('A25 a conversation its user goes back to and types into becomes the newest of its process again, and asks for its receiver', async () => {
+  const reaches = reaching({ present: true, presentFor: 'conversation-2', superseded: true, files: answeredOnce({ type: 'USER_INPUT', content: 'back again' }) });
+  const { stdout } = await run('pre-invocation', EVENTS['pre-invocation'], reaches);
+  assert.deepEqual(JSON.parse(stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
+  assert.deepEqual(reaches.calls.filter(([call]) => call === 'startRun'), [['startRun', critic.toString(), CONVERSATION, JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true, newestOfItsProcess: true })]]);
 });

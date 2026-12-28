@@ -34,7 +34,7 @@ test("a member's record, armed and in a turn or ended, holds the fields the boar
 });
 
 test("a member's wake record, with a run its harness process holds, holds the fields the board's form says, and is read back from the text of that form", () => {
-  const started = withRunStarted(EMPTY_WAKE_RECORD, { session, holder: HARNESS, keptForItsHolder: true }, new Set());
+  const started = withRunStarted(EMPTY_WAKE_RECORD, { session, holder: HARNESS, keptForItsHolder: true, newestOfItsProcess: true }, new Set());
   const record = withWake(started, { session, ids: [POST_ID], at: at(3), holder: HARNESS }, new Set());
   assert.deepEqual({ form: BOARD_FORM, wakeRecord: fieldsOf(serialiseWakeRecord(record)) }, { form: HELD.form, wakeRecord: fieldsOf(HELD.wakeRecord) }, CHANGE_THE_FORM);
   assert.deepEqual(parseWakeRecord(HELD.wakeRecord), record, CHANGE_THE_FORM);

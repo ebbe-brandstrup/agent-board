@@ -76,13 +76,14 @@ import { requireWithinLimit } from './text-limit.mjs';
  * - `unreadCount(member, session, holder?)` resolves to how many messages `nextUnread` would give the
  *   current run of `session`, as `holder` holds it, now, one after another: those to the member that are
  *   unread and were not handed to the run.
- * - `startRun(member, session, { holder, keptForItsHolder })` resolves once a new run of the member's
+ * - `startRun(member, session, { holder, keptForItsHolder, newestOfItsProcess })` resolves once a new run of the member's
  *   `session` has started: the run was handed nothing, so `nextUnread` for it gives again each
  *   message that is unread. Where `keptForItsHolder` and the run is held by the
- *   harness process `holder` already, the run goes on as it was. What other sessions' runs were
+ *   harness process `holder` already, the run goes on as it was. Where `newestOfItsProcess`, `session` is from
+ *   then on the newest conversation of `holder`, which supersedes every other. What other sessions' runs were
  *   handed is left as it is.
- * - `runSuperseded(member, session, holder)` resolves to whether a newer conversation has started
- *   under the harness process `holder` since `session` (`isRunSuperseded`), or `false` where
+ * - `runSuperseded(member, session, holder)` resolves to whether another conversation is the newest
+ *   of the harness process `holder` (`isRunSuperseded`), and to `false` where none is said to be, or
  *   `holder` is undefined.
  * - `commitWake(member, { session, ids, at, follows, holder })` commits one wake of the member's session
  *   whole: the messages `ids` are handed to the current run of `session`, and `at`, milliseconds

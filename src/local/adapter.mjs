@@ -118,8 +118,8 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
     inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
     nextUnread: (member, { session, holder, timeout, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout, new Set(except.map(String)), waiting),
-    startRun: async (member, session, { holder, keptForItsHolder } = {}) => {
-      await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session, holder, keptForItsHolder }, read), timing);
+    startRun: async (member, session, { holder, keptForItsHolder, newestOfItsProcess } = {}) => {
+      await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session, holder, keptForItsHolder, newestOfItsProcess }, read), timing);
     },
     runSuperseded: async (member, session, holder) => isRunSuperseded((await readWakeRecord(await ownFoldersOf(folder, member))).record, requireSessionId(session), holder),
     commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session, ids, at, follows, holder }, read), timing),

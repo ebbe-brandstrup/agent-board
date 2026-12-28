@@ -48,7 +48,7 @@ const REFUSAL = { code: 'bad-record', what: "a member's wake record" };
  * @typedef {{ last: number | undefined, runs: Readonly<Record<string, Readonly<Record<string, HandOver>>>>, holders: Readonly<Record<string, Holder>>, newest: Readonly<Record<string, string>> }} WakeRecord
  *   `last` in milliseconds since the epoch; `runs` maps a session id to its run's hand-overs by
  *   message id; `holders` maps a session id whose run holds something to the process holding that run, where its wake named one;
- *   `newest` maps a process key to the newest session id started under that process
+ *   `newest` maps a process key to the newest session id said to be started under that process
  */
 
 /** @type {WakeRecord} the record of a member never woken */
@@ -128,27 +128,29 @@ export const withWake = change((record, { session, ids, at, follows, holder }) =
 /**
  * The record once a new run of `session` has started, handed nothing yet, which leaves nothing of the
  * session in the record; or, where the run is `keptForItsHolder` and `holder` is the process holding
- * it, the record as it was. Whenever `holder` is named, `newest` records `session` as the newest
- * conversation started under that process.
+ * it, the record as it was. Where it is the `newestOfItsProcess`, `newest` records `session` as the newest
+ * conversation of the process `holder`, the one its user is in; any other start leaves `newest` as it is, as a receiver's
+ * start says nothing of which conversation that is.
  *
  * @param {WakeRecord} record
- * @param {{ session: SessionId, holder?: Holder, keptForItsHolder?: boolean }} run `holder` is
- *   required where `keptForItsHolder`
+ * @param {{ session: SessionId, holder?: Holder, keptForItsHolder?: boolean, newestOfItsProcess?: boolean }} run `holder` is
+ *   required where `keptForItsHolder` or `newestOfItsProcess`
  * @param {Set<string>} noLongerUnread as for `withWake`
  * @returns {WakeRecord}
  * @throws {BoardRefusal} `bad-record` for a session that is not a `SessionId`, and for a run kept for
- *   its holder that names none
+ *   its holder, or the newest of it, that names none
  */
-export const withRunStarted = change((record, { session, holder, keptForItsHolder = false }) => {
+export const withRunStarted = change((record, { session, holder, keptForItsHolder = false, newestOfItsProcess = false }) => {
   if (keptForItsHolder && holder === undefined) throw new BoardRefusal('bad-record', 'a run kept for the harness process holding it names that process');
-  const newest = holder === undefined ? record.newest : { ...record.newest, [processKeyOf(holder)]: session.toString() };
+  if (newestOfItsProcess && holder === undefined) throw new BoardRefusal('bad-record', 'the newest conversation of a harness process names that process');
+  const newest = !newestOfItsProcess ? record.newest : { ...record.newest, [processKeyOf(holder)]: session.toString() };
   if (keptForItsHolder && isRunOf(record, session, holder)) return frozenRecord(record.last, record.runs, record.holders, newest);
   const { [session.toString()]: _started, ...others } = record.runs;
   return frozenRecord(record.last, others, record.holders, newest);
 });
 
 /**
- * Whether a newer conversation has started under `holder` since `session`.
+ * Whether another conversation than `session` is the newest of the process `holder`; false where none is said to be.
  *
  * @param {WakeRecord} record
  * @param {SessionId} session

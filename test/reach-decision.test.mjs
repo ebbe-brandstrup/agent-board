@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { reachDecision } from '../src/agy/reach-decision.mjs';
+import { becomesNewest, reachDecision } from '../src/agy/reach-decision.mjs';
 
 const THIS_PROCESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
 const ANOTHER_PROCESS = Object.freeze({ ...THIS_PROCESS, pid: 4343 });
@@ -25,10 +25,11 @@ test('A8 reachDecision on first-model-call returns start on resume when absent a
   assert.equal(reachDecision({ presence: presentFor('conversation-a', ANOTHER_PROCESS), here, trigger: 'first-model-call', now: at('r1', 1, 'run-2'), last: undefined }), 'nothing', 'present for another process');
 });
 
-test('A8 reachDecision on turn-end does not repeat a telling already made at session-start or first-model-call for the same run, armed receiver and prompt count', () => {
+test('A8 reachDecision on turn-end tells the agent where the turn left its conversation without a receiver, and once for the same run, armed receiver and prompt count', () => {
   assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at(null, 1, 'run-1'), last: undefined }), 'start');
   assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at(null, 1, 'run-1'), last: at(null, 1, 'run-1') }), 'nothing');
   assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at('r1', 1, 'run-1'), last: at('r1', 1, 'run-1') }), 'nothing');
+  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at('r1', 1, 'run-1'), last: at(null, 1, 'run-1') }), 'start', 'the receiver it was told to start has armed and ended');
   assert.equal(reachDecision({ presence: presentFor('conversation-b'), here, trigger: 'turn-end', now: at('r2', 1, 'run-1'), last: undefined }), 'nothing');
 });
 
@@ -39,6 +40,23 @@ test('A8 reachDecision returns start again when runKey changes, a new receiver w
     assert.equal(reachDecision({ presence: ABSENT, here, trigger, now: at('r1', 2, 'run-1'), last: at('r1', 1, 'run-1') }), 'start', `${trigger}: higher prompt count`);
     assert.equal(reachDecision({ presence: ABSENT, here, trigger, now: at('r1', 1, 'run-1'), last: at('r1', 2, 'run-1') }), 'nothing', `${trigger}: prompts not higher`);
   }
+});
+
+test('A25 a conversation another of its process has superseded is told to start no receiver at any trigger, whoever its member is present for and whatever changed since it was last told', () => {
+  for (const trigger of ['session-start', 'first-model-call', 'turn-end']) {
+    for (const presence of [ABSENT, presentFor('conversation-a')]) {
+      const asked = { presence, here, trigger, now: at('r2', 2, 'run-1') };
+      for (const last of [undefined, at('r1', 1, 'run-1')]) {
+        assert.equal(reachDecision({ ...asked, last, superseded: true }), 'nothing', `${trigger}, superseded, ${JSON.stringify({ presence, last })}`);
+        assert.equal(reachDecision({ ...asked, last, superseded: false }), 'start', `${trigger}, the newest, ${JSON.stringify({ presence, last })}`);
+      }
+    }
+  }
+});
+
+test('A25 a conversation becomes the newest of its process as it starts and as its user types into it, and not by a turn that a background command\'s end began or by the end of any turn', () => {
+  const becoming = (trigger) => [true, false].map((begunByAPrompt) => becomesNewest({ trigger, begunByAPrompt }));
+  assert.deepEqual([becoming('session-start'), becoming('first-model-call'), becoming('turn-end')], [[true, true], [true, false], [false, false]]);
 });
 
 test('A8 reachDecision refuses an unknown trigger as a bad invocation', () => {

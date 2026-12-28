@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { agyTurns } from '../src/turns/agy.mjs';
-import { withTurnBegun } from '../src/agy/turn-starts.mjs';
+import { begunByAPrompt, withTurnBegun } from '../src/agy/turn-starts.mjs';
 import { MAX_KEPT } from '../src/turn-record.mjs';
 import { recordingOf } from './support/values/harness-events.mjs';
 
@@ -66,4 +66,27 @@ test("a turn begins with what was typed since the last one began, and with the s
   assert.deepEqual(withTurnBegun([0], [asked(0, 'one that failed')]), [0, 1]);
   assert.deepEqual(withTurnBegun([0], [asked(0, 'one that failed'), asked(2, 'two')]), [0, 2]);
   assert.equal(withTurnBegun(Array.from({ length: MAX_KEPT }, (_, index) => index), [answered(MAX_KEPT, 'a')]).length, MAX_KEPT);
+});
+
+test("A25 a turn is begun by a prompt where one was typed since the last turn began and nothing but a hook's words follows it, and by none where a background command's end began it, after an answer, a compaction or a turn its user aborted", () => {
+  const byAHook = { ...told(1, 'your member brief'), source: 'SYSTEM_SDK' };
+  const compacted = [asked(2, '/compact'), step(3, 'CHECKPOINT', 'summarised')];
+  const begun = {
+    'the first prompt': [[], [asked(0, 'one')]],
+    "the first prompt, with a hook's words after it": [[], [asked(0, 'one'), byAHook]],
+    'a prompt after an answer': [[0], [asked(0, 'one'), answered(1, 'done'), asked(2, 'two')]],
+    'a prompt after an aborted one': [[0], [asked(0, 'one'), asked(1, 'two')]],
+  };
+  const notBegun = {
+    'an answered turn': [[0], [asked(0, 'one'), answered(1, 'done')]],
+    'an aborted prompt': [[0], [asked(0, 'one')]],
+    'a compaction': [[0], [asked(0, 'one'), answered(1, 'done'), ...compacted]],
+    'an empty transcript': [[], []],
+  };
+  for (const [after, [starts, steps]] of Object.entries(begun)) assert.equal(begunByAPrompt(starts, steps), true, after);
+  for (const [after, [starts, steps]] of Object.entries(notBegun)) assert.equal(begunByAPrompt(starts, steps), false, after);
+});
+
+test("a conversation's first turn begins with the prompt typed, though a hook's words at the session's start follow it", () => {
+  assert.deepEqual(withTurnBegun([], [asked(0, 'one'), { ...told(1, 'your member brief'), source: 'SYSTEM_SDK' }]), [0]);
 });

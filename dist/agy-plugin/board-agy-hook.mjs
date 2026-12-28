@@ -6040,13 +6040,21 @@ ${asks.map(({ thread: thread2, line }) => `- ${thread2} ${JSON.stringify(line)}`
 }
 
 // src/agy/turn-starts.mjs
+var BY_A_HOOK = "SYSTEM_SDK";
+var TYPED = "USER_INPUT";
 function turnStartsFile({ artifactDirectoryPath }) {
   return `${artifactDirectoryPath}/scratch/agent-board-turn-starts.json`;
 }
 function withTurnBegun(starts, steps) {
-  const since = steps.slice(steps.findLastIndex(({ step_index: index, type }) => type !== "USER_INPUT" || index <= (starts.at(-1) ?? -1)) + 1);
-  const start = since[0]?.step_index ?? (steps.at(-1)?.step_index ?? -1) + 1;
+  const start = typedSince(starts, steps)[0]?.step_index ?? (steps.at(-1)?.step_index ?? -1) + 1;
   return [...starts.filter((each) => each < start), start].slice(-MAX_KEPT);
+}
+function begunByAPrompt(starts, steps) {
+  return typedSince(starts, steps).length > 0;
+}
+function typedSince(starts, steps) {
+  const waits = ({ step_index: index, type, source }) => (type === TYPED || source === BY_A_HOOK) && index > (starts.at(-1) ?? -1);
+  return steps.slice(steps.findLastIndex((step) => !waits(step)) + 1).filter(({ type }) => type === TYPED);
 }
 async function keptTurnStarts(event, { readFile: readFile6 }) {
   try {
@@ -6081,13 +6089,12 @@ function turnLog() {
 }
 
 // src/turns/agy.mjs
-var TYPED = /^<USER_REQUEST>\n([\s\S]*)\n<\/USER_REQUEST>/;
+var TYPED2 = /^<USER_REQUEST>\n([\s\S]*)\n<\/USER_REQUEST>/;
 var REFUSED_END = "Stop hook blocked termination:";
-var BY_A_HOOK = "SYSTEM_SDK";
 var AGY_COMMANDS = /* @__PURE__ */ new Set(["/compact"]);
 var MEANS = {
   USER_INPUT: ({ content }) => {
-    const text2 = TYPED.exec(content)?.[1] ?? content;
+    const text2 = TYPED2.exec(content)?.[1] ?? content;
     return AGY_COMMANDS.has(text2.trim()) ? void 0 : { prompt: { text: text2, typed: true } };
   },
   SYSTEM_MESSAGE: ({ source, content }) => {
@@ -6383,6 +6390,7 @@ function* receiverWalk({ member, harness, session, runStart, atTurnEnd = false, 
   if (timeout2 <= 0) return { ...outcome2, ended: "timeout" };
   const harnessProcess = yield { ask: ASKS2.harnessProcess };
   if (runStart?.keptForItsHolder && harnessProcess === void 0) return { ...outcome2, ended: "harness-process-unknown" };
+  if (runStart?.keptForItsHolder && (yield { ask: ASKS2.superseded, session, holder: harnessProcess })) return { ...outcome2, ended: "superseded" };
   const arming = yield* armedWaiter({ session, receiver, presence, harness: harnessProcess, atTurnEnd });
   if (arming === void 0) return { ...outcome2, ended: "not-needed" };
   const { waiter, renewalDue } = arming;
@@ -6907,10 +6915,14 @@ function serialiseAgyAnswer(eventName, composed) {
 
 // src/agy/reach-decision.mjs
 var REACH_TRIGGERS = Object.freeze(["session-start", "first-model-call", "turn-end"]);
-function reachDecision({ presence, here, trigger, now, last }) {
+function becomesNewest({ trigger, begunByAPrompt: begunByAPrompt2 }) {
+  return trigger === "session-start" || trigger === "first-model-call" && begunByAPrompt2;
+}
+function reachDecision({ presence, here, trigger, now, last, superseded = false }) {
   if (!REACH_TRIGGERS.includes(trigger)) {
     throw new BoardRefusal("bad-invocation", `unknown reach trigger ${JSON.stringify(trigger)}; the triggers are ${REACH_TRIGGERS.join(", ")}`);
   }
+  if (superseded) return "nothing";
   if (!needsItsOwnReceiver(presence, { session: here.conversation, harness: here.harness })) return "nothing";
   if (last === void 0) return "start";
   if (now.runKey !== void 0 && now.runKey !== last.runKey) return "start";
@@ -7020,11 +7032,13 @@ async function reachOnStart({ name, event, member, pluginRoot, io: io2, until, t
   const read2 = await byDeadline(io2.port().then(async (port2) => ({ port: port2, presence: await port2.ownPresence(member) })), until, io2.clock);
   if (read2.late) return { part: "receiver", stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
   const { port, presence } = read2.value;
-  if (harness !== void 0) {
-    try {
-      await byDeadline(port.startRun(member, SessionId.parse(event.conversationId), { holder: harness, keptForItsHolder: true }), until, io2.clock);
-    } catch {
-    }
+  const session = SessionId.parse(event.conversationId);
+  if (becomesNewest({ trigger, begunByAPrompt: begunByAPrompt(await keptTurnStarts(event, io2), await io2.entriesOf(event.transcriptPath)()) })) {
+    await recordAsNewest({ port, member, session, harness, until, clock: io2.clock });
+  } else {
+    const superseded = await byDeadline(port.runSuperseded(member, session, harness), until, io2.clock);
+    if (superseded.late) return { part: "receiver", stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
+    if (superseded.value) return [];
   }
   const prompts = await promptsSoFar(io2, event.transcriptPath);
   const runKey = runKeyOf(event.conversationId, harness);
@@ -7054,17 +7068,27 @@ async function reachOnStart({ name, event, member, pluginRoot, io: io2, until, t
   await io2.writeFile(record, JSON.stringify(next));
   return contributions;
 }
+async function recordAsNewest({ port, member, session, harness, until, clock }) {
+  if (harness === void 0) return;
+  try {
+    await byDeadline(port.startRun(member, session, { holder: harness, keptForItsHolder: true, newestOfItsProcess: true }), until, clock);
+  } catch {
+  }
+}
 async function sendBackToStartReceiver({ name, event, member, pluginRoot, io: io2, until }) {
   const record = sendBackRecordOf(event);
-  const read2 = await byDeadline(io2.port().then((port) => port.ownPresence(member)), until, io2.clock);
-  if (read2.late) return { part: "receiver", stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
-  const presence = read2.value;
   const harness = await io2.harnessProcess();
+  const read2 = await byDeadline(io2.port().then(async (port) => ({
+    presence: await port.ownPresence(member),
+    superseded: await port.runSuperseded(member, SessionId.parse(event.conversationId), harness)
+  })), until, io2.clock);
+  if (read2.late) return { part: "receiver", stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
+  const { presence, superseded } = read2.value;
   const here = { conversation: event.conversationId, harness };
   const runKey = runKeyOf(event.conversationId, harness);
   const now = { armed: presence.receiver?.toString() ?? null, prompts: timesPrompted(await io2.readFile(event.transcriptPath)), runKey };
   const last = await lastSendBack(io2, record);
-  if (reachDecision({ presence, here, trigger: "turn-end", now, last: last?.stopTold }) === "nothing") return void 0;
+  if (reachDecision({ presence, here, trigger: "turn-end", now, last: last?.stopTold, superseded }) === "nothing") return void 0;
   const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString() });
   const next = {
     ...last?.briefRunKey === void 0 ? {} : { briefRunKey: last.briefRunKey },
@@ -7115,7 +7139,7 @@ function requirePluginRoot(pluginRoot) {
 // src/agy/commands.mjs
 var AGY_HOOK = new Command({
   form: "<name>",
-  does: "Answers one hook of the board's agy plugin: <name> is `session-start`, `pre-invocation`, `post-invocation` or `stop`, and agy gives its event on standard input. Each records what the event means for the turn of the member BOARD_MEMBER names. `session-start` and a conversation's first `pre-invocation` record the conversation as the process's newest run, tell the agent its member identity once per run, and ask it to start the board's receiver where the member has none; every `pre-invocation` tells the agent the message id of each prompt newly typed; `post-invocation` also marks read each message the model was newly shown; and `stop` has the turn posted once agy has ended it (`board-turn`), and asks the agent to start the board's receiver where the member has none.",
+  does: "Answers one hook of the board's agy plugin: <name> is `session-start`, `pre-invocation`, `post-invocation` or `stop`, and agy gives its event on standard input. Each records what the event means for the turn of the member BOARD_MEMBER names. `session-start` and a conversation's first `pre-invocation` record the conversation as the process's newest where a prompt began its turn, tell the agent its member identity once per run, and ask it to start the board's receiver where the member has none; every `pre-invocation` tells the agent the message id of each prompt newly typed; `post-invocation` also marks read each message the model was newly shown; and `stop` has the turn posted once agy has ended it (`board-turn`), and asks the agent to start the board's receiver where the member has none. Neither asks it in a conversation another of the same process has superseded.",
   prints: "What agy takes for that event and nothing else: { } where the hook has nothing to say, or where it failed, which it then reports on standard error, exit 0. A refusal is its reason on standard error, exit 1, with this contract after it for a bad invocation; --help goes there too.",
   refuses: { "bad-invocation": "no <name>, or one that is no hook of the plugin" },
   forHarness: true,
@@ -9026,9 +9050,10 @@ var withWake = change((record, { session, ids, at, follows, holder }) => {
   const holders = holder === void 0 ? record.holders : { ...record.holders, [session.toString()]: holder };
   return frozenRecord(at, { ...record.runs, [session.toString()]: { ...run2, ...handed } }, holders, record.newest);
 });
-var withRunStarted = change((record, { session, holder, keptForItsHolder = false }) => {
+var withRunStarted = change((record, { session, holder, keptForItsHolder = false, newestOfItsProcess = false }) => {
   if (keptForItsHolder && holder === void 0) throw new BoardRefusal("bad-record", "a run kept for the harness process holding it names that process");
-  const newest = holder === void 0 ? record.newest : { ...record.newest, [processKeyOf(holder)]: session.toString() };
+  if (newestOfItsProcess && holder === void 0) throw new BoardRefusal("bad-record", "the newest conversation of a harness process names that process");
+  const newest = !newestOfItsProcess ? record.newest : { ...record.newest, [processKeyOf(holder)]: session.toString() };
   if (keptForItsHolder && isRunOf(record, session, holder)) return frozenRecord(record.last, record.runs, record.holders, newest);
   const { [session.toString()]: _started, ...others } = record.runs;
   return frozenRecord(record.last, others, record.holders, newest);
@@ -9898,8 +9923,8 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
     inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
     nextUnread: (member, { session, holder, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout2, new Set(except.map(String)), waiting),
-    startRun: async (member, session, { holder, keptForItsHolder } = {}) => {
-      await changeWakeRecord(folder, member, (record, read2) => withRunStarted(record, { session, holder, keptForItsHolder }, read2), timing);
+    startRun: async (member, session, { holder, keptForItsHolder, newestOfItsProcess } = {}) => {
+      await changeWakeRecord(folder, member, (record, read2) => withRunStarted(record, { session, holder, keptForItsHolder, newestOfItsProcess }, read2), timing);
     },
     runSuperseded: async (member, session, holder) => isRunSuperseded((await readWakeRecord(await ownFoldersOf(folder, member))).record, requireSessionId(session), holder),
     commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read2) => withWake(record, { session, ids, at, follows, holder }, read2), timing),
@@ -24586,8 +24611,8 @@ async function turn(client) {
 async function changeTurn(client, member, change2) {
   return client.turns.change(change2);
 }
-async function startRun(client, member, session, { holder, keptForItsHolder } = {}) {
-  await client.wakes.change((record, noLongerUnread) => withRunStarted(record, { session, holder, keptForItsHolder }, noLongerUnread));
+async function startRun(client, member, session, { holder, keptForItsHolder, newestOfItsProcess } = {}) {
+  await client.wakes.change((record, noLongerUnread) => withRunStarted(record, { session, holder, keptForItsHolder, newestOfItsProcess }, noLongerUnread));
 }
 async function runSuperseded(client, member, session, holder) {
   return isRunSuperseded((await client.wakes.read()).record, requireSessionId(session), holder);
