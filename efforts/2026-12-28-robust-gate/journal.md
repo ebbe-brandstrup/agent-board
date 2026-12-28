@@ -83,3 +83,21 @@ Seven lanes fix the findings, split by the files they own.
 
 **A test's own teardown was a finding too:** Claude Code's flow passed each case and then failed as the board's folder was removed
 under a `board-turn` that still wrote. The flows now wait for every program of the door.
+
+## 2026-12-28: a review sends the agy fix back
+
+The fix that ended the loop could leave the user's own conversation deaf. A conversation that starts or is typed in became the
+newest, and the old one's receiver ended for good; but the newest may never serve, as with `/btw` and then Escape. The board
+before the change answered the same post in under 3 s. The fix had handled the loop and not asked who serves when the newest cannot.
+
+- **Ruled: redesign, with what must hold stated first:** one conversation is woken at a time, idle ones cause no turns of each
+  other, and the member is reachable while any conversation of the process can serve it.
+- The same review found that A22 and A23 had lost strength: they passed with the start hooks telling the agent nothing. They
+  are to assert what the model is asked.
+
+**Two more faults of the board, found while fixing tests:** a command that answered at its time limit runs on until the forwarder
+start it gave up on is over (answered at 2.1 s, ended at 10.1 s), and `board-receive --timeout` can take twice the time given. The
+history showed the second had been right once.
+
+**Tried and dropped: a forwarder lease beyond the watchdog on every case board.** Five files of 45 failed, as a wait asks after
+its forwarder each quarter of the lease. A case about a stopped or started forwarder asks for such a lease instead.
