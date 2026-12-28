@@ -290,16 +290,29 @@ test('a listen has one request wait to reach the board, or its own limit where t
   assert.deepEqual(reaches, [REQUEST_WAIT_MS, REQUEST_WAIT_MS, REQUEST_WAIT_MS + 1000]);
 });
 
-test('a wait in which one look was answered ends with none, though the server answers no look after it', async () => {
+/** A listener's wait of `timeout` on a server that answers the requests `isAnswered(count)` says, by how many it was asked, and how many that was. */
+async function waitAnswered(isAnswered, timeout) {
   const clock = boundedClock();
   const late = neverAnswered(clock);
   let asks = 0;
   const { client } = await memberClient({ answer: async (subject, options) => {
     asks += 1;
-    if (asks > 2) return late(subject, options);
+    if (!isAnswered(asks)) return late(subject, options);
     return isStatement(subject) ? apiReply(LISTENER_STATED) : pullEnded();
   } }, clock);
-  assert.equal(await take(client, critic, { timeout: 3000 }, timingOf(undefined, clock)), undefined);
+  const ended = await take(client, critic, { timeout }, timingOf(undefined, clock)).then(() => 'none', (error) => error.code);
+  return { ended, asks };
+}
+
+test('a wait whose last look the server left unanswered is refused no-board, though it answered the looks before it', async () => {
+  const { ended, asks } = await waitAnswered((count) => count <= 2, 3000);
+  assert.equal(ended, 'no-board');
+  assert.ok(asks > 2, `${asks} asks`);
+});
+
+test('a wait whose last look the server answered ends with none, though it left the looks before it unanswered', async () => {
+  const { ended, asks } = await waitAnswered((count) => count > 2, 12_000);
+  assert.equal(ended, 'none');
   assert.ok(asks > 2, `${asks} asks`);
 });
 

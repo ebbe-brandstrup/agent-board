@@ -216,7 +216,8 @@ async function posts(client, reader, from, { after } = {}) {
  * answered. So the wait runs past that end by the rest of the look under way as it passes: the
  * server's answers to a statement and a pull of `LEAST_PULL_MS` at least, 10.25 s at most. A message
  * that waits as the wait begins is heard, whatever `timeout` is, where the server answers in that time.
- * A wait in which the server answered no look is refused, as it does not know that no message waits.
+ * A wait whose last look the server left unanswered is refused, whatever it answered before, as a message may
+ * have come since the last answer.
  *
  * A message taken is the taker's whatever becomes of its acknowledgement, which is published and
  * flushed to the server rather than asked for and waited on, since the server hands the message again
@@ -230,16 +231,14 @@ async function posts(client, reader, from, { after } = {}) {
  * @param {{ leases: { redelivery: number }, deadline: number }} timing
  * @returns {Promise<{ message: object, ack: () => Promise<void> } | undefined>} undefined where the
  *   wait ends with no message
- * @throws {BoardRefusal} `no-board` where it ends with no look answered
+ * @throws {BoardRefusal} `no-board` where the look it ends with was not answered
  */
 export async function take(client, member, { timeout } = {}, { leases, deadline: commandEnds }) {
   const { clock } = client;
   const deadline = Math.min(clock.now() + (timeout ?? Infinity), commandEnds);
-  let wasAnswered = false;
   for (;;) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline);
     const { answered, message: pulled } = await lookedOnce(client, member, deadline, leases.redelivery);
-    wasAnswered ||= answered;
     const message = pulled === undefined ? undefined : itemOf(pulled);
     if (message !== undefined && !isSettledAsRecorded(message)) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
     if (pulled !== undefined) {
@@ -248,7 +247,7 @@ export async function take(client, member, { timeout } = {}, { leases, deadline:
     }
     if (clock.now() < paced) await clock.sleep(paced - clock.now());
     if (clock.now() < deadline) continue;
-    if (!wasAnswered) throw new BoardRefusal('no-board', "the board's server answered no look for a message, over a connection that is open");
+    if (!answered) throw new BoardRefusal('no-board', "the board's server left the last look for a message unanswered, over a connection that is open, so whether one waits is not known");
     return undefined;
   }
 }
