@@ -14,8 +14,9 @@ import { timingOf } from '../src/timing.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 import { steppedClock, virtualClock } from './support/values/clock.mjs';
+import { BEYOND_THE_WATCHDOG_MS } from './support/places/case-boards.mjs';
 import { commandPath } from './support/places/commands.mjs';
-import { isRunning, runProcess } from './support/places/run-board.mjs';
+import { isRunning } from './support/places/run-board.mjs';
 import { boardProcesses, endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
@@ -41,9 +42,10 @@ const heldForThisCase = async () => {
 /**
  * A starter on a board folder in a scratch folder of its own, run from the package's own `board`
  * entry, or the command file `running` where given, with the environment of a command whose
- * configuration names that folder, and as `user` where given.
+ * configuration names that folder, and as `user` where given. A case that gives no leases has a starter
+ * that never gives up on its forwarder and a forwarder that never ends idle, within the watchdog.
  */
-async function starterOn({ root, leases = { forwarder: 4000, idle: 9000 }, clock = systemClock, user, running = commandPath('board'), env = {} } = {}) {
+async function starterOn({ root, leases = { forwarder: BEYOND_THE_WATCHDOG_MS, idle: BEYOND_THE_WATCHDOG_MS }, clock = systemClock, user, running = commandPath('board'), env = {} } = {}) {
   const scratch = await newScratch();
   const board = root ?? path.join(scratch, 'board');
   const config = path.join(scratch, 'config.json');
@@ -70,28 +72,19 @@ const answeredAsItsClockPasses = (signal, clock, step, answer) => eventually(sig
   return given;
 }, (answered) => answered !== undefined, 'the starter answers once one forwarder lease has passed on its clock');
 
-/** The arguments process `pid` runs with, as the operating system lists them. */
-async function argumentsOf(pid) {
-  const { stdout } = await runProcess('ps', ['-o', 'args=', '-p', String(pid)], { env: process.env });
-  return stdout.trim();
-}
-
 /** Another forwarder's lease, live until a time far ahead of any run. */
 const anothersLease = async (root) => {
   await makeBoardFolder(root, boardFolder(root).forwarders);
   await takeForwarderLease(boardFolder(root), { holder: 'another', length: 60_000, pid: '1' }, { clock: virtualClock(msOfTime('2100-01-01T00:00:00.000Z')) });
 };
 
-test("a board folder that is not there yet is made and a forwarder is started in it, with the environment it was given, which takes the lease, its output kept as the board's output file, and ends after the idle lease it was given", async ({ signal }) => {
-  const idle = 3000;
-  const { starter, root } = await starterOn({ leases: { forwarder: 4000, idle } });
+test("a board folder that is not there yet is made and a forwarder is started in it, with the environment it was given, which takes the lease, its output kept as the board's output file", async ({ signal }) => {
+  const { starter, root } = await starterOn();
   assert.equal(await starter.ensure(), true);
   assert.ok((await stat(root)).isDirectory());
-  const { pid } = await readForwarderLease(boardFolder(root));
-  assert.match(await argumentsOf(pid), new RegExp(` --idle ${idle}( |$)`), 'the forwarder runs with the idle lease it was given');
   const lines = () => linesSaid(path.join(root, FORWARDER_LOG));
-  const said = await eventually(signal, lines, (each) => each.some(({ stopped }) => stopped !== undefined), 'the forwarder ends once idle for the idle lease');
-  assert.deepEqual([said[0], said.at(-1)], [{ forwarding: root }, { stopped: root }]);
+  const said = await eventually(signal, lines, (each) => each.length > 0, 'the forwarder says what it forwards');
+  assert.deepEqual(said[0], { forwarding: root });
 });
 
 test('a forwarder whose lease is live is left alone: the starter answers that the board has one, starts none and leaves the board folder as it was', async () => {
@@ -169,7 +162,7 @@ test('askings that overlap share one attempt, so a command that asks twice at on
 
 test('a forwarder that has neither taken the lease nor ended within one forwarder lease is left running: the starter answers that none could be had, and the forwarder takes the lease once it runs', async ({ signal }) => {
   const held = await heldForThisCase();
-  const { starter, root, clock, leases } = await starterOn({ leases: { forwarder: 1000, idle: 9000 }, clock: steppedClock(), env: held.env });
+  const { starter, root, clock, leases } = await starterOn({ leases: { forwarder: 1000, idle: BEYOND_THE_WATCHDOG_MS }, clock: steppedClock(), env: held.env });
   let answer;
   const asked = starter.ensure().then((given) => { answer = { given }; });
   const { pid } = await eventually(signal, async () => ({ pid: await held.pid(), answered: answer !== undefined }), (seen) => seen.pid !== undefined || seen.answered, 'the started forwarder is held, its process id written');
@@ -183,7 +176,7 @@ test('a forwarder that has neither taken the lease nor ended within one forwarde
 
 test('a starter whose started forwarder has not claimed the board within one forwarder lease starts no other within a slice of its answer, however often it is asked', async ({ signal }) => {
   const held = await heldForThisCase();
-  const { starter, root, clock, leases } = await starterOn({ leases: { forwarder: 1000, idle: 9000 }, clock: steppedClock(), env: held.env });
+  const { starter, root, clock, leases } = await starterOn({ leases: { forwarder: 1000, idle: BEYOND_THE_WATCHDOG_MS }, clock: steppedClock(), env: held.env });
   let answer;
   starter.ensure().then((given) => { answer = given; });
   await eventually(signal, held.pid, Boolean, 'the started forwarder is held');

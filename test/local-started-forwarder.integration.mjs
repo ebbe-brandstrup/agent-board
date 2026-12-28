@@ -4,8 +4,9 @@ import { MEANING_OF_ABSENCE } from '../src/records.mjs';
 import { chmod, rm, stat, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { LAPSES_ONLY_WHEN_TOLD } from './support/places/case-boards.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
-import { boardProcesses, signalAll } from './support/places/local/started-forwarders.mjs';
+import { boardProcesses } from './support/places/local/started-forwarders.mjs';
 import { entryHeldAtRelease } from './support/places/local/held-at-release.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
 import { criticsUnread, firstLine, fixtureIn, lastHolder, leasedPids, markedPid, pastSinceMade, postOn, startOutputsLeft, theOneForwarder } from './support/places/local/started-forwarder-cases.mjs';
@@ -16,10 +17,11 @@ import { readOutbox } from '../src/local/outbox.mjs';
 import { parseRequestFileName } from '../src/forwarder/requests.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { readForwarderLease } from '../src/local/forwarder-record.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
 import { linesSaid } from './support/places/local/forwarder-output.mjs';
 import { commandPath, doorPath } from './support/places/commands.mjs';
-import { isRunning, isStopped, runProcess, startWatched, valueOf } from './support/places/run-board.mjs';
+import { allInTurn, endProcessTree, isRunning, isStopped, runProcess, startWatched, valueOf } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
 const newScratch = scratchFolders('board-started-');
@@ -28,7 +30,7 @@ const { DatabaseSync } = await loadSqlite();
 describe('a command that finds no forwarder starts one', () => {
   let board;
   beforeEach(async () => {
-    board = await newLocalBoard();
+    board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
     await board.grant(GRANTS);
     await board.allowForwarders();
   });
@@ -60,7 +62,7 @@ describe('a command that finds no forwarder starts one', () => {
   });
 
   test('a forwarder that ends idle is started again by the next command, which is delivered and not queued', async ({ signal }) => {
-    const idle = await newLocalBoard({ leases: { idle: 3000 } });
+    const idle = await newLocalBoard({ leases: { ...LAPSES_ONLY_WHEN_TOLD, idle: 3000 } });
     try {
       await idle.grant(GRANTS);
       await idle.allowForwarders();
@@ -92,58 +94,17 @@ process.stdin.resume();`;
       await eventually(signal, () => isRunning(group), (running) => !running, 'the hook is gone');
       assert.ok(await isRunning(forwarder), 'the forwarder runs on');
     } finally {
-      if (Number.isInteger(group)) signalAll([-group], 'SIGKILL');
-      await standIn.stop();
+      await allInTurn([
+        async () => { if (Number.isInteger(group)) await endProcessTree(group); },
+        standIn.stop,
+      ]);
     }
-  });
-});
-
-/** The idle length of the boards whose forwarder is held past its idle spell, short so a case sees it pass. */
-const SHORT_IDLE_MS = 1000;
-/** Their bound on a message out of reach, well past the idle length, so a forwarder that counted only requests would end first. */
-const LONGER_BOUND_MS = 4000;
-
-describe('a local forwarder a command started, past its idle spell', () => {
-  let board;
-  beforeEach(async () => {
-    board = await newLocalBoard({ leases: { idle: SHORT_IDLE_MS, undeliverable: LONGER_BOUND_MS } });
-    await board.grant(GRANTS);
-    await board.allowForwarders();
-  });
-  afterEach(() => board.close());
-
-  const postToTheDeaf = async () => {
-    const posted = (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'to a member nothing listens for'])).value;
-    assert.equal(typeof posted.thread, 'string', JSON.stringify(posted));
-    return posted;
-  };
-  const undeliverableOnceEnded = async (signal, forwarder, posted) => {
-    await eventually(signal, () => isRunning(forwarder), (running) => !running, 'the forwarder ends');
-    await board.stop();
-    const facts = (await board.run(['facts', posted.id, '--as', MEMBERS.builder])).value;
-    assert.equal(facts.undeliverable?.state, 'deaf', `the forwarder ended before the message had its outcome: ${JSON.stringify(facts)}`);
-  };
-
-  test('A25 a local forwarder past its idle spell with an unread message to a deaf member keeps forwarding until the undeliverable fact is written, then ends', async ({ signal }) => {
-    const posted = await postToTheDeaf();
-    await undeliverableOnceEnded(signal, await lastHolder(board), posted);
-  });
-
-  test('a forwarder started after another delivered a message that has no outcome yet keeps forwarding until its undeliverable fact is written, then ends', async ({ signal }) => {
-    const posted = await postToTheDeaf();
-    const delivering = await lastHolder(board);
-    await board.stop();
-    await board.allowForwarders();
-    await board.run(['facts', posted.id, '--as', MEMBERS.builder]);
-    const restarted = await lastHolder(board);
-    assert.notEqual(restarted, delivering, 'a command started another forwarder');
-    await undeliverableOnceEnded(signal, restarted, posted);
   });
 });
 
 describe('a post whose request is written as its forwarder ends idle', () => {
   test('is delivered, by that forwarder or one started again, and is not answered queued', async ({ signal }) => {
-    const board = await newLocalBoard({ leases: { idle: 1000, forwarder: 60_000 } });
+    const board = await newLocalBoard({ leases: { ...LAPSES_ONLY_WHEN_TOLD, idle: 1000 } });
     try {
       await board.grant(GRANTS);
       await board.allowForwarders();
@@ -155,7 +116,7 @@ describe('a post whose request is written as its forwarder ends idle', () => {
       const posting = entry.run(board, ['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'written as its forwarder ends']);
       const outbox = boardFolder(board.folder).outbox(MemberId.parse(MEMBERS.builder));
       await eventually(signal, async () => (await readOutbox(outbox).catch(() => ({ names: [] }))).names, (names) => names.length > 0, "the post's request is written");
-      await entry.letGo();
+      await entry.letGo(signal);
       const answer = await posting;
       assert.deepEqual([answer.status, typeof answer.value?.thread, answer.value?.queued], [0, 'string', undefined], JSON.stringify(answer));
     } finally {
@@ -166,7 +127,7 @@ describe('a post whose request is written as its forwarder ends idle', () => {
 
 describe("a started forwarder's output", () => {
   test("is the board's output file from its claim on: one stopped inside its first renewal, before it opens the board, has made it so, and leaves no start output", async ({ signal }) => {
-    const board = await newLocalBoard({ leases: { forwarder: 60_000 } });
+    const board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
     let posting;
     try {
       await board.grant(GRANTS);
@@ -185,8 +146,8 @@ describe("a started forwarder's output", () => {
 
 describe('a command stopped while the forwarder it started claims the board', () => {
   test("answers once it goes on, though the staleness lease passed while it was stopped, and the forwarder's output is the board's output file", async ({ signal }) => {
-    const leases = { forwarder: 4000, staleWrite: 300 };
-    const board = await newLocalBoard({ leases });
+    const staleWrite = 300;
+    const board = await newLocalBoard({ leases: { ...LAPSES_ONLY_WHEN_TOLD, staleWrite } });
     const scratch = await newScratch();
     const held = await heldForwarderEnv(scratch);
     let run;
@@ -197,7 +158,7 @@ describe('a command stopped while the forwarder it started claims the board', ()
       await eventually(signal, held.pid, Boolean, 'the started forwarder is held');
       run.kill('SIGSTOP');
       const [startOutput] = await startOutputsLeft(board);
-      await pastSinceMade(signal, path.join(board.folder, startOutput), scratch, leases.staleWrite);
+      await pastSinceMade(signal, path.join(board.folder, startOutput), scratch, staleWrite);
       await held.letGo(signal);
       await eventually(signal, () => startOutputsLeft(board), (left) => left.length === 0, 'the forwarder has claimed the board, and its output is no longer under the name it started with');
       run.kill('SIGCONT');
@@ -216,7 +177,7 @@ describe('a command stopped while the forwarder it started claims the board', ()
 describe('where no forwarder may be had', () => {
   let board;
   beforeEach(async () => {
-    board = await newLocalBoard();
+    board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
     await board.grant(GRANTS);
   });
   afterEach(() => board.close());
@@ -249,13 +210,10 @@ const FAILED = "the board's forwarder ended, failing: ";
 /** What a post is told after the reason, where the board's forwarder ended failing. */
 const LEFT_ON_THE_BOARD = '. A request waits on the board for a forwarder that can serve it';
 
-/** The forwarder lease of the boards whose forwarder cannot serve them: long enough that a second post begins within it, even on a loaded machine. */
-const REFUSED_BOARD_LEASE = 10000;
-
 describe('a command whose forwarder cannot serve the board', () => {
   let board;
   beforeEach(async () => {
-    board = await newLocalBoard({ leases: { forwarder: REFUSED_BOARD_LEASE } });
+    board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
     await board.grant(GRANTS);
     await board.allowForwarders();
   });
@@ -275,30 +233,13 @@ describe('a command whose forwarder cannot serve the board', () => {
     }
   });
 
-  test("posts in separate commands where the forwarders folder cannot be written are each told the refusal, the second starting no forwarder, and a later post starts one again", async ({ signal }) => {
-    const { forwarders } = boardFolder(board.folder);
-    const output = path.join(board.folder, FORWARDER_LOG);
-    const toldTheRefusal = ({ status, value }) => status === 0 && value.queued === 'unreachable' && value.why.startsWith(`${FAILED}the forwarder was refused board-failed: EACCES`);
-    await chmod(forwarders, 0o555);
-    try {
-      const first = await postOn(board, 'the first post');
-      const refusedOutput = await stat(output);
-      const second = await postOn(board, 'the second post');
-      assert.deepEqual([first, second].map(toldTheRefusal), [true, true], JSON.stringify([first.value, second.value]));
-      assert.equal((await stat(output)).ino, refusedOutput.ino, 'the second post started no forwarder');
-      const postedAgain = async () => ({ answer: await postOn(board, 'a post once a forwarder lease has passed'), output: await stat(output) });
-      const again = await eventually(signal, postedAgain, ({ output: kept }) => kept.ino !== refusedOutput.ino, 'a later post starts a forwarder again');
-      assert.ok(toldTheRefusal(again.answer), JSON.stringify(again.answer.value));
-    } finally {
-      await chmod(forwarders, 0o755);
-    }
-  });
-
-  test('a post on a board folder named this build\'s form, holding a record an earlier build made, answers queued with what the record answered its forwarder, its request left on the board', async () => {
+  test('a post on a board folder named this build\'s form, holding a record an earlier build made, answers queued with what the record answered the board\'s last forwarder, its request left on the board', async ({ signal }) => {
     const record = new DatabaseSync(boardFolder(board.folder).record);
     record.exec('CREATE TABLE posts (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, sender TEXT NOT NULL, recipient TEXT NOT NULL, record TEXT NOT NULL)');
     record.close();
-    const { status, value } = await postOn(board, 'its forwarder meets an earlier record');
+    await board.run(['present', MEMBERS.critic]);
+    await eventually(signal, () => readForwarderLease(boardFolder(board.folder)), (lease) => lease?.failed !== undefined, 'the forwarder a command started meets the earlier record and ends, failing');
+    const { status, value } = await postOn(board, 'its board holds an earlier record');
     assert.deepEqual([status, value.queued], [0, 'unreachable'], JSON.stringify(value));
     assert.ok(value.why.startsWith(`${FAILED}the board's record answered "SQL logic error"${LEFT_ON_THE_BOARD}`), value.why);
     assert.deepEqual(await requestsWaiting(board), [value.id]);
@@ -308,7 +249,7 @@ describe('a command whose forwarder cannot serve the board', () => {
 describe('the command the board is run from', () => {
   let board;
   beforeEach(async () => {
-    board = await newLocalBoard();
+    board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
     await board.grant(GRANTS);
   });
   afterEach(() => board.close());

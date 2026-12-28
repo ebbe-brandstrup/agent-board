@@ -1,8 +1,9 @@
-import { describe, test, beforeEach, afterEach, eventually, settles, WATCHDOG_MS } from './support/values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { LAPSES_ONLY_WHEN_TOLD } from './support/places/case-boards.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
 import { startForwarderStoppingBeforeTheMark, startStoppedReader } from './support/places/local/stopped-reader.mjs';
@@ -23,7 +24,7 @@ async function answerOf(started) {
 describe("the local board's published views, which members read in place of the record", () => {
   let board;
   beforeEach(async () => {
-    board = await newLocalBoard({ leases: { forwarder: 10 * WATCHDOG_MS } });
+    board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
     await board.grant(GRANTS);
   });
   afterEach(() => board.close());

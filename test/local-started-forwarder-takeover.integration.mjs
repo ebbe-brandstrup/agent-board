@@ -12,6 +12,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { systemTiming } from './support/values/clock.mjs';
 import { envOver } from './support/values/command-env.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { BEYOND_THE_WATCHDOG_MS, LAPSES_ONLY_WHEN_TOLD } from './support/places/case-boards.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardProcesses, signalAll } from './support/places/local/started-forwarders.mjs';
 import { heldForwarderEnv } from './support/places/local/held-forwarder.mjs';
@@ -45,18 +46,19 @@ describe('a post whose forwarder stops making progress after its request is writ
 
 describe('a forwarder stopped inside a renewal of its lease', () => {
   test('holds back no successor: a post made while it is stopped is delivered, by another forwarder', async ({ signal }) => {
-    const board = await newLocalBoard({ leases: { forwarder: 2000 } });
+    const board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
     try {
       await board.grant(GRANTS);
       await board.allowForwarders();
       const { marker, env } = fixtureIn(await newScratch(), 'stop-in-renewal.mjs', 'BOARD_STOP_IN_RENEWAL_MARKER');
-      const started = valueOf(await runBoard(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'starts the first'], envOver(board.envOf(), env)));
-      assert.equal(started.status, 0, JSON.stringify(started));
+      const starting = runBoard(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'starts the first'], envOver(board.envOf(), env));
       const first = await markedPid(signal, marker);
       await eventually(signal, () => isStopped(first), Boolean, 'the first forwarder stops inside a renewal of its lease, having claimed the board');
+      await board.lapseForwarderLease();
       const answer = await postOn(board, 'made while the first is stopped inside its renewal');
       assert.ok(answer.status === 0 && (typeof answer.value.thread === 'string' || answer.value.queued === 'no-forwarder'), JSON.stringify(answer));
       await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the post made while the first is stopped is delivered');
+      assert.equal(valueOf(await starting).status, 0);
       await successorOf(signal, board, first);
       assert.ok(await isStopped(first), 'the first is still stopped');
     } finally {
@@ -97,7 +99,7 @@ for (const { step, where, before = async () => {} } of [
 ]) {
   describe(`a forwarder stopped ${where}`, () => {
     test('holds back no successor, which ends the stopped one and delivers a post made while it was stopped', async ({ signal }) => {
-      const board = await newLocalBoard({ leases: { forwarder: 2000 } });
+      const board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
       try {
         await board.grant(GRANTS);
         await before(signal, board);
@@ -106,6 +108,7 @@ for (const { step, where, before = async () => {} } of [
         const starting = runBoard(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'starts the first'], envOver(board.envOf(), { ...env, BOARD_STOP_IN_RECORD: step }));
         const first = await markedPid(signal, marker);
         await eventually(signal, () => isStopped(first), Boolean, `the first forwarder stops ${where}`);
+        await board.lapseForwarderLease();
         const answer = await postOn(board, `made while the first is stopped ${where}`);
         assert.ok(answer.status === 0 && (typeof answer.value.thread === 'string' || answer.value.queued === 'no-forwarder'), JSON.stringify(answer));
         await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the post made while the first is stopped is delivered');
@@ -129,7 +132,7 @@ for (const { step, where, before = async () => {} } of [
 
 describe('a forwarder stopped inside its commit, whose direct successor ended before it looked at the record', () => {
   test('is ended by the next forwarder, which delivers a post made while it is stopped', async ({ signal }) => {
-    const board = await newLocalBoard({ leases: { forwarder: 2000 } });
+    const board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
     try {
       await board.grant(GRANTS);
       await board.allowForwarders();
@@ -137,9 +140,10 @@ describe('a forwarder stopped inside its commit, whose direct successor ended be
       const starting = runBoard(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'starts the first'], envOver(board.envOf(), { ...env, BOARD_STOP_IN_RECORD: 'commit' }));
       const first = await markedPid(signal, marker);
       await eventually(signal, () => isStopped(first), Boolean, 'the first forwarder stops inside its commit');
+      await board.lapseForwarderLease();
       const folder = boardFolder(board.folder);
-      const endsBeforeItLooks = { holder: 'ends-before-it-looks', length: 1 };
-      await eventually(signal, () => takeForwarderLease(folder, endsBeforeItLooks, { clock: systemTiming.clock }).then(() => true, () => false), Boolean, "a forwarder claims the stopped one's lapsed lease and ends at once, its own lapsing");
+      await takeForwarderLease(folder, { holder: 'ends-before-it-looks', length: BEYOND_THE_WATCHDOG_MS }, { clock: systemTiming.clock });
+      await board.lapseForwarderLease();
       const answer = await postOn(board, 'made while the first is stopped and its successor has ended');
       assert.ok(answer.status === 0 && (typeof answer.value.thread === 'string' || answer.value.queued === 'no-forwarder'), JSON.stringify(answer));
       await eventually(signal, async () => (await board.run(['facts', answer.value.id, '--as', MEMBERS.critic])).value.delivered, (delivered) => typeof delivered === 'string', 'the post made while the first is stopped is delivered');

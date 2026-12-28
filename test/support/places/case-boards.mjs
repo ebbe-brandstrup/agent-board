@@ -1,8 +1,20 @@
 import { readFile } from 'node:fs/promises';
-import { eventually } from '../values/watchdog.mjs';
+import { eventually, WATCHDOG_MS } from '../values/watchdog.mjs';
 
 /** The wake interval of a case's board where the case gives none: short, so cases with several wakes stay quick. */
 export const CASE_WAKE_INTERVAL_MS = 250;
+
+/** A length of time no wait of a case lasts. */
+export const BEYOND_THE_WATCHDOG_MS = 10 * WATCHDOG_MS;
+
+/**
+ * The leases of a board whose forwarder's lease lapses only where the case has it lapse
+ * (`lapseForwarderLease`), so neither how long a forwarder takes to claim the board nor how long the case
+ * takes to its next step decides what the case sees. For a case about a forwarder a command starts, or
+ * one that stops. It is not every board's: a wait asks after its forwarder each quarter of the lease, so
+ * on such a board a command that waits as its forwarder ends does not notice within the case.
+ */
+export const LAPSES_ONLY_WHEN_TOLD = Object.freeze({ forwarder: BEYOND_THE_WATCHDOG_MS });
 
 /**
  * Waits for a started forwarder's first whole line in its output file, or for it to exit.

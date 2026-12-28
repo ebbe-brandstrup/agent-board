@@ -23,6 +23,8 @@ import { eventually } from '../../values/watchdog.mjs';
 import { systemTiming } from '../../values/clock.mjs';
 import { envOver } from '../../values/command-env.mjs';
 import { memberRecordOf } from './decided-records.mjs';
+import { timingOf } from '../../../../src/timing.mjs';
+import { lapseForwarderLease } from './forwarder-liveness.mjs';
 import { allEnded, boardProcesses, endBoardProcesses, signalAll } from './started-forwarders.mjs';
 
 const { DatabaseSync } = await loadSqlite();
@@ -78,12 +80,14 @@ export async function withNoForwarder(base, scratch) {
  *   on. It needs a forwarder started, which makes the record.
  * - `pauseForwarders()` stops every forwarder's process, so each stops deciding and stops renewing
  *   its forwarder record, and resolves to a function that resumes them.
+ * - `lapseForwarderLease()` has the lease of a stopped or killed forwarder lapse now.
  * - `start()` starts a forwarder (another one where one runs), `stop()` stops every one, and
- *   `killForwarders()` kills every one, leaving their records to lapse. Each of these, and
+ *   `killForwarders()` kills every one, leaving its lease as it stands. Each of these, and
  *   `pauseForwarders()` and `forwarderPids()`, takes the forwarders a command started
  *   (`forwarderStarter`) as well as the ones `start()` did: those run in the board folder
  *   (`boardProcesses`), whether or not they hold the lease.
- * - `port(timing)` opens the board's port in this process, as a command run from `bin` opens it.
+ * - `port(timing)` opens the board's port in this process, as a command run from `bin` opens it, on the
+ *   machine's clock with the board's own leases where the case gives no timing.
  * - `present(member)` resolves to whether `member` is present, as the board's port answers `present`, and
  *   `memberRecord(member)` to the member's record, as it answers `memberRecord`: one port the board
  *   opens in this process once and asks for every member, as every member's commands on this board
@@ -101,7 +105,9 @@ export async function withNoForwarder(base, scratch) {
  * forwarder could be had, as on a board where none can be. A board's commands otherwise start a
  * forwarder of their own, which these cases would not tell from a lapsed one. A case that loads a
  * fixture of its own into the board's commands sets it over `envOf()` with `envOver`, which keeps
- * this one loaded. `allowForwarders()` is for a case that runs `board forward` itself or has a
+ * this one loaded. `stop()` and `killForwarders()` close the board to new forwarders before they look for the
+ * running ones, so one a waiting command starts meanwhile is either found or ends by itself.
+ * `allowForwarders()` is for a case that runs `board forward` itself or has a
  * command start one.
  *
  * `close()` closes the board's folders to writes, and root writes in a folder whatever its mode, so
@@ -117,7 +123,9 @@ export async function withNoForwarder(base, scratch) {
  *
  * `leases` sets the board's lengths of time (`leases` in the configuration), such as `{ forwarder: 300 }`;
  * absent, the board's defaults. `setLeases(leases)` gives the configuration others in their place, which each
- * command and forwarder started from then on reads, and one that runs already does not.
+ * command, forwarder and port opened from then on reads, and one that runs already does not.
+ * A case about a forwarder a command starts, or one that stops, gives `LAPSES_ONLY_WHEN_TOLD`, and has the
+ * lease lapse with `lapseForwarderLease()` once it has seen the forwarder stopped.
  *
  * @returns {Promise<object>}
  * @throws {Error} run as root
@@ -127,7 +135,11 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
   const home = await mkdtemp(path.join(tmpdir(), 'board-local-'));
   const folder = path.join(home, 'board');
   const config = path.join(home, 'config.json');
-  const setLeases = (lengths) => writeFile(config, JSON.stringify({ adapter: 'local', folder, wakeInterval, leases: lengths }));
+  let given;
+  const setLeases = (lengths) => {
+    given = lengths;
+    return writeFile(config, JSON.stringify({ adapter: 'local', folder, wakeInterval, leases: lengths }));
+  };
   await setLeases(leases);
   const forwardersClosed = path.join(home, 'forwarders-closed');
   const env = noForwarderOver(envOver(process.env, { BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state') }), forwardersClosed);
@@ -165,7 +177,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
     removeGrantsTable: (name) => rm(path.join(folder, 'grants', `${name}.json`)),
     allowForwarders: () => letForwardersRun(true),
     afterAPass: (marker) => afterAPass(board, marker),
-    port: (timing = systemTiming) => openLocalBoard(folder, timing, { running: commandPath('board'), env }),
+    port: (timing = timingOf(given, systemTiming.clock)) => openLocalBoard(folder, timing, { running: commandPath('board'), env }),
     present: async (member) => (await (presencePort ??= board.port()).present(MemberId.parse(member))).present,
     memberRecord: (member) => memberRecordOf(folder, MemberId.parse(member)),
     handedTo: async (member, session) => {
@@ -191,7 +203,9 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
         if (holders.delete(holder)) letGo(holder);
       };
     },
+    lapseForwarderLease: () => lapseForwarderLease(folder),
     killForwarders: async () => {
+      await letForwardersRun(false);
       const started = await boardProcesses(folder);
       for (const forwarder of forwarders) {
         forwarder.kill('SIGKILL');
@@ -200,7 +214,6 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
       forwarders = [];
       signalAll(started, 'SIGKILL');
       await allEnded(started);
-      await letForwardersRun(false);
     },
     pauseForwarders: async () => {
       const paused = [...forwarders];
@@ -213,6 +226,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
       };
     },
     stop: async () => {
+      await letForwardersRun(false);
       const stopping = forwarders;
       forwarders = [];
       const started = await boardProcesses(folder);
@@ -220,7 +234,6 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
       signalAll(started, 'SIGCONT');
       signalAll(started, 'SIGTERM');
       await allEnded(started);
-      await letForwardersRun(false);
     },
     close: async () => {
       closing.abort();

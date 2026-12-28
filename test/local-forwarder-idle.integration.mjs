@@ -18,8 +18,8 @@ import { boundedClock } from './support/values/clock.mjs';
 import { boardOf, builder, critic, IDLE_MS, liveHolderAt, UNDELIVERABLE_MS, WATCH_MS, writePost } from './support/places/local/forwarder-lease-board.mjs';
 
 /*
- * A forwarder run with an idle length, as the local board ends it: not while another connection
- * holds the record, not for an acknowledgement nobody waits on, and not where its last look finds the
+ * A forwarder run with an idle length, as the local board ends it: not while a message has no outcome,
+ * not while another connection holds the record, not for an acknowledgement nobody waits on, and not where its last look finds the
  * record held by a reader or a member newly retired; and what a run does of a retired member's
  * messages, in its one pass and as its passes go on until it ends idle.
  */
@@ -39,6 +39,25 @@ test('a forwarder whose record is held by another connection is not idle, howeve
   const openRecord = () => ({ available: held, close: () => {} });
   const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing, openRecord, signal: stopping.signal });
   assert.deepEqual([ended, reads, readsWithoutItsRecord], [{ stopped: root }, 200, 0], 'it never let its record go for being idle');
+});
+
+/** The state in the undeliverable fact the board shows of the message `name` asked for, undefined where it shows none. */
+const undeliverableStateOf = async (folder, name) => (await facts(folder, builder, parseRequestFileName(name).message)).undeliverable?.state;
+
+test('A25 a forwarder past its idle length with an unread message to a deaf member keeps forwarding until its undeliverable fact is written, then ends', async () => {
+  const { root, folder, timing } = await boardOf({ clock: boundedClock(100 * IDLE_MS) });
+  const { name } = await writePost(folder);
+  const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing });
+  assert.deepEqual([ended, await undeliverableStateOf(folder, name)], [{ stopped: root }, 'deaf']);
+});
+
+test('a forwarder started after another delivered a message that has no outcome yet keeps forwarding until its undeliverable fact is written, then ends', async () => {
+  const { root, folder, timing } = await boardOf({ clock: boundedClock(100 * IDLE_MS) });
+  const { name } = await writePost(folder);
+  await runForwarder(root, { emit: () => {}, timing });
+  assert.equal(await undeliverableStateOf(folder, name), undefined, 'the first left the message without an outcome');
+  const ended = await runForwarder(root, { watch: WATCH_MS, idle: IDLE_MS, emit: () => {}, timing });
+  assert.deepEqual([ended, await undeliverableStateOf(folder, name)], [{ stopped: root }, 'deaf']);
 });
 
 test('an acknowledgement nobody waits on, lying in an outbox, does not keep an idle forwarder from ending', async () => {

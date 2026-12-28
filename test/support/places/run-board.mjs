@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { accessSync, constants, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { commandPath } from './commands.mjs';
 import { NO_CASE, eventually, settles } from '../values/watchdog.mjs';
 import { isAnEndedReader } from '../values/ended-reader.mjs';
@@ -131,7 +132,8 @@ export async function textOf(stream) {
  * @returns {Promise<{ pid: number, child: import('node:child_process').ChildProcess, exited: Promise<unknown>,
  *   kill: (signal: string) => boolean, stop: () => Promise<void> }>} `pid` is the command's own;
  *   `kill` signals it while it runs, so a case can stop, resume or end it; `child` is the command,
- *   with its standard streams, and `exited` resolves with its exit status or the signal that ended
+ *   with its standard streams, whose outputs hold all it printed until the caller reads them, though it
+ *   ended before this resolved, and `exited` resolves with its exit status or the signal that ended
  *   it. A program the shell cannot run, one not found or a file that is not executable, ends with
  *   the shell's exit status for it, 126 or 127, and its reason on standard error.
  * @throws {Error} where `/bin/sh` could not be started, or its watcher did not say it runs within the
@@ -139,11 +141,20 @@ export async function textOf(stream) {
  */
 export async function startWatched(command, args, { env, stdio, cwd, ownGroup = false }) {
   const { child, exited, ready } = spawnWatched(command, args, { env, cwd, stdio, ownGroup });
+  keepWhatItPrints(child);
   await ready;
   const ended = () => child.exitCode !== null || child.signalCode !== null;
   const kill = (signal) => !ended() && child.kill(signal);
   const stop = () => stopped({ kill, ended, exited }, `${command} ${child.pid}`);
   return { pid: child.pid, child, exited, kill, stop };
+}
+
+/**
+ * Has a started command's piped outputs kept for whoever reads them later. Node drains an output nobody
+ * reads once the process has exited, so a stream of this process's own takes each and stands in its place.
+ */
+function keepWhatItPrints(child) {
+  for (const output of ['stdout', 'stderr']) if (child[output] !== null) child[output] = child[output].pipe(new PassThrough());
 }
 
 /**

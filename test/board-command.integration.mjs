@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runCommand } from '../src/command.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { BEYOND_THE_WATCHDOG_MS } from './support/places/case-boards.mjs';
 import { commandPath } from './support/places/commands.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
@@ -56,9 +57,10 @@ test('a command whose standard output cannot be written ends with its own exit s
 test("a local board's command starts a forwarder from the board entry beside the running command", async ({ signal }) => {
   const folder = path.join(scratch, 'started-on');
   const config = path.join(scratch, 'started-on.json');
-  writeFileSync(config, JSON.stringify({ folder }));
+  const settings = { folder, leases: { forwarder: BEYOND_THE_WATCHDOG_MS } };
+  writeFileSync(config, JSON.stringify(settings));
   const critic = MemberId.parse('run/critic');
-  const local = openBoard({ adapter: 'local', folder }, { env: { ...process.env, BOARD_CONFIG: config, BOARD_STATE: STATE }, clock: systemClock, running: board });
+  const local = openBoard({ adapter: 'local', ...settings }, { env: { ...process.env, BOARD_CONFIG: config, BOARD_STATE: STATE }, clock: systemClock, running: board });
   assert.deepEqual(await local.port.present(critic), { present: false });
   assert.equal((await liveForwarderRecords(path.join(folder, 'forwarders'))).length, 1, 'the forwarder the command started holds the lease');
   await eventually(signal, () => linesSaid(path.join(folder, FORWARDER_LOG)), (said) => said.some(({ forwarding }) => forwarding !== undefined), 'the started forwarder says what it forwards');

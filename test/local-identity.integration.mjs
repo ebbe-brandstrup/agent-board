@@ -1,10 +1,11 @@
-import { describe, test, beforeEach, afterEach, WATCHDOG_MS } from './support/values/watchdog.mjs';
+import { describe, test, beforeEach, afterEach } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { MEANING_OF_ABSENCE } from '../src/records.mjs';
 import { access, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import path from 'node:path';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { LAPSES_ONLY_WHEN_TOLD } from './support/places/case-boards.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { boardFiles } from './support/places/local/board-files.mjs';
 import { liveForwarderRecords } from './support/places/local/forwarder-liveness.mjs';
@@ -33,7 +34,7 @@ describe('the local board, whose records carry the identities they were given', 
   let signal;
   beforeEach(async (t) => {
     signal = t.signal;
-    board = await newLocalBoard({ leases: { forwarder: 10 * WATCHDOG_MS } });
+    board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
     files = boardFiles(board.folder, signal);
     await board.grant(GRANTS);
   });
