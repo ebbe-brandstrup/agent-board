@@ -4593,7 +4593,7 @@ var SUBCOMMANDS = commandTable({
   },
   listen: {
     form: "--as <id> [--timeout <ms>]",
-    does: "Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. It gives a message whatever became of it, one already read or returned to its sender included, and a message it gave stays unread until its caller marks it read with `board read`, so one that is not marked is returned if <id> is retired; `board facts` says what became of a message. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. The time to reach the board counts in --timeout. On a NATS board, a server not reached by then refuses it `no-board`, --timeout 0 giving the server 5 seconds, and once it is reached the look under way at the limit may take up to 10.25 seconds more.",
+    does: "Waits for the next message to <id> that no listen has taken yet, leaving out one <id> recorded itself, and takes it: the next listen gives the one after it, or gives it again where the board did not learn it was taken. It gives a message whatever became of it, one already read or returned to its sender included, and a message it gave stays unread until its caller marks it read with `board read`, so one that is not marked is returned if <id> is retired; `board facts` says what became of a message. A message already waiting is given at once, even with --timeout 0. Without --timeout it waits until one comes. The time to reach the board counts in --timeout. On a NATS board the server has 5 seconds at least to be reached, whatever --timeout is, and the look under way at the limit may take up to 10.25 seconds more; a server not reached, or one that answered no look, refuses it `no-board`.",
     prints: "{ id, from, thread, text, verifiedBy }, with the `project` and `effort` the grants place it under, the `fields` its sender gave it and, as `attachments`, the path of each file sent with it, where it has them; { none: true } at the timeout; { id, unreadable } for a message the board holds and cannot read, saying why: ask its sender to post it again.",
     refuses: MEMBER_REFUSALS,
     run: async ({ as, timeout: timeout2 }, io2) => listenOnce(await io2.port({ timeout: timeout2 }), as, { timeout: timeout2 })
@@ -5116,8 +5116,8 @@ var DEFAULT_LEASES = Object.freeze({
 var REQUEST_WAIT_MS = 5e3;
 var LEASES_SHAPE = Object.freeze(Object.fromEntries(Object.keys(DEFAULT_LEASES).map((name) => [name, "milliseconds?"])));
 var REFUSAL10 = { code: "bad-config", what: "the board's leases" };
-function timingOf(settings, clock, { deadline: deadline2 = Infinity, signal, stopUntilReached } = {}) {
-  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2, ...signal === void 0 ? {} : { signal }, ...stopUntilReached === void 0 ? {} : { stopUntilReached } });
+function timingOf(settings, clock, { deadline: deadline2 = Infinity, signal, finishingStop } = {}) {
+  return Object.freeze({ clock, leases: Object.freeze({ ...DEFAULT_LEASES, ...checkedLeases(settings) }), requestWait: REQUEST_WAIT_MS, deadline: deadline2, ...signal === void 0 ? {} : { signal }, ...finishingStop === void 0 ? {} : { finishingStop } });
 }
 function checkedLeases(settings) {
   return settings === void 0 ? {} : shaped(settings, LEASES_SHAPE, REFUSAL10);
@@ -20204,12 +20204,14 @@ async function stateConsumer(askingOnce, stream, config) {
 async function pullOne(nc, stream, consumer, wait2, requestWait) {
   const expires = Math.max(Math.ceil(wait2), 1);
   try {
-    return await answeredAsStored(async () => {
+    const message = await answeredAsStored(async () => {
       const answer = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + requestWait });
       return answer.headers?.code > 0 ? void 0 : answer;
     });
+    return { answered: true, message };
   } catch (error) {
-    if (isUnansweredInTime(error) || error?.cause instanceof NoRespondersError) return void 0;
+    if (isUnansweredInTime(error)) return { answered: false };
+    if (error?.cause instanceof NoRespondersError) return { answered: true };
     throw error;
   }
 }
@@ -20219,19 +20221,34 @@ async function publishedAndFlushed(nc, subject, payload) {
 }
 
 // src/nats/letting-go.mjs
-function lettingGoBy({ clock, requestWait, signal }, closing) {
-  let until;
+function lettingGoBy({ clock, requestWait, signal, deadline: deadline2 = Infinity }, closing) {
+  let until = deadline2 + requestWait;
   onceAborted(closing, onceAborted(signal, () => {
-    until = clock.now() + requestWait;
+    until = Math.min(until, clock.now() + requestWait);
   }));
   return async (work) => {
-    if (until === void 0) return work;
-    const over = new AbortController();
+    const settled = new AbortController();
+    const passed = Promise.withResolvers();
+    const waitItOut = () => {
+      if (until !== Infinity) clock.sleep(Math.max(0, until - clock.now()), { signal: settled.signal }).then(passed.resolve, () => {
+      });
+    };
+    if (!signal?.aborted) waitItOut();
+    const leave = onceAborted(signal, waitItOut);
     try {
-      return await Promise.race([work, clock.sleep(Math.max(0, until - clock.now()), { signal: over.signal })]);
+      return await Promise.race([work, passed.promise]);
     } finally {
-      over.abort();
+      leave();
+      settled.abort();
     }
+  };
+}
+function finishingBy(timing, where) {
+  const within = lettingGoBy(timing);
+  return async (work) => {
+    const settled = await within(work.then((value) => ({ value })));
+    if (settled === void 0) throw new BoardRefusal("no-board", `the NATS board at ${where} left the command unanswered for ${timing.requestWait} milliseconds past its stop or its time limit`);
+    return settled.value;
   };
 }
 
@@ -22400,18 +22417,19 @@ function wakeRecordsOf(client, member, noLongerUnreadAmong2) {
 var PULL_MS = 3e4;
 var LEAST_PULL_MS = 250;
 var LOOK_PACE_MS = 500;
-function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harnessLives } = {}) {
-  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.stopUntilReached, deadline: timing.deadline, clock: timing.clock } });
+function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harnessLives, connect: connect2 = connectBoard } = {}) {
+  const connection = reconnecting(() => connect2(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.finishingStop, deadline: timing.deadline, clock: timing.clock } });
+  const finishing = timing.finishingStop === void 0 ? (work) => work : finishingBy({ ...timing, signal: timing.finishingStop }, config.server);
   const as = (operation, reachedBy = () => void 0) => async (...args) => {
     if (timing.signal?.aborted) throw stopOfTheRun(timing.signal.reason);
-    return unlessStopped(() => connection.whileOpen((opened2) => operation(opened2, ...args), { reachedBy: reachedBy(...args) }), timing.signal);
+    return finishing(unlessStopped(() => connection.whileOpen((opened2) => operation(opened2, ...args), { reachedBy: reachedBy(...args) }), timing.signal));
   };
   const asCaller = (operation, reachedBy) => as((client, caller, ...asked) => {
     requireCaller(client, caller);
     return operation(client, caller, ...asked);
   }, reachedBy);
-  const submitting = (operation) => async (...args) => operation(await connection.open(), ...args);
-  const reachedForOneLook = (_member, { timeout: timeout2 } = {}) => timeout2 === 0 ? timing.clock.now() + timing.requestWait : void 0;
+  const submitting = (operation) => (...args) => finishing(connection.open().then((client) => operation(client, ...args)));
+  const reachedForOneLook = () => Math.max(timing.deadline, timing.clock.now() + timing.requestWait);
   const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives: harnessLives2 });
   const successorOf2 = as((client, member) => publishedSuccessorOf(client, requireMemberId(member)));
   const lookUps = { memberState: members.memberState, successorOf: successorOf2 };
@@ -22447,7 +22465,7 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     records: asCaller((client, _reader, { after } = {}) => readRecords2(client, after)),
     mayPost: asCaller((client) => grantedToPost2(client))
   });
-  return { port, close: connection.close };
+  return { port, close: () => finishing(connection.close()) };
 }
 function withReceiversParts(made) {
   const unreadRef = {};
@@ -22508,9 +22526,11 @@ async function posts2(client, reader, from, { after } = {}) {
 async function take2(client, member, { timeout: timeout2 } = {}, { leases, deadline: commandEnds }) {
   const { clock } = client;
   const deadline2 = Math.min(clock.now() + (timeout2 ?? Infinity), commandEnds);
+  let wasAnswered = false;
   for (; ; ) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline2);
-    const pulled = await lookedOnce(client, member, deadline2, leases.redelivery);
+    const { answered: answered3, message: pulled } = await lookedOnce(client, member, deadline2, leases.redelivery);
+    wasAnswered ||= answered3;
     const message = pulled === void 0 ? void 0 : itemOf(pulled);
     if (message !== void 0 && !isSettledAsRecorded(message)) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
     if (pulled !== void 0) {
@@ -22518,12 +22538,14 @@ async function take2(client, member, { timeout: timeout2 } = {}, { leases, deadl
       continue;
     }
     if (clock.now() < paced) await clock.sleep(paced - clock.now());
-    if (clock.now() >= deadline2) return void 0;
+    if (clock.now() < deadline2) continue;
+    if (!wasAnswered) throw new BoardRefusal("no-board", "the board's server answered no look for a message, over a connection that is open");
+    return void 0;
   }
 }
 async function lookedOnce(client, member, deadline2, redelivery) {
   const config = listenerOf(member, redelivery);
-  if (!await client.stateConsumer(STREAM, config)) return void 0;
+  if (!await client.stateConsumer(STREAM, config)) return { answered: false };
   const left = deadline2 - client.clock.now();
   return client.pullOne(STREAM, config.durable_name, Math.max(LEAST_PULL_MS, Math.min(PULL_MS, left)));
 }
@@ -22847,8 +22869,8 @@ var ADAPTERS2 = {
     return { port, forward: forwardingOnNats(config, timing), keep: (options) => runKeeper(config, options), installation, where: config.server, close };
   }
 };
-function openBoard(config, { env, clock, running, timeout: timeout2, signal, stopUntilReached }) {
-  const timing = timingOf(config.leases, clock, { deadline: timeout2 === void 0 ? Infinity : clock.now() + timeout2, signal, stopUntilReached });
+function openBoard(config, { env, clock, running, timeout: timeout2, signal, finishingStop }) {
+  const timing = timingOf(config.leases, clock, { deadline: timeout2 === void 0 ? Infinity : clock.now() + timeout2, signal, finishingStop });
   return { ...ADAPTERS2[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing, deadline: timing.deadline };
 }
 
@@ -22986,9 +23008,17 @@ function sessionProcessId() {
 
 // src/system-clock.mjs
 import { setTimeout as wait } from "node:timers/promises";
+var LONGEST_TIMER_MS = 2 ** 31 - 1;
+function* timersOf(ms) {
+  let left = ms;
+  for (; left > LONGEST_TIMER_MS; left -= LONGEST_TIMER_MS) yield LONGEST_TIMER_MS;
+  yield left;
+}
 var systemClock = Object.freeze({
   now: () => Date.now(),
-  sleep: (ms, { signal } = {}) => wait(ms, void 0, { signal })
+  sleep: async (ms, { signal } = {}) => {
+    for (const length of timersOf(ms)) await wait(length, void 0, { signal });
+  }
 });
 
 // src/agy/idle.mjs
@@ -23094,7 +23124,7 @@ function processIo() {
   let resolved;
   const boardEnv = () => resolved ??= configFoundFromAnyFolder(process.env, () => process.cwd());
   const config = () => configured ??= readConfig({ env: boardEnv(), platform: process.platform, readFile: readFileSync2, homedir: homedir() });
-  const board = async ({ timeout: timeout2, signal, stopUntilReached } = {}) => opened2 ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout: timeout2, signal, stopUntilReached });
+  const board = async ({ timeout: timeout2, signal, finishingStop } = {}) => opened2 ??= openBoard(config(), { env: boardEnv(), clock: systemClock, running: process.argv[1], timeout: timeout2, signal, finishingStop });
   let above;
   const harnessAboveThis = () => above ??= harnessAbove(sessionProcessId(), readProcess);
   let identity;

@@ -45,19 +45,19 @@ const ADAPTERS = {
 
 /**
  * @param {{ adapter: string, leases?: object }} config as `readConfig` returns it
- * @param {{ env: Record<string, string | undefined>, clock: import('./system-clock.mjs').Clock, running: string, timeout?: number, signal?: AbortSignal, stopUntilReached?: AbortSignal }} context the process's
+ * @param {{ env: Record<string, string | undefined>, clock: import('./system-clock.mjs').Clock, running: string, timeout?: number, signal?: AbortSignal, finishingStop?: AbortSignal }} context the process's
  *   environment, the clock everything the board does reads the time and waits on, the file of the
  *   command that is running, whose folder holds the `board` entry a local board starts its forwarder
  *   from, and the command's time limit in milliseconds from now, where it has one: the deadline,
  *   held in the board's timing, by which either board ends every wait it makes for the command, as
  *   the shared submission and the local board's asks for a forwarder read it there; and the signal that
- *   stops the command, where it takes one, which the board's timing holds too, as `signal` or `stopUntilReached` (`Timing`)
+ *   stops the command, where it takes one, which the board's timing holds too, as `signal` or `finishingStop` (`Timing`)
  * @returns {{ port: import('./adapter.mjs').BoardPort, forward?: Function, keep?: Function, installation?: object, where: string, view?: string,
  *   close: () => Promise<void>, wakeInterval: number, timing: import('./timing.mjs').Timing, deadline: number }}
  *   the configured board, with its wake interval, its timing (the clock and the length of each
  *   lease) and the command's deadline on that clock, `Infinity` where it has none
  */
-export function openBoard(config, { env, clock, running, timeout, signal, stopUntilReached }) {
-  const timing = timingOf(config.leases, clock, { deadline: timeout === undefined ? Infinity : clock.now() + timeout, signal, stopUntilReached });
+export function openBoard(config, { env, clock, running, timeout, signal, finishingStop }) {
+  const timing = timingOf(config.leases, clock, { deadline: timeout === undefined ? Infinity : clock.now() + timeout, signal, finishingStop });
   return { ...ADAPTERS[config.adapter](config, { env, running, timing }), wakeInterval: config.wakeInterval, timing, deadline: timing.deadline };
 }

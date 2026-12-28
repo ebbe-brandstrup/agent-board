@@ -172,7 +172,7 @@ async function stoppedAtItsFirstAsk(failure) {
 test('a receiver told to stop before it reached the board ends saying it was stopped, having given the board its stop for that wait alone', async () => {
   const { outcome, records, given, stop } = await stoppedAtItsFirstAsk((signal) => signal.reason);
   assert.deepEqual([outcome.exitCode, outcome.value, records], [0, { handedOver: [], failed: [], ended: 'stopped' }, []]);
-  assert.deepEqual(given, [{ timeout: undefined, stopUntilReached: stop.signal }]);
+  assert.deepEqual(given, [{ timeout: undefined, finishingStop: stop.signal }]);
 });
 
 test('a refusal that meets a receiver as it is told to stop is told as the refusal it is', async () => {

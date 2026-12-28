@@ -22,7 +22,8 @@ import { stopOfTheRun } from './failures.mjs';
  * first connection, `close()`'s included, and none is begun after them: past `deadline` on `clock` with a refusal
  * `no-board`, since the command never learnt what the board holds, and at the stop with its reason. `reachedBy`
  * gives one piece of work another deadline for that wait. Once the board was reached they end nothing here, as a
- * command past them may have its end to record, for which a connection that was lost is made again.
+ * command past them may have its end to record, for which a connection that was lost is made again; its caller
+ * bounds that (`finishingBy`).
  *
  * With `signal`, the stop of the run the connection is for ends every wait for one being made, `close()`'s
  * included, with the signal's reason, however long the server leaves the connect unanswered; and none is

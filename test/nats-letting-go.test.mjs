@@ -2,10 +2,12 @@ import { eventually, settles, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
 import { clientOver } from '../src/nats/board-client.mjs';
+import { openNatsBoard } from '../src/nats/adapter.mjs';
 import { heldRecordOf } from '../src/nats/forwarding.mjs';
 import { lettingGoBy } from '../src/nats/letting-go.mjs';
+import { MemberId } from '../src/member-id.mjs';
 import { REQUEST_WAIT_MS, timingOf } from '../src/timing.mjs';
-import { steppedClock } from './support/values/clock.mjs';
+import { otherWorkFirst, steppedClock } from './support/values/clock.mjs';
 import { apiReply, connectionToUnreadBucket } from './support/values/nats/stub-connection.mjs';
 
 const VIEWS = ['view_a', 'view_b'];
@@ -143,3 +145,71 @@ test('one request wait from the stop is shared by all a run lets go of, and work
   assert.equal(await late, undefined);
   assert.equal(await lettingGoBy(timingOf(undefined, clock))(Promise.resolve('done')), 'done');
 });
+
+test('work under way as its run is stopped has one request wait from the stop, and nothing stays registered on the stop once it settled', async (t) => {
+  const clock = steppedClock();
+  const run = new AbortController();
+  const within = lettingGoBy(timingOf(undefined, clock, { signal: run.signal }));
+  await within(Promise.resolve('done'));
+  assert.equal(getEventListeners(run.signal, 'abort').length, 1);
+  let isOver = false;
+  const letting = within(never()).then(() => { isOver = true; });
+  clock.advance(60_000);
+  run.abort();
+  clock.advance(REQUEST_WAIT_MS - 1);
+  await otherWorkFirst();
+  assert.equal(isOver, false);
+  clock.advance(1);
+  await settles(t.signal, letting, 'the work is given up');
+});
+
+const critic = MemberId.parse('run/critic');
+const LIMIT_MS = 60_000;
+
+/**
+ * The port of a command that records its end, its limit `LIMIT_MS` off, over a connection that was reached and
+ * answers nothing more. `lose()` closes the connection, and one made after it is never answered.
+ */
+function reachedThenSilent() {
+  const clock = steppedClock();
+  const command = new AbortController();
+  let isLost = false;
+  let connects = 0;
+  const made = { member: critic, clock, isClosed: () => isLost, close: never, whileOpen: (work) => { work.catch(() => {}); return never(); } };
+  const timing = timingOf(undefined, clock, { deadline: clock.now() + LIMIT_MS, finishingStop: command.signal });
+  const opened = openNatsBoard({ server: 'nats://stub' }, {}, timing, { connect: async () => { connects += 1; return connects === 1 ? made : never(); } });
+  return { ...opened, clock, stop: () => command.abort(), lose: () => { isLost = true; }, connects: () => connects };
+}
+
+const isUnanswered = (error) => error.code === 'no-board' && /past its stop or its time limit/.test(error.message);
+
+/** What a command that was reached waits on: a silent server, and a connection it lost being made again. */
+const WAITS_ON = { 'a server gone silent': () => {}, 'a lost connection being made again': ({ lose }) => lose() };
+for (const [what, before] of Object.entries(WAITS_ON)) {
+  for (const [end, endedBy] of Object.entries({ stop: ({ stop }) => stop(), limit: ({ clock }) => clock.advance(LIMIT_MS) })) {
+    test(`past its ${end} a command that records its end has one request wait in all for ${what}, its closing included`, async (t) => {
+      const reached = reachedThenSilent();
+      const { port, clock, close } = reached;
+      const first = port.nextUnread(critic, { session: 's' }).catch((error) => error);
+      await eventually(t.signal, reached.connects, (connects) => connects === 1, 'the board is reached');
+      await otherWorkFirst();
+      before(reached);
+      let refusal;
+      const recording = port.memberState(critic).catch((error) => { refusal = error; });
+      await otherWorkFirst();
+      endedBy(reached);
+      clock.advance(REQUEST_WAIT_MS - 1);
+      await otherWorkFirst();
+      assert.equal(refusal, undefined);
+      clock.advance(1);
+      await settles(t.signal, recording, 'the recording is given up');
+      assert.ok(isUnanswered(refusal), String(refusal));
+      assert.ok(isUnanswered(await settles(t.signal, first, 'the look is given up')));
+      const later = port.memberState(critic).catch((error) => error);
+      const closing = close().catch((error) => error);
+      clock.advance(0);
+      assert.ok(isUnanswered(await settles(t.signal, later, 'work begun after it is given no more')));
+      await settles(t.signal, closing, 'the closing is given no more');
+    });
+  }
+}

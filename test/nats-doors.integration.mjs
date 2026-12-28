@@ -235,7 +235,7 @@ test('what a member is told of a message it may not read, as it replies to it, r
   assert.equal(await answersAbout(await placed(() => ({}))), toldOfIntact[0], 'a message the board does not hold');
 });
 
-test('against a server that accepts and never answers each command ends by its --timeout, its output whole: board-read telling its user in one sentence that the read is kept and the turn not recorded, a listen and a receiver refused no-board', async (t) => {
+test('against a server that accepts and never answers a command with a --timeout ends long before its connection lease, its output whole: board-read telling its user in one sentence that the read is kept and the turn not recorded, a listen and a receiver refused no-board', async (t) => {
   const { env, keep, run, grants, server } = await installation(t);
   const mute = createServer(() => {});
   mute.listen(0, '127.0.0.1');

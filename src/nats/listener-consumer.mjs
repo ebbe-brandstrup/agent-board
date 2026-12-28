@@ -23,19 +23,21 @@ export async function stateConsumer(askingOnce, stream, config) {
  * Asks a pull consumer for its next message once, waiting at most `wait` milliseconds. Its caller
  * asks again, since only the caller knows how long it may wait.
  *
- * @returns {Promise<Readonly<import('./stored-messages.mjs').StoredMessage> | undefined>} the message, its
- *   `reply` the subject that acknowledges it; `undefined` where the pull ends with none: the server says so, with whatever status; it leaves
- *   the pull unanswered `requestWait` past its wait; or no consumer is there to answer it
+ * @returns {Promise<{ answered: boolean, message?: Readonly<import('./stored-messages.mjs').StoredMessage> }>} the message, its
+ *   `reply` the subject that acknowledges it; none where the server says so, with whatever status, or says that no consumer is
+ *   there to answer; and `answered` false where it leaves the pull unanswered `requestWait` past its wait
  */
 export async function pullOne(nc, stream, consumer, wait, requestWait) {
   const expires = Math.max(Math.ceil(wait), 1);
   try {
-    return await answeredAsStored(async () => {
+    const message = await answeredAsStored(async () => {
       const answer = await nc.request(`$JS.API.CONSUMER.MSG.NEXT.${stream}.${consumer}`, JSON.stringify({ batch: 1, expires: nanos(expires) }), { timeout: expires + requestWait });
       return answer.headers?.code > 0 ? undefined : answer;
     });
+    return { answered: true, message };
   } catch (error) {
-    if (isUnansweredInTime(error) || error?.cause instanceof NoRespondersError) return undefined;
+    if (isUnansweredInTime(error)) return { answered: false };
+    if (error?.cause instanceof NoRespondersError) return { answered: true };
     throw error;
   }
 }

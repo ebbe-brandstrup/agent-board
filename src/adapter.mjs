@@ -66,7 +66,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   given, and on NATS past it by as long as the server takes to answer the look under way, 10.25 s
  *   at most; `undefined` when the wait ends with none. A message that waits already is taken
  *   whatever the `timeout`, 0 included, on NATS where the server answers in that time and is reached by the
- *   command's deadline (`Timing`), or within 5 s where `timeout` is 0; it is refused `no-board` otherwise. Until `ack()` resolves, no later message is
+ *   command's deadline (`Timing`), or within 5 s where that comes sooner. It is refused `no-board` where the server is not
+ *   reached by then, or answered no look. Until `ack()` resolves, no later message is
  *   taken, and the same message is taken again: at once on the local board, and on NATS once its
  *   acknowledgement wait has passed.
  * - `nextUnread(member, { session, holder?, timeout?, except? })` resolves to the oldest message to the

@@ -9,6 +9,7 @@ import { requireSessionId } from '../session-id.mjs';
 import { unlessStopped } from './asking-again.mjs';
 import { connectBoard } from './connect.mjs';
 import { stopOfTheRun } from './failures.mjs';
+import { finishingBy } from './letting-go.mjs';
 import { reconnecting } from './reconnecting.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { inbox } from './inbox.mjs';
@@ -78,17 +79,19 @@ const LOOK_PACE_MS = 500;
  * @param {import('../timing.mjs').Timing} timing the clock the port reads, and the stop of the command, where
  *   it gives one, which ends every operation of the port's but a submission with its reason, wherever that waits, and
  *   refuses one begun after it so; `close` then lets go of what they held on the server (`lettingGoBy`). Its
- *   deadline and its `stopUntilReached` end the wait for the first connection (`reconnecting`)
- * @param {{ harnessLives?: (recorded: object | undefined) => Promise<'alive' | 'gone' | 'unknown'> }} [checks]
- *   how a recorded harness process is checked; on this host, by default
+ *   deadline and its `finishingStop` end the wait for the first connection (`reconnecting`), and for a command that
+ *   gives a `finishingStop` they bound every operation once the board was reached, and `close` (`finishingBy`)
+ * @param {{ harnessLives?: (recorded: object | undefined) => Promise<'alive' | 'gone' | 'unknown'>, connect?: typeof connectBoard }} [reaches]
+ *   how a recorded harness process is checked, on this host by default; and how the server is connected to
  * @returns {{ port: import('../adapter.mjs').BoardPort, close: () => Promise<void> }}
  */
-export function openNatsBoard(config, env, timing, { harnessLives = harnessLivesHere } = {}) {
-  const connection = reconnecting(() => connectBoard(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.stopUntilReached, deadline: timing.deadline, clock: timing.clock } });
+export function openNatsBoard(config, env, timing, { harnessLives = harnessLivesHere, connect = connectBoard } = {}) {
+  const connection = reconnecting(() => connect(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.finishingStop, deadline: timing.deadline, clock: timing.clock } });
+  const finishing = timing.finishingStop === undefined ? (work) => work : finishingBy({ ...timing, signal: timing.finishingStop }, config.server);
   /** An operation that settles as a whole once the connection closes. `reachedBy(...args)` is how long it waits for the first connection, where that is not until the command's deadline. */
   const as = (operation, reachedBy = () => undefined) => async (...args) => {
     if (timing.signal?.aborted) throw stopOfTheRun(timing.signal.reason);
-    return unlessStopped(() => connection.whileOpen((opened) => operation(opened, ...args), { reachedBy: reachedBy(...args) }), timing.signal);
+    return finishing(unlessStopped(() => connection.whileOpen((opened) => operation(opened, ...args), { reachedBy: reachedBy(...args) }), timing.signal));
   };
   /** An operation asked as its first argument, `requireCaller` asked of it first, so the operation itself never asks. */
   const asCaller = (operation, reachedBy) => as((client, caller, ...asked) => {
@@ -96,9 +99,9 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     return operation(client, caller, ...asked);
   }, reachedBy);
   /** A submission, whose door settles each step itself, on the connection as it is then, so it knows whether its request may be written. */
-  const submitting = (operation) => async (...args) => operation(await connection.open(), ...args);
-  /** A look for a message that waits already is made whatever the time limit, so one given no time has a request's wait to reach the board in. */
-  const reachedForOneLook = (_member, { timeout } = {}) => (timeout === 0 ? timing.clock.now() + timing.requestWait : undefined);
+  const submitting = (operation) => (...args) => finishing(connection.open().then((client) => operation(client, ...args)));
+  /** A message that waits already is handed over whatever the time limit, so a listener has a request's wait at least to reach the board in. */
+  const reachedForOneLook = () => Math.max(timing.deadline, timing.clock.now() + timing.requestWait);
   const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives });
   const successorOf = as((client, member) => publishedSuccessorOf(client, requireMemberId(member)));
   const lookUps = { memberState: members.memberState, successorOf };
@@ -134,7 +137,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     records: asCaller((client, _reader, { after } = {}) => readRecords(client, after)),
     mayPost: asCaller((client) => grantedToPost(client)),
   });
-  return { port, close: connection.close };
+  return { port, close: () => finishing(connection.close()) };
 }
 
 /** A connection's client, with the member's unread messages, wake record and turn record kept over it. */
@@ -213,6 +216,7 @@ async function posts(client, reader, from, { after } = {}) {
  * answered. So the wait runs past that end by the rest of the look under way as it passes: the
  * server's answers to a statement and a pull of `LEAST_PULL_MS` at least, 10.25 s at most. A message
  * that waits as the wait begins is heard, whatever `timeout` is, where the server answers in that time.
+ * A wait in which the server answered no look is refused, as it does not know that no message waits.
  *
  * A message taken is the taker's whatever becomes of its acknowledgement, which is published and
  * flushed to the server rather than asked for and waited on, since the server hands the message again
@@ -226,13 +230,16 @@ async function posts(client, reader, from, { after } = {}) {
  * @param {{ leases: { redelivery: number }, deadline: number }} timing
  * @returns {Promise<{ message: object, ack: () => Promise<void> } | undefined>} undefined where the
  *   wait ends with no message
+ * @throws {BoardRefusal} `no-board` where it ends with no look answered
  */
 export async function take(client, member, { timeout } = {}, { leases, deadline: commandEnds }) {
   const { clock } = client;
   const deadline = Math.min(clock.now() + (timeout ?? Infinity), commandEnds);
+  let wasAnswered = false;
   for (;;) {
     const paced = Math.min(clock.now() + LOOK_PACE_MS, deadline);
-    const pulled = await lookedOnce(client, member, deadline, leases.redelivery);
+    const { answered, message: pulled } = await lookedOnce(client, member, deadline, leases.redelivery);
+    wasAnswered ||= answered;
     const message = pulled === undefined ? undefined : itemOf(pulled);
     if (message !== undefined && !isSettledAsRecorded(message)) return { message: handedItem(message), ack: () => client.acknowledge(pulled.reply) };
     if (pulled !== undefined) {
@@ -240,14 +247,16 @@ export async function take(client, member, { timeout } = {}, { leases, deadline:
       continue;
     }
     if (clock.now() < paced) await clock.sleep(paced - clock.now());
-    if (clock.now() >= deadline) return undefined;
+    if (clock.now() < deadline) continue;
+    if (!wasAnswered) throw new BoardRefusal('no-board', "the board's server answered no look for a message, over a connection that is open");
+    return undefined;
   }
 }
 
-/** One look for the member's next message; undefined where it finds none, or the server left its listener unstated. */
+/** One look for the member's next message, as `pullOne` gives it; not answered either where the server left the listener's statement so. */
 async function lookedOnce(client, member, deadline, redelivery) {
   const config = listenerOf(member, redelivery);
-  if (!(await client.stateConsumer(STREAM, config))) return undefined;
+  if (!(await client.stateConsumer(STREAM, config))) return { answered: false };
   const left = deadline - client.clock.now();
   return client.pullOne(STREAM, config.durable_name, Math.max(LEAST_PULL_MS, Math.min(PULL_MS, left)));
 }

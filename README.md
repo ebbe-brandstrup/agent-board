@@ -448,8 +448,9 @@ A member's session hears the board through a **receiver**, the `board-receive` c
 The receiver waits on the member's inbox, keeps the member present while it runs, and wakes the session with its unread
 messages the way that harness takes text without anything typed. A member has one receiver: starting one retires the
 one before, and a receiver ends with its session. A member is present while its receiver runs: a receiver that ends
-as the member's receiver, however it ends, a signal included, withdraws the member's presence as it ends, and one
-killed outright leaves it to lapse with the receiver's lease.
+as the member's receiver, however it ends, a signal included, withdraws the member's presence as it ends. One
+killed outright, or whose NATS server does not answer within 5 seconds of its stop or its time limit, leaves it to lapse with
+the receiver's lease.
 
 **A wake is bounded.** Each wake is a model turn, so a receiver wakes its session at most once per **wake interval**,
 the board's `wakeInterval` setting in milliseconds (10,000 unless the configuration sets one), counted from the

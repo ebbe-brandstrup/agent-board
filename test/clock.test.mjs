@@ -1,5 +1,6 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { timersOf } from '../src/system-clock.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 
 test('a sleep moves the time on by its length, and an hour of sleeping takes no time', async () => {
@@ -34,4 +35,9 @@ test('advance moves the time on, and the lengths slept are kept in order', async
   await clock.sleep(7);
   await clock.sleep(3);
   assert.deepEqual([clock.now(), clock.slept], [25, [7, 3]]);
+});
+
+test('a sleep longer than one timer can wait is waited in several, none longer than a timer holds, that add up to it', () => {
+  const LONGEST = 2 ** 31 - 1;
+  assert.deepEqual([[...timersOf(20)], [...timersOf(LONGEST)], [...timersOf(2 * LONGEST + 5)]], [[20], [LONGEST], [LONGEST, LONGEST, 5]]);
 });

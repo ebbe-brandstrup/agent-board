@@ -52,6 +52,7 @@ export const RECEIVE = harnessDoor({
     `On ${harnessesWhere(({ handOver }) => handOver.by === 'exit')} it ends once it has handed some over, and its harness has the next receiver started; on ${harnessesWhere(({ handOver }) => handOver.by === 'command')} it goes on.`,
     `On ${harnessesWhere(({ earliestWake }) => earliestWake > 0)} it hands nothing over in its first second, as the harness would show its agent the message twice.`,
     'It also ends when the session ends or a newer receiver replaces it, and, waking nobody, --timeout milliseconds after the command started, where it had reached the board by then; one that had not is refused `no-board` then.',
+    'On a NATS board it has 5 seconds past its stop or its --timeout to record that it ended; where the server does not answer by then it is refused `no-board`, and the member reads as listening until the receiver\'s lease lapses.',
     "It records no turn and marks nothing read that a session was shown: the harness's other doors do. As it serves, it asks the board again for each read the member keeps on this machine.",
     `On ${harnessesWhere(receiverReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ session }) => session.from === 'argument')} --session names the session; on ${harnessesWhere(({ session }) => session.from === 'environment')} the session comes from the environment; on ${harnessesWhere(({ eventName }) => eventName.from === 'argument')} --event names the event; on ${harnessesWhere(({ run }) => run.from === 'argument')} --session-start gives the reason a session started.`,
     `On ${harnessesWhere(({ hook }) => hook.waits)}, which waits for its hooks to end, the hook starts the receiver apart from itself, giving it --harness-process, and ends once that one listens.`,
@@ -89,7 +90,7 @@ export const RECEIVE = harnessDoor({
 async function received(asking, { member, harness, session, runStart, atTurnEnd, timeLeft, effects }, io) {
   const kept = await io.keptReads(member);
   if (!runsInBackground(harness, io.env)) return new Answer(NOT_ARMED);
-  const { port, wakeInterval, timing } = await io.board({ timeout: timeLeft(), stopUntilReached: effects.stop });
+  const { port, wakeInterval, timing } = await io.board({ timeout: timeLeft(), finishingStop: effects.stop });
   const receiving = receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeLeft(), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
   try {
     return answerFor(await receiving);
