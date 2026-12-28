@@ -236,3 +236,11 @@ is read whole from standard input. They are being restored. The other behaviours
 - **For the captain to accept,** in KNOWN_LIMITATIONS: after Escape the message goes to another conversation and the first may still show it at its
   next prompt; and each open conversation keeps a receiver process of 80 to 110 MB.
 - Trial run of the full gate on `db1b0c5`: passed in 498 s, load average 14 to 34 on 16 cores.
+
+## 2026-12-28: second review of agy, and a gate under load
+
+- **All six findings are closed,** and the reviewer would keep the design: 15 of 15 dismissals on real agy went back to the right conversation.
+- **One gap is sent back.** Where a message was handed to a conversation whose turn then hangs, and its user goes on in another, the sender is
+  told nothing until the hang ends, as the forwarder judges reach by the serving conversation's run alone. With it goes the second rate of
+  looking while standing by.
+- **Trial run of the full gate** on `6539852` beside 48 busy processes: passed in 1043 s, load average 136 at its end on 16 cores.
