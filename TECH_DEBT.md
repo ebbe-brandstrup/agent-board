@@ -864,6 +864,15 @@ while another process opened it: about 20 ms of processor time for a list of 5 M
 a presence lease and only while a conversation's turn outlasts that lease. Revisit when agy tells a program of its
 own which conversations it holds.
 
+## A sender can be told too early of a message in a long turn of an agy conversation its user has left
+
+The member's record holds the turn of the conversation that serves, and nothing of another's. A message handed to one agy
+conversation, whose user then goes on in another, gets its undeliverable fact a turn lease and an undeliverable lease after the
+hand-over (`lastInReach`), 15 minutes at the defaults, also where the turn is at work and has not come to the message yet. With
+one conversation, each tool call would renew the turn's claim and hold the fact back. The read is recorded once it comes, and
+stands beside the fact. Rejected: a turn claim for each conversation in the wake record, a write per tool call for a case that
+takes a turn of a quarter of an hour in a conversation its user has left. Revisit when that is seen in real use.
+
 ## Every conversation of an agy process keeps a receiver of its own
 
 agy runs no hook as a conversation is dismissed, deleted or left, and begins a turn in a conversation whose background command

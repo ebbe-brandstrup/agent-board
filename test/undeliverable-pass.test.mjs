@@ -4,8 +4,8 @@ import { settledRetirements } from '../src/forwarder/returning.mjs';
 import { awaitedMessages, undeliverableDecided } from '../src/forwarder/undeliverable-pass.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { EMPTY_WAKE_RECORD } from '../src/wake-record.mjs';
-import { at, attached, text } from './support/values/member-records.mjs';
+import { EMPTY_WAKE_RECORD, withWake } from '../src/wake-record.mjs';
+import { at, attached, harness, newer, text, turnLease } from './support/values/member-records.mjs';
 
 const BOUND = 5 * 60_000;
 /** Grants that define no member, so every message the pass follows is out of reach. */
@@ -77,6 +77,18 @@ test('no message is undeliverable for want of its recipient in the grants while 
   const listening = { ...store, memberRecordOf: async () => ({ record: attached({ until: text(59) }) }) };
   const timing = { clock: { now: () => at(30) }, leases: { undeliverable: BOUND } };
   assert.equal(await undeliverableDecided(listening, awaitedMessages(settledRetirements()), { grantsNow: async () => cut, timing, here: NOWHERE, sayFault: () => {}, progressed }), 0);
+});
+
+test('A24 a pass counts the turn a hand-over to another conversation began by the board\'s turn lease', async () => {
+  const { store, progressed } = boardOfMessages(1);
+  const [{ id }] = (await store.postedSince(undefined, progressed)).messages;
+  const wakes = withWake(EMPTY_WAKE_RECORD, { session: newer, ids: [id], at: at(3), holder: harness }, new Set());
+  const handedElsewhere = { ...store, memberRecordOf: async () => ({ record: attached({ until: text(59) }) }), wakeRecordOf: async () => ({ record: wakes }) };
+  const writtenAt = async (minutes) => {
+    const timing = { clock: { now: () => at(minutes) }, leases: { undeliverable: BOUND, turn: turnLease } };
+    return undeliverableDecided(handedElsewhere, awaitedMessages(settledRetirements()), { grantsNow: async () => ({ members: new Map([['run/member-0', {}]]), faults: [] }), timing, here: NOWHERE, sayFault: () => {}, progressed });
+  };
+  assert.deepEqual([await writtenAt(17), await writtenAt(18)], [0, 1]);
 });
 
 test('A68 a run says whom each message it finds posted is to, once, as it finds it', async () => {

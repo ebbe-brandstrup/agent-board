@@ -6914,6 +6914,13 @@ function conversationsUnder(record, process2) {
 function handedAt(record, session, process2) {
   return new Map(Object.entries(runAsHeldBy(record, session, process2)).map(([id, { since }]) => [id, since]));
 }
+function handOverUnder(record, { id, session, process: process2 }) {
+  const others = runsUnder(record, process2).filter(([of]) => of !== session.toString());
+  const toAnother = others.map(([, run2]) => run2[id]).find((handOver) => handOver?.state === "handed");
+  if (toAnother !== void 0) return { since: toAnother.since, toAnother: true };
+  const since = handedAt(record, session, process2).get(id);
+  return since === void 0 ? void 0 : { since, toAnother: false };
+}
 function handedIds(record) {
   return [...new Set(Object.values(record.runs).flatMap((run2) => Object.keys(run2)))];
 }
@@ -8912,21 +8919,20 @@ function returnedToSenders(store, { grants, grantsNow, settled, now, most, progr
 }
 
 // src/forwarder/undeliverable.mjs
-function undeliverableNow({ message, handedAt: handedAt2, handable, state, now, bound }) {
+function undeliverableNow({ message, handOver, handable, state, now, bound, turnLease }) {
   if (outcomeOf(message.facts) !== void 0) return void 0;
-  if (!isOutOfReach({ handable, waiterAttached: state.waiterAttached, handed: handedAt2 !== void 0 })) return void 0;
-  if (state.state === "working") return void 0;
-  if (!isPastBound(lastInReach({ message, handedAt: handedAt2, state }), now, bound)) return void 0;
+  if (!isOutOfReach({ handable, waiterAttached: state.waiterAttached, handed: handOver !== void 0 })) return void 0;
+  if (!isPastBound(lastInReach({ message, handOver, state, turnLease }), now, bound)) return void 0;
   return state.since === void 0 ? { state: state.state } : { state: state.state, since: state.since };
 }
-function undeliverableGiven({ message, record, harnessLives: harnessLives2, wakes, granted, now, bound }) {
+function undeliverableGiven({ message, record, harnessLives: harnessLives2, wakes, granted, now, bound, turnLease }) {
   const state = stateOf(record, { now, harnessLives: harnessLives2 });
   const handable = granted && "record" in wakes;
-  return undeliverableNow({ message, handedAt: handedToWaitersRun(message, record, wakes), handable, state, now, bound });
+  return undeliverableNow({ message, handOver: handedUnderWaitersProcess(message, record, wakes), handable, state, now, bound, turnLease });
 }
-function undeliverableFacts({ messages, observedOf, now, bound }) {
+function undeliverableFacts({ messages, observedOf, now, bound, turnLease }) {
   return messages.flatMap((message) => {
-    const decided2 = undeliverableGiven({ message, ...observedOf(message.to), now, bound });
+    const decided2 = undeliverableGiven({ message, ...observedOf(message.to), now, bound, turnLease });
     return decided2 === void 0 ? [] : [newFact({ fact: "undeliverable", about: message.id, by: message.to, at: timeText(now), ...decided2 })];
   });
 }
@@ -8939,12 +8945,15 @@ function isPastBound(moment, now, bound) {
 function isOutOfReach({ handable, waiterAttached, handed }) {
   return !handable || !waiterAttached || handed;
 }
-function handedToWaitersRun(message, record, wakes) {
+function handedUnderWaitersProcess(message, record, wakes) {
   if (record === void 0 || !("record" in wakes)) return void 0;
-  return handedAt(wakes.record, record.session, record.harness).get(message.id.toString());
+  return handOverUnder(wakes.record, { id: message.id.toString(), session: record.session, process: record.harness });
 }
-function lastInReach({ message, handedAt: handedAt2, state }) {
-  const moments = [msOfTime(message.at), state.since === void 0 ? void 0 : msOfTime(state.since), handedAt2];
+function lastInReach({ message, handOver, state, turnLease }) {
+  const delivered = msOfTime(message.at);
+  if (handOver?.toAnother && state.state !== "offline") return Math.max(delivered, handOver.since + turnLease);
+  if (state.state === "working") return Infinity;
+  const moments = [delivered, state.since === void 0 ? void 0 : msOfTime(state.since), handOver?.since];
   return Math.max(...moments.filter((moment) => moment !== void 0));
 }
 function followedKey({ id }) {
@@ -8990,11 +8999,12 @@ function awaitedMessages({ posted: toldOf, isPartWay }) {
   }
 }
 async function undeliverableDecided(store, awaited, { grantsNow, timing, here, sayFault, progressed }) {
-  const [now, bound] = [timing.clock.now(), timing.leases.undeliverable];
+  const { undeliverable: bound, turn: turnLease } = timing.leases;
+  const now = timing.clock.now();
   const messages = await awaited.due(store, { now, bound, sayFault, progressed });
   if (messages.length === 0) return 0;
   const observed = await observedRecipients(store, messages, { grants: await grantsNow(), here, sayFault, progressed });
-  const facts3 = undeliverableFacts({ messages, observedOf: (member) => observed.get(member.toString()), now, bound });
+  const facts3 = undeliverableFacts({ messages, observedOf: (member) => observed.get(member.toString()), now, bound, turnLease });
   const byId = new Map(messages.map((message) => [followedKey(message), message]));
   const decided2 = facts3.map((fact) => ({ fact, message: byId.get(followedKey({ id: fact.about })) }));
   const written = await store.append(decided2, progressed);

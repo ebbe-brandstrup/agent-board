@@ -116,6 +116,25 @@ export function handedAt(record, session, process) {
   return new Map(Object.entries(runAsHeldBy(record, session, process)).map(([id, { since }]) => [id, since]));
 }
 
+/**
+ * Which of a process's conversations a message was handed to: another than `session` that `process` holds, where its run
+ * holds the message as handed, as a receiver of `session` passes it over then (`handedTo`), and otherwise `session` itself,
+ * where its run holds the message, released or not.
+ *
+ * @param {WakeRecord} record
+ * @param {{ id: string, session: SessionId | string, process?: Holder }} message its id's text, the session that serves and the
+ *   harness process holding it
+ * @returns {{ since: number, toAnother: boolean } | undefined} the moment of its first hand-over to that run, and whether the
+ *   run is another conversation's; undefined where it was handed to none of them
+ */
+export function handOverUnder(record, { id, session, process }) {
+  const others = runsUnder(record, process).filter(([of]) => of !== session.toString());
+  const toAnother = others.map(([, run]) => run[id]).find((handOver) => handOver?.state === 'handed');
+  if (toAnother !== undefined) return { since: toAnother.since, toAnother: true };
+  const since = handedAt(record, session, process).get(id);
+  return since === undefined ? undefined : { since, toAnother: false };
+}
+
 /** @param {WakeRecord} record @returns {string[]} the ids of every message the record holds for any run, released or not, once each */
 export function handedIds(record) {
   return [...new Set(Object.values(record.runs).flatMap((run) => Object.keys(run)))];

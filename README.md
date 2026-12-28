@@ -484,11 +484,15 @@ recorded as any read is, and both stand. `board state` gives each state's `means
 
 **No message ends in silence.** The forwarder writes a message's undeliverable fact once, for as long as the board's
 `undeliverable` lease, no session of its recipient was in reach to read it: no receiver or heartbeat of the member's
-was attached, or the session its receiver serves was handed the message and did not read it, or the grants no longer
-define the member.
+was attached, or the session its receiver serves, or another conversation of the same harness process, was handed the
+message and did not read it, or the grants no longer define the member.
 A session in a turn holds the fact back while its turn lasts, since a turn reads what reached it; nothing else does, so
 a harness that reports no turns still gets every fact. A turn is the harness process's that claimed it, so a turn a
-process left claimed when it was killed ends once another process takes the session up and arms its receiver. A member dropped from the grants is handed nothing more on a
+process left claimed when it was killed ends once another process takes the session up and arms its receiver. Where one
+harness process holds several conversations, as agy's does, the turn that counts is the one of the conversation the message
+was handed to. The board records only the turns of the conversation that serves, so another's is taken to last a `turn` lease
+from the hand-over: its sender is told an `undeliverable` lease after that, 15 minutes at the defaults, as with one
+conversation that hangs, whatever goes on in the others meanwhile. A member dropped from the grants is handed nothing more on a
 local board, and on a NATS board once its credential is revoked.
 
 **A run of a session is handed each message once.** A receiver learns its session from its harness. Before each wake
