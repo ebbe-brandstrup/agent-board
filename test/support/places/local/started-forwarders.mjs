@@ -6,7 +6,8 @@ import { eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
  * The processes that run in a board folder: the forwarders the board's commands started, which no
  * case started and so none holds a handle to. The starter runs each in the board folder, whatever it
  * goes on to do, so one that lost the claim, failed or has not yet claimed is found as well as the one
- * that holds the lease; nothing else a case runs has the board folder as its working folder.
+ * that holds the lease. Nothing else a case runs has the board folder as its working folder but a
+ * command a case runs there so that what it starts apart from itself is found and ended with the board.
  *
  * Linux names a process's working folder in `/proc`; elsewhere `lsof` lists the processes whose
  * working folder it is.

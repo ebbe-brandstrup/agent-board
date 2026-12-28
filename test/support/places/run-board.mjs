@@ -20,14 +20,15 @@ export async function runBoard(args, env, input) {
 }
 
 /**
- * Runs the package's command `name` with `args` in `env`, with `stdin` on its standard input.
+ * Runs the package's command `name` with `args` in `env`, with `stdin` on its standard input, in the folder `cwd`, the
+ * test's own where not given.
  *
  * @returns {Promise<{ status: number, stdout: string, stderr: string }>}
  * @throws {Error} where the command fails in a way its contract does not tell of (`isAccountedFor`): a refusal
  *   whose code the contract leaves out, or an end that is not recognised, such as a crash
  */
-export async function runCommand(name, args, env, { stdin } = {}) {
-  const ended = await runProcess(process.execPath, [commandPath(name), ...args], { env, stdin });
+export async function runCommand(name, args, env, { stdin, cwd } = {}) {
+  const ended = await runProcess(process.execPath, [commandPath(name), ...args], { env, stdin, cwd });
   if (ended.status === 0 || isAccountedFor(name, ended, await helpOf(name, helpArgsFor(name, args)))) return ended;
   throw new Error(`${[name, ...args].join(' ')} exited ${ended.status} with no refusal its contract names, nor any other end recognised: ${ended.stdout}${ended.stderr}`);
 }
