@@ -298,3 +298,6 @@ to matter.
 conversations; each open agy conversation keeps a receiver process of 80 to 110 MB; agy drops a message handed over while it ends a failed turn; an
 `Interrupt` hook of Codex's slower than about 3 s leaves the member `working`; and the cases of the hook commands rest on the product's fixed 5 s.
 The gate is far from its aim of 90 s, which this effort did not set out to change.
+
+The captain accepted all five limits, and asked for one entry more in `TECH_DEBT.md`: the receiver implemented again in a language that takes less
+memory.

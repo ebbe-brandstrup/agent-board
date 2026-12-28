@@ -892,6 +892,17 @@ seconds of processor time a minute, and on NATS 3 requests a second, as each rea
 Rejected: one receiver for them all, since it would belong to one conversation, and end with it. Revisit when agy
 wakes a conversation from outside, or runs a hook as one is left.
 
+## A waiting receiver takes the memory of a whole Node process
+
+A receiver is a Node program, one process for each session that listens, and it does little but wait. One waiting on agy, measured on
+macOS with Node 24, holds 41 MB of its own and shows as 85 MB with the Node code that every Node process shares. An idle Node process holds
+11 MB and shows as 39 MB, so about 30 MB of a receiver is what it loads and keeps, and the rest is Node's floor. The cost grows with
+the sessions open on a machine, and most with agy, where each open conversation has one. The owner wants the receiver implemented again in
+a language that costs less to keep waiting. What that has to settle: the receiver shares the board's rules, its records' forms and both boards'
+clients with the commands, and a second copy of them in another language would drift. So the part that waits is the candidate for the
+small program, with the commands run for what a wake needs. Measure first what a receiver that loads less saves. Revisit when many
+sessions share a machine, or when the receiver is next changed at large.
+
 ## agy shows its user nothing a hook prints
 
 Every harness's door tells why the board refused it, or why a read was not written, by the harness's own means. agy 1.6.3
