@@ -53,3 +53,14 @@ Rejected: longer limits, which only move the load at which a case fails.
 - `board-receive --timeout T` can take about 2T where its forwarder is slow. Which reading its contract supports is being looked at.
 
 **A reader went wrong:** one early stub claimed that signalled process ids had been reused. The reader withdrew it.
+
+## 2026-12-28: the last two readings, and three more faults of the board
+
+- **After `/new` in agy, the old and the new conversation take the receiver from each other without end.** Seen with nothing
+  injected: 44 to 69 model turns in 20 s of an idle session, four runs of four. The flow's case passed because its wait is long.
+- **Removing the `views` folder can end a running forwarder,** though `KNOWN_LIMITATIONS.md` tells users to do nothing.
+- **A post made just after a grants change can be refused for good,** as a pass reads the grants before it lists the requests.
+
+A case that passes slowly had hidden the first. The readers' question "can it pass while proving nothing" found it, not a failure.
+
+Seven lanes fix the findings, split by the files they own.
