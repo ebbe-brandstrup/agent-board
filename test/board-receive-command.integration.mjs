@@ -1,7 +1,7 @@
 import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { copyFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commandPath } from './support/places/commands.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
@@ -255,6 +255,41 @@ for (const [kind, { open, verifiedBy }] of Object.entries(BOARDS)) {
     });
   });
 }
+
+describe('where the receiver of an agy conversation is killed, one standing by for another conversation of the process hands the next message over', () => {
+  /** How long each way of learning that the conversation has left takes: with agy's word the leases stay as they are by default, far longer than a case waits for a turn's. */
+  const WAYS = {
+    'as soon as agy keeps no folder of that conversation': { leases: {}, agyKeeps: ['stands-by'] },
+    'a turn lease after it last served, where agy says nothing': { leases: { presence: 1_500, turn: 3_000 } },
+  };
+  for (const [when, { leases, agyKeeps }] of Object.entries(WAYS)) {
+    test(when, async ({ signal }) => {
+      const board = await newLocalBoard({ leases });
+      const started = [];
+      try {
+        await board.grant(GRANTS);
+        await board.start();
+        const dataFolder = await scratch();
+        for (const conversation of agyKeeps ?? []) await mkdir(path.join(dataFolder, 'brain', conversation), { recursive: true });
+        const receiving = async (conversation) => {
+          const receiver = await agyReceiver({ ...board.envOf(critic), ...(agyKeeps === undefined ? {} : { ANTIGRAVITY_APP_DATA_DIR: dataFolder }) }, conversation);
+          started.push(receiver);
+          return receiver;
+        };
+        const serving = await receiving('serves');
+        await eventually(signal, () => board.present(critic), (present) => present, 'the first receiver serves');
+        serving.child.kill('SIGKILL');
+        await serving.exited;
+        const other = await receiving('stands-by');
+        const { value: posted } = await board.run(['post', '--from', builder, '--to', critic, 'for the one left']);
+        const [status] = await settles(signal, other.exited, 'the receiver standing by hands the message over');
+        assert.deepEqual([status, await other.stdout], [0, frameOf(posted, 'for the one left')]);
+      } finally {
+        await allInTurn([() => stopAll(started), () => board.close()]);
+      }
+    });
+  }
+});
 
 describe('a receiver that leaves the ask of a kept read waiting', () => {
   test('ends once it has handed a message over, though the board has not decided the read', async () => {

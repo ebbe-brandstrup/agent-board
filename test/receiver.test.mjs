@@ -479,18 +479,25 @@ test('a receiver standing by waits out a board it cannot reach, where one that s
   await assert.rejects(walked(agyReceiver, { presence: (_ask, { time }) => { if (time > 0) throw new BoardRefusal('not-granted', 'the member was revoked'); return servedByAnother(); } }), refusedAs('not-granted'));
 });
 
-test('a receiver that serves takes back what another conversation of its process was handed once that one has left, as it arms and at each renewal, and hands it over itself', async () => {
-  const message = messageSaying('handed to the other');
-  const leftAt = 12_000;
-  const unread = [];
-  const conversations = () => ({ prompted: [], holding: [{ session: OTHER, since: 0 }, { session: session.toString(), since: 0 }] });
-  const startRun = (ask) => { if (ask.session.toString() === OTHER) unread.push(message); };
+test('a receiver whose first look at what others of its process hold fails records its waiter ended, and throws its error', async () => {
   const asks = [];
-  const outcome = await walked(agyReceiver, { unread, conversations, startRun, says: (_ask, { time }) => (time < leftAt ? undefined : 'gone') }, asks);
-  assert.deepEqual(outcome.handedOver, ids(message));
-  const [ofTheOther] = asks.filter(({ ask, session: of }) => ask === ASKS.startRun && of.toString() === OTHER);
-  assert.deepEqual([ofTheOther.time, ofTheOther.holder, ofTheOther.keptForItsHolder], [2 * PRESENCE_MS / RENEWALS_PER_LEASE, HARNESS, false]);
-  assert.deepEqual([...new Set(asks.filter(({ ask }) => ask === ASKS.says).map(({ session: of }) => of))], [OTHER]);
+  await assert.rejects(walked(agyReceiver, { conversations: () => { throw new BoardRefusal('board-failed', 'the record cannot be read'); } }, asks), refusedAs('board-failed'));
+  assert.deepEqual(recordedKinds(asks), ['waiter-armed', 'waiter-ended']);
+});
+
+test('a receiver that serves takes back what another conversation of its process was handed once that one has left, as it arms and at each renewal, and hands it over itself', async () => {
+  const conversations = () => ({ prompted: [], holding: [{ session: OTHER, since: 0 }, { session: session.toString(), since: 0 }] });
+  for (const [leftAt, takenBackAt] of [[0, 0], [12_000, 2 * PRESENCE_MS / RENEWALS_PER_LEASE]]) {
+    const message = messageSaying('handed to the other');
+    const unread = [];
+    const startRun = (ask) => { if (ask.session.toString() === OTHER) unread.push(message); };
+    const asks = [];
+    const outcome = await walked(agyReceiver, { unread, conversations, startRun, says: (_ask, { time }) => (time < leftAt ? undefined : 'gone') }, asks);
+    assert.deepEqual(outcome.handedOver, ids(message));
+    const [ofTheOther] = asks.filter(({ ask, session: of }) => ask === ASKS.startRun && of.toString() === OTHER);
+    assert.deepEqual([ofTheOther.time, ofTheOther.holder, ofTheOther.keptForItsHolder], [takenBackAt, HARNESS, false]);
+    assert.deepEqual([...new Set(asks.filter(({ ask }) => ask === ASKS.says).map(({ session: of }) => of))], [OTHER]);
+  }
 });
 
 test('a receiver standing by ends at its timeout, once it is stopped or its session has ended, and once a newer receiver of its own conversation or of another process is armed', async () => {

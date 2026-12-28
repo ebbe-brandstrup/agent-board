@@ -65,6 +65,7 @@ See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-view-lost-below-the-mark-that-n
   whether your prompt or a later message starts it.
 - **agy** tells the board nothing when you stop a turn. The board goes on showing the session as `working` until its
   turn lease has passed (10 minutes by default), and then as `deaf`. Until your next prompt it picks up nothing.
+  Where the same agy process holds another conversation, as after `/new`, that one takes over instead, after about 30 seconds.
 
 The sender is not left waiting: once the board's `undeliverable` lease has passed (5 minutes by default), the message
 gets its undeliverable fact, and a later read is recorded as well. With agy that lease starts only when the session no

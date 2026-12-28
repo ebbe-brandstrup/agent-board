@@ -24227,9 +24227,9 @@ function* placeOnceReached(look) {
 function* servedUntilItEnds({ arming, harnessEnd, ...input }) {
   const { waiter, renewalDue } = arming;
   yield { ask: ASKS3.serving };
-  yield* askedAtEachLease(renewalDue, input);
   let ended2;
   try {
+    yield* askedAtEachLease(renewalDue, input);
     ended2 = yield* served({ ...input, waiter, renewalDue });
   } catch (error) {
     yield* waiterEndedQuietly(waiter, harnessEnd);

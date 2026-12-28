@@ -112,7 +112,7 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and t
     assert.deepEqual(askedInTheOld(), [], 'the old conversation was asked nothing');
   });
 
-  test('A25 a side question asked with /btw and dismissed leaves the member reachable: a conversation that is still there serves it again, and its post is handed once and answered, with nothing typed', async ({ signal }) => {
+  test('A25 a side question asked with /btw and dismissed leaves the member reachable: the conversation it was asked in serves again, not one prompted before it, and its post is handed once and answered, with nothing typed', async ({ signal }) => {
     const [before, stood] = [await sessionNow(), await harness.receivers()];
     await window.type('/btw what is this');
     await eventually(signal, sessionNow, (now) => now !== before, "the member record switches to the side question's conversation");
@@ -123,6 +123,8 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and t
     const posted = await post('a25 after btw');
     await eventually(signal, () => factsOf(posted), ({ answered }) => answered !== undefined, `message ${posted.id} is answered`);
     assert.equal(harness.model.handOvers(posted.id), 1, 'message handed once');
+    const [asked] = harness.model.turns.filter(({ text, added = '' }) => `${text}\n${added}`.includes(posted.id));
+    assert.ok(asked.text.includes(before), 'handed to the conversation the question was asked in');
   });
 });
 
