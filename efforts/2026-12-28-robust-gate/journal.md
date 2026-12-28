@@ -198,3 +198,13 @@ Two rulings on the agy findings:
   where one missed change leaves two that each think they come later.
 - **Whether a conversation has left is agy's word,** read from a copy of its list. The board's records alone cannot tell a long turn from an
   aborted one, which is why the first design needed four cases on two clocks.
+
+## 2026-12-28: the reviews' findings on limits, stops and views are closed
+
+- **A bound counts only the wait it is for.** A command's limit cuts the wait for a forwarder, never its launch, so a message queued with none
+  running is delivered however short the recipient's polls are. Past a run's end the 5 s count only while the server leaves something
+  unanswered, and start anew at each answer. The last look decides between "none" and `no-board`.
+- **Nothing read from the views is given out unless their folder stayed in place through the read,** answer or refusal.
+- **A receiver started while the views are made again arms at once and waits as an armed one does.** The wake record is tidied of read
+  messages later, which is all that had needed the views at a start.
+- **Left, not measured:** a receiver stopped while it counts a long backlog on a slow link finishes the count first.
