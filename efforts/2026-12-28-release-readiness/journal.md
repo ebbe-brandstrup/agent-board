@@ -62,3 +62,8 @@ Each of its findings held, and each changed the design.
 
 **The revised table, run against the real agy:** 13 and 9 messages without a pause, no send-back, each shown once; and the message that
 came during a failed call was read.
+
+## 2026-12-28: the design is approved
+
+The owner approved the design, with a version number in every answer. Lost: a `board version` command, which a reader must ask again to
+notice an upgrade, and a version named by the caller, which adds an option to every subcommand.

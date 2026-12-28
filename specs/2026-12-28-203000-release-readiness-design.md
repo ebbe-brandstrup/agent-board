@@ -109,9 +109,9 @@ whose agent starts its receiver. The board promises what an agent that does as i
 
 ## 3. A version in the board's answers
 
-### Approaches: the owner's choice
+### Approaches
 
-1. **Recommended: every answer carries it.** `{ "version": 1, "threads": [ … ] }`. A reader checks the answer it holds, so an
+1. **Chosen by the owner: every answer carries it.** `{ "version": 1, "threads": [ … ] }`. A reader checks the answer it holds, so an
    upgrade between two calls cannot mislead it, and it needs no extra call. Cost: one small field in each answer, agents'
    included.
 2. **A command of its own,** `board version`, giving `{ "answers": 1 }`. Answers stay as they are. A reader must ask again to
