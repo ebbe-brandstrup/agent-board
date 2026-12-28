@@ -42,6 +42,8 @@ export function harnessFlow(name) {
     let session;
     /** Whether the harness's end is recorded when it exits; where it is not, a case asserts nothing of it, as that is a limit and no promise. */
     const endRecorded = leftOutUnlessOffered(setup, 'exitRecorded') === false;
+    /** Whether the receiver that served a session goes on serving it past a compaction; where not, its harness runs its start hooks again, which arm another. */
+    const keepsReceiver = leftOutUnlessOffered(setup, 'compactionKeepingReceiver') === false;
     /** The message the aborted-turn cases follow: posted to the session in the turn its user aborted. */
     let handedBeforeTheAbort;
     before(async () => {
@@ -70,7 +72,8 @@ export function harnessFlow(name) {
     /**
      * Holds the session in a turn whose model's answer is held until the case lets it go, and posts
      * `text` to it, which the session does not read while the turn is held. Resolves to the post, and
-     * a function that lets the model answer, with text.
+     * a function that lets the model answer, with text, and one that aborts the turn and resolves once the harness has given
+     * the request up, so what the model answers from then on is not the turn's.
      */
     const postedWhileTheModelAnswers = async (signal, text) => {
       const prompt = `think about ${text}`;
@@ -78,19 +81,28 @@ export function harnessFlow(name) {
       await window.type(prompt);
       await eventually(signal, () => asked.held, (held) => held.some((turn) => turn.text.includes(prompt)), 'the model is asked for its answer to the prompt');
       await becomes(signal, 'working');
-      return { posted: await post(text), release: async () => asked.resume() };
+      const abort = async () => {
+        await harness.abort(window);
+        await eventually(signal, () => asked.givenUp.length, (givenUp) => givenUp > 0, 'the harness waits for no answer to the turn aborted');
+      };
+      return { posted: await post(text), release: async () => asked.resume(), abort };
     };
 
     /**
      * Holds the session in a turn whose tool runs until its file is written, and posts `text` to it
      * once the tool runs. Resolves to the post, and a function that writes the file, ending the tool
-     * wherever it still runs.
+     * wherever it still runs, and one that aborts the turn and resolves once the harness shows it has canceled the tool, so
+     * the tool's end from then on is not the turn's.
      */
     const postedWhileAToolRuns = async (signal, text) => {
       const released = path.join(root, 'tmp', `release-${text.replaceAll(' ', '-')}`);
       await window.type(holdUntil(released));
       await eventually(signal, () => access(heldToolRuns(released)).then(() => true, () => false), (runs) => runs, 'the tool that holds the turn runs');
-      return { posted: await post(text), release: () => writeFile(released, '') };
+      const abort = async () => {
+        await harness.abort(window);
+        await eventually(signal, () => window.screen(), (screen) => setup.toolAborted(screen, released), 'the window shows the running tool canceled');
+      };
+      return { posted: await post(text), release: () => writeFile(released, ''), abort };
     };
 
     /** As `postedWhileAToolRuns`, and waits until the session is handed the post, inside the tool's result where the harness hands it there. */
@@ -242,10 +254,10 @@ export function harnessFlow(name) {
     });
 
     test('an aborted turn ends, and its member listens with one receiver; a message posted in it is read, or undeliverable while the member listens', { skip: leftOutUnlessOffered(setup, 'abortEndsTurn') }, async ({ signal }) => {
-      const { posted, release } = await postedWhileTheModelAnswers(signal, 'before the abort');
+      const { posted, release, abort } = await postedWhileTheModelAnswers(signal, 'before the abort');
       const shown = (what, description) => eventually(signal, () => window.screen(), (screen) => setup.takesBack[what](screen, posted.id), description);
       if (setup.takesBack !== null) await shown('queued', `message ${posted.id} waits in the harness's queue`);
-      await harness.abort(window);
+      await abort();
       if (setup.takesBack !== null) await shown('taken', `the abort took message ${posted.id} back into the editor`);
       await release();
       await becomes(signal, 'listening');
@@ -285,10 +297,10 @@ export function harnessFlow(name) {
     test('a turn aborted where its harness does not tell the board leaves its member working; what was posted in it, or after it, is read once its user sends a prompt, each message handed to the model once, whether a tool ran or the model was answering', { skip: leftOutWhereOffered(setup, 'abortEndsTurn') }, async ({ signal }) => {
       await becomes(signal, 'listening');
       const inATool = await postedWhileAToolRuns(signal, 'aborted while a tool runs');
-      await harness.abort(window);
+      await inATool.abort();
       await inATool.release();
       const answering = await postedWhileTheModelAnswers(signal, 'aborted while the model answers');
-      await harness.abort(window);
+      await answering.abort();
       await answering.release();
       const next = await post('after the aborts');
       const waited = [inATool.posted, answering.posted, next];
@@ -300,32 +312,27 @@ export function harnessFlow(name) {
       assert.deepEqual(waited.map(({ id }) => harness.model.handOvers(id)), [1, 1, 1], 'each message was handed to the model once');
     });
 
-    test('compaction between turns keeps the session and leaves one receiver serving it, and a message posted after it is read', async ({ signal }) => {
+    test('compaction between turns keeps the session and leaves one receiver serving it, the one that served it before unless its harness runs its start hooks again, and a message posted after it is read', async ({ signal }) => {
+      const serving = async () => ({ waiter: (await recordNow()).waiter, receivers: await harness.receivers() });
       await becomes(signal, 'listening');
+      await harness.taskEnded(window, session);
+      const before = await serving();
       await window.type(setup.compact);
       await eventually(signal, () => window.screen(), (shown) => setup.compacted.test(shown), 'the window shows the session compacted');
       await becomes(signal, 'listening');
       assert.equal(await sessionNow(), session);
       await eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 1, 'one receiver serves the compacted session');
+      if (keepsReceiver) assert.deepEqual(await serving(), before, 'the receiver that served the session before the compaction serves it after');
       const posted = await post('after compaction');
       await readBy(signal, posted);
       await becomes(signal, 'listening');
     });
 
-    test('compaction between turns keeps the receiver that served the session before it', { skip: leftOutUnlessOffered(setup, 'compactionKeepingReceiver') }, async ({ signal }) => {
-      await becomes(signal, 'listening');
-      const serving = async () => ({ waiter: (await recordNow()).waiter, receivers: await harness.receivers() });
-      const before = await serving();
-      await window.type(setup.compact);
-      await eventually(signal, () => window.screen(), (shown) => setup.compacted.test(shown), 'the window shows the session compacted');
-      await becomes(signal, 'listening');
-      assert.deepEqual(await serving(), before, 'the receiver that served the session before the compaction serves it after');
-    });
-
     test('compaction mid-turn keeps the run, so a message handed before it is not handed again, and is read after it', { skip: leftOutUnlessOffered(setup, 'compactionMidTurn') }, async ({ signal }) => {
       const { posted, release } = await handedWhileAToolRuns(signal, 'before compaction');
+      const answeredBefore = harness.model.turns.length;
       await harness.compact(window);
-      await eventually(signal, () => window.screen(), (shown) => setup.compacted.test(shown), 'the window shows the session compacted');
+      await eventually(signal, () => harness.model.turns.slice(answeredBefore), (turns) => turns.some(({ text }) => setup.summarises.test(text)), 'the model is asked to summarise the session');
       await readBy(signal, posted);
       assert.equal(await sessionNow(), session);
       await release();

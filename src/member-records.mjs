@@ -1,6 +1,6 @@
 import { applyBaseline, applyLayer } from './member-events.mjs';
 import { armedReceiverOf, parseMemberRecord } from './member-record.mjs';
-import { presenceOf, stateOf } from './member-state.mjs';
+import { presenceOf, servedUntil, stateOf } from './member-state.mjs';
 import { meaningOfState } from './records.mjs';
 import { BoardRefusal } from './refusal.mjs';
 
@@ -46,7 +46,7 @@ import { BoardRefusal } from './refusal.mjs';
  *   record: whether that state is `working` or `listening`, the record's waiter, the session the
  *   record is about and the harness process it names, each absent where the record holds none.
  * - `ownPresence(member)` resolves as `present` does, read by `readOwn`, so it sees the member's
- *   last write, refusing as `readOwn` does.
+ *   last write, refusing as `readOwn` does; and with `servedUntil` (`servedUntil`) where the record holds it.
  * - `heartbeat(member, ttl)` applies a `heartbeat` event, with the record's harness process checked.
  *   Its lease lasts `ttl` milliseconds from the moment it is made on the record it is written to, so
  *   one made again, or by a process that was paused, gives no lease of an earlier moment. It resolves
@@ -78,7 +78,10 @@ export function memberRecordOperations(store, { clock, harnessLives }) {
       return { state, ...(since === undefined ? {} : { since }), means: meaningOfState(state) };
     },
     present: async (member) => presenceIn(await store.read(member)),
-    ownPresence: async (member) => presenceIn(await store.readOwn(member)),
+    ownPresence: async (member) => {
+      const record = await store.readOwn(member);
+      return withoutAbsent({ ...await presenceIn(record), servedUntil: servedUntil(record) });
+    },
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {

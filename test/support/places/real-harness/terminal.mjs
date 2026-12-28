@@ -1,7 +1,7 @@
 import { access, open, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { NO_CASE, eventually } from '../../values/watchdog.mjs';
-import { endProcessTree, isExecutable, runProcess, startWatched } from '../run-board.mjs';
+import { allInTurn, endProcessTree, isExecutable, runProcess, startWatched } from '../run-board.mjs';
 import { programOn } from '../../values/harness-setups.mjs';
 import { terminalOn } from '../../values/terminal.mjs';
 import { commandLine } from '../../values/command-line.mjs';
@@ -69,10 +69,7 @@ export function newTerminal(folder) {
     killServer() {
       server?.kill('SIGKILL');
     },
-    async close() {
-      for (const { pid } of opened) await endProcessTree(pid);
-      await server?.stop();
-    },
+    close: () => allInTurn([...opened.map(({ pid }) => () => endProcessTree(pid)), () => server?.stop()]),
   };
 }
 

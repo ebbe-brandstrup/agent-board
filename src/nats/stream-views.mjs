@@ -1,5 +1,6 @@
 import { createInbox, nanos } from '@nats-io/nats-core';
 import { dateAt } from '../time-forms.mjs';
+import { stopOfTheRun } from './failures.mjs';
 import { MAX_PAYLOAD_BYTES } from './layout.mjs';
 import { headerOf, storedMessage } from './stored-messages.mjs';
 
@@ -21,10 +22,16 @@ const SIZE = 'Nats-Msg-Size';
  * longer than the operation that made it; one whose maker went away without stopping it lapses on
  * the server after `LAPSE_MS`.
  *
+ * `run` is the run the view is for, where it can be stopped. Its stop ends the operation at once, wherever that
+ * waits, and the view is let go behind it by requests the stop does not end (`run.jsm`), noted by `run.hold()`
+ * until it is. The stop may have cut off the making of the view, which the server may have done or not: it is then
+ * asked for again, as one made by name is made once, and removed where the name is this view's.
+ *
  * @returns {Promise<{ caughtUp: () => Promise<void>, stop: () => Promise<void> } | undefined>}
  *   undefined where every name stays held until `deadline`, never where it is `Infinity`
  */
-async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter, { deliverPolicy, startSeq, headersOnly = false, onMessage, deadline }) {
+async function delivering({ nc, jsm, inboxPrefix, views, clock, run = NOT_STOPPED }, stream, filter, { deliverPolicy, startSeq, headersOnly = false, onMessage, deadline }) {
+  refuseOnceStopped(run);
   const inbox = createInbox(inboxPrefix);
   let received = 0;
   const subscription = nc.subscribe(inbox, {
@@ -34,21 +41,49 @@ async function delivering({ nc, jsm, inboxPrefix, views, clock }, stream, filter
       onMessage(message);
     },
   });
+  const config = { ...filteredBy(filter), deliver_subject: inbox, ack_policy: 'none', deliver_policy: deliverPolicy, ...(startSeq === undefined ? {} : { opt_start_seq: startSeq }), ...(headersOnly ? { headers_only: true } : {}), inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 };
+  const letGo = run.hold();
+  const removed = (by, name) => by.consumers.delete(stream, name).catch(() => {});
+  const made = async (by, free) => by.consumers.add(stream, { ...config, name: free });
+  let unanswered;
   let name;
   try {
-    name = await createdOnAFreeName(jsm, stream, views(), { ...filteredBy(filter), deliver_subject: inbox, ack_policy: 'none', deliver_policy: deliverPolicy, ...(startSeq === undefined ? {} : { opt_start_seq: startSeq }), ...(headersOnly ? { headers_only: true } : {}), inactive_threshold: nanos(LAPSE_MS), mem_storage: true, num_replicas: 1 }, { clock, deadline });
+    name = await createdOnAFreeName(views(), async (free) => {
+      unanswered = free;
+      try {
+        await made(jsm, free);
+      } catch (error) {
+        if (isHeld(error)) unanswered = undefined;
+        throw error;
+      }
+    }, { clock, deadline });
   } finally {
-    if (name === undefined) subscription.unsubscribe();
+    if (name === undefined) {
+      subscription.unsubscribe();
+      if (run.signal?.aborted && unanswered !== undefined) made(run.jsm, unanswered).then(() => removed(run.jsm, unanswered)).catch(() => {}).finally(letGo);
+      else letGo();
+    }
   }
   if (name === undefined) return undefined;
   return {
     caughtUp: (enough) => caughtUp(jsm, stream, name, () => received, { clock, enough }),
     stop: async () => {
       subscription.unsubscribe();
-      await jsm.consumers.delete(stream, name).catch(() => {});
+      if (!run.signal?.aborted) await removed(jsm, name);
+      if (run.signal?.aborted) removed(run.jsm, name).finally(letGo);
+      else letGo();
+      refuseOnceStopped(run);
     },
   };
 }
+
+/** @throws the stop's reason where the run is stopped, so an operation of several views begins none after its stop */
+function refuseOnceStopped({ signal }) {
+  if (signal?.aborted) throw stopOfTheRun(signal.reason);
+}
+
+/** The run of a view nobody stops. */
+const NOT_STOPPED = Object.freeze({ signal: undefined, hold: () => () => {} });
 
 /**
  * What a consumer is on: one filter, or the messages of any of several, no two of which match the same
@@ -60,20 +95,20 @@ function filteredBy(filter) {
 }
 
 /**
- * Makes the consumer under the first of `names`, from a random one on, that no other consumer
- * holds. While every one is held, by views of the member's other operations or by ones whose maker
+ * Makes a consumer, by `make(name)`, under the first of `names`, from a random one on, that no other
+ * consumer holds. While every one is held, by views of the member's other operations or by ones whose maker
  * went away before stopping them, it tries again, on the clock, until `deadline`, trying each name at
  * least once. A name held by a view whose maker is gone is free again once the server lapses it.
  *
  * @returns {Promise<string | undefined>} the name, or undefined at the deadline
  */
-async function createdOnAFreeName(jsm, stream, names, config, { clock, deadline }) {
+async function createdOnAFreeName(names, make, { clock, deadline }) {
   for (;;) {
     const start = Math.floor(Math.random() * names.length);
     for (let offset = 0; offset < names.length; offset += 1) {
       const name = names[(start + offset) % names.length];
       try {
-        await jsm.consumers.add(stream, { ...config, name });
+        await make(name);
         return name;
       } catch (error) {
         if (!isHeld(error)) throw error;

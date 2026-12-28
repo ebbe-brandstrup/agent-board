@@ -6,7 +6,6 @@ import { accessSync, constants, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { boardFolder } from '../src/local/board-folder.mjs';
 import { temporaryNameFor } from '../src/local/files.mjs';
-import { BOARD_FORM } from '../src/board-form.mjs';
 import { boardFolderInThisForm } from '../src/local/folder-opening.mjs';
 import { clearStaleInOwnFolders, makeBoardFolder, makeOwnFolder, ownFoldersOf, removeInOwnFolder } from '../src/local/board-folders.mjs';
 import { writeInBoard, writeInOwnFolder } from './support/places/local/board-writes.mjs';
@@ -16,7 +15,7 @@ import { EMPTY_WAKE_RECORD } from '../src/wake-record.mjs';
 import { ASKS, requestFileName } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { longestMemberId, MemberId } from '../src/member-id.mjs';
-import { isStopped, runBoard, valueOf } from './support/places/run-board.mjs';
+import { allInTurn, isStopped, runBoard, valueOf } from './support/places/run-board.mjs';
 import { endBoardProcesses } from './support/places/local/started-forwarders.mjs';
 import { startStoppedAtNoForm } from './support/places/local/stopped-reader.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
@@ -160,25 +159,6 @@ async function everythingUnder(root) {
   return seen;
 }
 
-/** How many of a new board's first commands the race case starts at once. */
-const FIRST_COMMANDS = 24;
-
-test("a new board's first commands, started at once, each opening the board and then writing in it, are none refused, and leave the folder named this build's form, readable by every user, with no temporary", async () => {
-  const root = path.join(await newBoard(), 'board');
-  const folder = boardFolder(root);
-  const commands = Array.from({ length: FIRST_COMMANDS }, async (_, index) => {
-    await boardFolderInThisForm(root, systemTiming.clock.now);
-    const own = await ownFoldersOf(folder, MemberId.parse(`run/member-${index}`));
-    await writeInOwnFolder(own, path.join(own.outbox, 'a.json'), '{}', systemTiming.clock.now);
-  });
-  const refused = (await Promise.allSettled(commands)).filter(({ status }) => status === 'rejected').map(({ reason }) => reason.message);
-  assert.deepEqual(refused, []);
-  const named = await everythingUnder(root);
-  assert.equal(named.form?.text, BOARD_FORM);
-  assert.equal(named.form.mode & 0o444, 0o444, 'the form is readable by every user');
-  assert.deepEqual(Object.keys(named).filter((name) => name.endsWith('.tmp')), []);
-});
-
 test("a command that found a new board's folder naming no form, held there while another names the board and writes in it, then opens the board and is not refused", async (t) => {
   const home = await newBoard();
   const root = path.join(home, 'board');
@@ -201,9 +181,7 @@ test("a command that found a new board's folder naming no form, held there while
     const answer = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     assert.equal(answer.refused, undefined, JSON.stringify(answer));
   } finally {
-    command.kill('SIGCONT');
-    await command.stop();
-    await endBoardProcesses(root);
+    await allInTurn([command.stop, () => endBoardProcesses(root)]);
   }
 });
 

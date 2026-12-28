@@ -112,8 +112,13 @@ The forwarder checks the views every pass against the record, one commit's views
 again, and makes any view that is lost or damaged equal to the record's. Where it got to is kept in the forwarder lease,
 so the next forwarder goes on from there: while forwarders run, every commit is checked within as many passes as the
 mark has commits, a pass every watch interval, however long each forwarder lives. Where the mark is lost or damaged, or
-names another history, as when an older copy of the record is put back, every view is set aside and published again from
-the first commit, at a cost that grows with the board's history, and members are refused while it runs. A member's read
+names another history, as when an older copy of the record is put back, or where a write fails
+as a folder of the views went away under it, every view is set aside and published again from the first commit, in a folder that takes the
+views' place whole. That costs some 50 to 120 ms a commit, nearly all of it waiting for the disk to sync each view, and
+members are refused and no request is decided while it runs. A removal of the whole folder that fails part way, as `rm -rf`
+does where the forwarder adds a commit's views meanwhile, can leave the mark over views that are gone; the check then
+repairs them a commit a pass like any other lost view. Revisit the cost if boards of thousands of commits are seen to
+lose their views: the views being made could be synced once, before they are put in place. A member's read
 that meets a lost or damaged view where another view names it, or a lost mark or head where the board shows it had one,
 is refused `bad-record`, saying the forwarder publishes it again, or, in a wait such as `listen`, waits for it. A view
 no other view the member reads names cannot be told from one never written: a lost link of a message the member's head
@@ -342,7 +347,7 @@ following the filters with one long-lived consumer each, as the listener does, w
 
 When a receiver wakes a session it says how many more messages wait, and on NATS that count asks the server about
 each of the member's unread entries not handed to the run, whether its message was read and whether it was returned,
-the two asked together, with no time bound. Entries whose read or return the board holds
+the two asked together, with no time bound, and the same about each post the server has not copied among the entries yet. Entries whose read or return the board holds
 are counted out but not removed, so until looks drain them the count's cost grows with that backlog. A look itself is
 bounded by its deadline and removes what it passes, so the backlog shrinks with each wait, and the count runs once
 per wake. Revisit if a wake is seen to lag on a member with a large backlog; the count could stop at the frame's
@@ -357,14 +362,6 @@ They come due together only where many were posted together to members nobody ru
 than the bound. A forwarder that starts reads the unread entries one by one as well: with 300 and the same link, a post
 waited about 16 s once. Revisit if posts are seen to wait behind either: returning a retired member's messages is bounded a
 pass, and writes them side by side, and this step could do the same.
-
-## On NATS, a listener made again as the server removes it can be refused by the server
-
-A member's listener that is removed from the server is made again under the same name by the member's next ask. On
-nats-server 2.15.3 the server can still be removing the old one's folder then, and refuses with `board-failed`, naming a file
-of its own that is not there. It was seen once in a loaded run and not in ten runs after it. Nothing of the board's removes a
-listener while its member waits, so a member is unlikely to meet it, and the same wait asked for again succeeds. Revisit if
-it is seen outside a test, by asking again where the server fails so, or if it makes the gate unreliable.
 
 ## On NATS, waiting for a follow to catch up has no overall deadline
 
@@ -568,21 +565,20 @@ receiver loads, since one given through the environment stops every command of t
 session learns why it cannot be woken; its senders are told either way. Revisit when Codex is seen to end a hook
 otherwise, or when the fixture takes an installation of the case's own for another reason.
 
+## The cases of the hook commands rest on the step's own time limit
+
+A hook's command gives up on the board after 5 s, `STEP_WAIT_MS`, a constant no configuration sets. The one case that runs each such
+command across its real boundary, for `board-read`, `board-state`, `board-turn` and `board-agy-hook`, reads a command that gave up
+as a failure, so it fails where a sound board takes longer than that to answer. The slowest answer measured took 1.2 s, on a machine under load,
+and the full gate passed at a load average of 136 on 16 cores. Closing it takes a way to hand the command its limit, which only a test would use.
+Revisit if one of them fails that way.
+
 ## No gate checks the paths the probes under `probes/` run
 
 The probes are run by hand, never by a gate, so a test fixture a probe runs by its path can be moved or removed with
 every gate green, and the probe fails only when someone next runs it. The release probe runs a fixture under `test/`
 by its path. Likely to matter at a release, not before. Revisit if a probe is found broken that way: `check:docs` or
 a lint rule could resolve every path a probe names.
-
-## The test-file watchdog case has a start budget that heavy load can exhaust
-
-One case in the watchdog's door file tests the watchdog with an inner test file. That inner file must start and record
-its child within its own start budget, 5 s, before the watchdog it tests ends it. At a machine load around 120 on 16
-cores, setup has run past that budget, and the case then fails on its precondition message ("the file's case ran to its
-end … and only its cleanup failed"), not on its claim. The bound can't be removed, because the inner file's setup is
-timed by the watchdog the case tests. Revisit if the case fails below that load, or if the suites move to a machine
-reserved for them.
 
 ## A watching forwarder repeats its line where one cause is worded two ways
 
@@ -764,10 +760,9 @@ code its help does not name.
 
 `forwarder-run.mjs`'s `doorOf` and `submission-door.mjs`'s `doorAnswering` answer as the board's store does, so the
 units of a forwarder's run and of a request's submission can be driven on a virtual clock. `receiver/kept-reads.mjs`'s
-`keptHeld` answers as the folder of kept reads does, for the units of the receive door and of agy's hooks, and
+`keptHeld` answers as the folder of kept reads does, for the units of the read door, the receive door and agy's hooks, and
 `undeliverable-pass.test.mjs`'s `boardOfMessages` as the store an undeliverable pass reads.
-`read-door.integration.mjs`'s `boardRefusing` answers or refuses each read in a board's place, beside the real folder of
-kept reads. `TESTING.md` allows no
+`read-door.test.mjs`'s `boardRefusing` answers or refuses each read in a board's place. `TESTING.md` allows no
 stand-in for a part the package owns, since one can agree with a wrong idea of the store. The port suite and the door
 files run the same paths on each real board and folder, which bounds that. It is unlikely to matter. Revisit when a
 fixture is found answering as no board does: the unit would then be steps that ask for values, as the receiver's walk
@@ -849,6 +844,65 @@ and ends just after, about a millisecond apart. The board hands the message over
 is not told the wait it was given. The owner has accepted this. Revisit when agy tells a command its wait, or when such a
 call is seen in real use.
 
+## An agy conversation can still show a message the board has handed to another
+
+A message handed to one conversation of an agy process goes to another once the first has left (`hasLeft`). agy says when one is
+gone, and when no turn runs in one, but not whether it will still show the message: after Escape, agy may hold the notice of the
+receiver's end, the message in it, and show it in the turn its user's next prompt begins. The board cannot take it back from agy. Waiting for that
+prompt instead would leave the message unread for as long as the user stays away, while the member reads `listening` in
+another conversation. A `/btw` is in no list agy keeps, so one whose turn on a message outlasts the turn lease is taken to
+have left as well. Revisit when agy runs a hook as a turn is stopped, or lists the conversation of a `/btw`.
+
+## What the board knows of agy's other conversations rests on files agy does not document
+
+Which conversation serves the member turns on agy's folder for each conversation and on the status in its list
+(`conversation_summaries.db`), found through `ANTIGRAVITY_APP_DATA_DIR` (`agySays`). agy documents none of them, and a version
+that moved or renamed them would tell the board nothing. A conversation then counts as having left a turn lease after its
+receiver ended, so the member waits longer and loses nothing. A folder found missing counts only where the asking
+receiver's own conversation has one in the same place. Each look at the list copies the database, since agy was seen to crash
+while another process opened it: about 20 ms of processor time for a list of 5 MB and 140 ms for one of 50 MB, once per third of
+a presence lease and only while a conversation's turn outlasts that lease. Revisit when agy tells a program of its
+own which conversations it holds.
+
+## A sender can be told too early of a message in a long turn of an agy conversation its user has left
+
+The member's record holds the turn of the conversation that serves, and nothing of another's. A message handed to one agy
+conversation, whose user then goes on in another, gets its undeliverable fact a turn lease and an undeliverable lease after the
+hand-over (`lastInReach`), 15 minutes at the defaults, also where the turn is at work and has not come to the message yet. With
+one conversation, each tool call would renew the turn's claim and hold the fact back. The read is recorded once it comes, and
+stands beside the fact. Rejected: a turn claim for each conversation in the wake record, a write per tool call for a case that
+takes a turn of a quarter of an hour in a conversation its user has left. Revisit when that is seen in real use.
+
+## agy drops a message handed over while it ends a failed turn
+
+agy shows its model what a background command printed once the command ends. Where that falls while the `Stop` hook of a turn
+that failed on a model error still runs, and the hook lets the turn end, agy holds the message back until its user's next
+prompt. Seen on agy 1.6.4 with the hook held open for 9 s. The hook takes well under a second, so the
+moment is short, and the member reads `deaf` afterwards, so its senders are told. A second look for messages as the hook ends would
+only shorten the moment. Closing it takes a mark that a turn is ending, which receivers wait on, and something to clear the mark once
+agy is idle, where agy runs no hook. Revisit when agy runs one there, or if a session is seen deaf this way.
+
+## Every conversation of an agy process keeps a receiver of its own
+
+agy runs no hook as a conversation is dismissed, deleted or left, and begins a turn in a conversation whose background command
+ends. So a receiver whose conversation does not serve the member stands by rather than ends, or no other conversation could
+take over, and each is a process of its own, as agy's agent starts it. Nothing bounds their number but the conversations the
+user opens. One standing by takes 80 to 100 MB, and looks at two of the member's records every 2 seconds: about 0.2
+seconds of processor time a minute, and on NATS 3 requests a second, as each read makes, asks after and removes a consumer.
+Rejected: one receiver for them all, since it would belong to one conversation, and end with it. Revisit when agy
+wakes a conversation from outside, or runs a hook as one is left.
+
+## A waiting receiver takes the memory of a whole Node process
+
+A receiver is a Node program, one process for each session that listens, and it does little but wait. One waiting on agy, measured on
+macOS with Node 24, holds 41 MB of its own and shows as 85 MB with the Node code that every Node process shares. An idle Node process holds
+11 MB and shows as 39 MB, so about 30 MB of a receiver is what it loads and keeps, and the rest is Node's floor. The cost grows with
+the sessions open on a machine, and most with agy, where each open conversation has one. The owner wants the receiver implemented again in
+a language that costs less to keep waiting. What that has to settle: the receiver shares the board's rules, its records' forms and both boards'
+clients with the commands, and a second copy of them in another language would drift. So the part that waits is the candidate for the
+small program, with the commands run for what a wake needs. Measure first what a receiver that loads less saves. Revisit when many
+sessions share a machine, or when the receiver is next changed at large.
+
 ## agy shows its user nothing a hook prints
 
 Every harness's door tells why the board refused it, or why a read was not written, by the harness's own means. agy 1.6.3
@@ -884,9 +938,18 @@ thread of thousands of posts is seen in use: the entry would then keep a summary
 
 ## On NATS, the owner's unread entries stay until something receives for the owner
 
-A member's unread entries are removed by its receiver's look, and the owner has no receiver. A starting forwarder walks
+A member's unread entries are removed by its receiver's look, all but the newest, and the owner has no receiver. A starting forwarder walks
 them all: the first post after its start took 488 ms with 2000 entries and 39 ms with none. Revisit when a forwarder's
 start is seen to be slow on an owner's board: reading a message would then remove its entry.
+
+## On NATS, the unread inbox of a member with no unread entry left asks about its whole history
+
+A listing of what is unread reads the member's posts after the last one the server copied among its unread entries, which
+the newest entry says. A forwarder that returns a retired member's messages removes every entry, so listing that member's
+inbox with `--unread` then goes over each message it was ever sent, without its text, at two small requests each. So does
+listing or counting a member's unread where every entry was removed before looks left the newest, until its next message.
+Revisit if such a listing is seen to be slow: the return would then leave the newest entry too, and a pass over many
+retired members would have to pass those by without using up its bound.
 
 ## What an agent said with `board ask` can be applied to an earlier turn
 

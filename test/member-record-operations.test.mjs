@@ -210,6 +210,13 @@ test("a member's own presence is its record as its last write left it, where ano
   const { store, ops } = operations();
   await ops.recordBaseline(critic, armed(START + 5000));
   store.read = async () => undefined;
-  assert.deepEqual(await ops.ownPresence(critic), { present: true, receiver: waiter, session: 'the-session', harness });
+  assert.deepEqual(await ops.ownPresence(critic), { present: true, receiver: waiter, session: 'the-session', harness, servedUntil: START + 5000 });
   assert.deepEqual(await ops.present(critic), { present: false });
+});
+
+test("a member's own presence says until when a receiver of its record's session serves, once it has one", async () => {
+  const { ops } = operations();
+  assert.deepEqual(await ops.ownPresence(critic), { present: false });
+  await ops.recordBaseline(critic, armed(START + 5000));
+  assert.equal((await ops.ownPresence(critic)).servedUntil, START + 5000);
 });

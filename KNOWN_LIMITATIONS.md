@@ -35,9 +35,20 @@ disk. The board's own commands never remove one.
 
 **What to do.** Nothing, as long as a forwarder runs: the forwarder checks the views against the record a commit at
 a time, newest first, and writes back what is missing or damaged, so the answers come right by themselves. On a
-board with a long history that takes as many forwarder passes as it has commits. The board's owner starts one with
-any board command; on a board whose members run as other users, a member's post or read starts one where the owner's
-supervisor or watcher runs it on a member's request.
+board with a long history that takes as many forwarder passes as it has commits, and removing the whole `views` folder
+is quicker. Where the whole folder is removed, or a write of the forwarder's fails as part of it goes, the forwarder makes
+every view again in a folder of its own, `.views-being-made-` and a random name, and then puts it in place whole. Until
+then commands that read the board are refused `bad-record`, `listen` and `post` wait, and a `listen` with a short
+`--timeout` answers `none`. A session's receiver, started before or meanwhile, waits too, and hands the session its
+messages once the views are in place. That takes longer the longer the board's history is: 500 commits took 25 to 60 seconds on a
+Mac, so a board of thousands of commits takes minutes. A commit is one round of the forwarder that recorded something.
+
+If `rm -rf` of the folder says "Directory not empty", the forwarder was writing there: run it again, so the views are
+made again whole. Something that removes the views again and again has them made again each time, and commands wait or
+are refused meanwhile; where it also removes the folder they are made in, the forwarder ends, a post is answered
+`queued: unreachable`, and the forwarder's output says that the views were taken away. Stop what removes them; the next
+forwarder writes the views again. The board's owner starts one with any board command; on a board whose members run as
+other users, a member's post or read starts one where the owner's supervisor or watcher runs it on a member's request.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-view-lost-below-the-mark-that-no-other-view-names-reads-as-absent-until-the-forwarder-checks-it).
 
@@ -54,6 +65,7 @@ See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-view-lost-below-the-mark-that-n
   whether your prompt or a later message starts it.
 - **agy** tells the board nothing when you stop a turn. The board goes on showing the session as `working` until its
   turn lease has passed (10 minutes by default), and then as `deaf`. Until your next prompt it picks up nothing.
+  Where the same agy process holds another conversation, as after `/new`, that one takes over instead, after about 30 seconds.
 
 The sender is not left waiting: once the board's `undeliverable` lease has passed (5 minutes by default), the message
 gets its undeliverable fact, and a later read is recorded as well. With agy that lease starts only when the session no
@@ -96,6 +108,47 @@ one.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#an-agy-agent-that-gives-its-receiver-a-longer-wait-than-it-was-told-can-be-shown-a-message-twice).
 
+## agy can show two of its conversations one message after you press Escape
+
+**What happens.** Two conversations of one agy process are both shown the same board message, and both may answer it.
+
+**When.** Only in agy, where one process holds several conversations, as after `/new` or `/fork`. A message woke one of them, you
+pressed Escape before its model had read it, and you typed nothing more there. Once that conversation's receiver has been away for
+30 seconds (the presence lease), the message goes to another of the conversations. When you next type in the first, agy may
+still show it there too. The same can come of a `/btw` whose answer to one message takes longer than the turn lease,
+10 minutes by default.
+
+**What to do.** Nothing needs repair: tell one of the two that the other has it. To keep the message where it was, type any
+prompt in the conversation within 30 seconds of Escape.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#an-agy-conversation-can-still-show-a-message-the-board-has-handed-to-another).
+
+## An agy session whose turn failed can leave a message until you type
+
+**What happens.** A message reaches the session just as a turn of it fails, and its agent is not shown it. The board shows the
+member as `deaf`, and the sender is told that the message could not be delivered.
+
+**When.** Only in agy, where a turn ends because the model could not be reached or answered with an error, and the message arrives in
+the moment that agy runs its hooks for that end.
+
+**What to do.** Type any prompt in the session: the agent is shown the message with it.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#agy-drops-a-message-handed-over-while-it-ends-a-failed-turn).
+
+## Each open agy conversation keeps a small program running until agy exits
+
+**What happens.** Every conversation you open in one agy process with `/new`, `/clear` or `/fork` keeps a board receiver of its
+own, some 80 to 100 MB of memory each, until you delete the conversation or agy exits. One that waits its turn costs little else:
+about 0.2 seconds of processor time a minute, and 3 requests a second to the server on a NATS board.
+
+**When.** Only in agy, with `BOARD_MEMBER` set, for each conversation of that process, the ones you have left included. A `/btw`
+costs the same until you dismiss its answer.
+
+**What to do.** Where memory matters, delete the conversations you are done with from `/resume`, or start agy again and
+take up the one you want.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#every-conversation-of-an-agy-process-keeps-a-receiver-of-its-own).
+
 ## A session that has ended can show as still there from another machine
 
 **What happens.** On the machine the session ran on, the board shows its member `offline` at once. Read from another
@@ -137,7 +190,8 @@ See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#agy-and-codex-give-the-board-no-w
 **What happens.** The board goes on showing a member as `working` until its turn lease has passed, 10 minutes by default,
 though its turn is over. A message its session does not pick up meanwhile gets its undeliverable fact that much later.
 
-**When.** Where the board could not be reached just as the turn ended. The session says so, but for agy's.
+**When.** Where the board could not be reached just as the turn ended. The session says so, but for agy's. In Codex also where you
+stop a turn while the machine is so busy that telling the board takes more than about three seconds, as Codex ends the hook then.
 
 **What to do.** In agy, give the session a prompt once the board is in reach: until then it may pick up no message.
 Elsewhere nothing, as its next turn sets the state right.

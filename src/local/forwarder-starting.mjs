@@ -12,6 +12,30 @@ export const STARTED_WATCH_MS = 200;
 export const LOOK_MS = 20;
 
 /**
+ * What makes a board's starts of a forwarder one at a time: asks that overlap share one, and a start is known
+ * by its launch as well as by its answer, since a command may end before the forwarder serves and may not end
+ * before it is launched, as nothing launches it once the command's process is gone.
+ *
+ * @param {(launchIsOver: () => void) => Promise<boolean>} attempt makes one start, and calls `launchIsOver` once it
+ *   has launched a forwarder or found that it launches none; one that settles without the call has launched none
+ * @returns {{ ensure: () => Promise<boolean>, launched: () => Promise<void> }} `ensure` settles as the start under
+ *   way does, making one where none is; `launched` resolves once no launch is under way, at once where none is
+ */
+export function oneStartAtATime(attempt) {
+  let start;
+  let launch = Promise.resolve();
+  const begun = () => {
+    const over = Promise.withResolvers();
+    launch = over.promise;
+    return attempt(over.resolve).finally(() => {
+      over.resolve();
+      start = undefined;
+    });
+  };
+  return { ensure: () => (start ??= begun()), launched: () => launch };
+}
+
+/**
  * What a command that asks for a forwarder does: the one decision every ask makes, from what the
  * starter observed of the board. A live lease means the board has a forwarder, whatever failed
  * before it. Without one, a failure that ended a forwarder less than one forwarder lease ago

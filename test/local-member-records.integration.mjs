@@ -34,6 +34,7 @@ describe("the local board's writes of a member's record and the member's outbox"
     const id = (await board.run(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'to acknowledge'])).value.id;
     await (await board.port().take(critic)).ack();
     await eventually(signal, () => files.unacknowledgedTo(critic), (waiting) => !waiting.includes(id), 'the forwarder records the acknowledgement');
+    await files.published();
     const decided = await files.outboxFiles(critic);
     assert.notDeepEqual(decided, [], 'the acknowledgement waits in the outbox, decided');
 

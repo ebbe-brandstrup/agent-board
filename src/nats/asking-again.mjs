@@ -49,8 +49,8 @@ export async function askedAgain(nc, work, { unanswered = () => {}, signal, cloc
   }
 }
 
-/** What `work` gives, or the run's stop where that comes first. Work begun after the stop, such as a forwarder's letting its record go, is done. */
-async function unlessStopped(work, signal) {
+/** What `work` gives, or the stop of the run `signal` stops, where that comes first. Work begun after the stop, such as a forwarder's letting its record go, is done. */
+export async function unlessStopped(work, signal) {
   if (signal === undefined || signal.aborted) return work();
   const stopped = Promise.withResolvers();
   const leave = onceAborted(signal, (reason) => stopped.reject(stopOfTheRun(reason)));

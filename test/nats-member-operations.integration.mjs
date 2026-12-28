@@ -1,20 +1,22 @@
-import { describe, test, before, after } from './support/values/watchdog.mjs';
+import { describe, eventually, test, before, after } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { PORT_OPERATIONS } from '../src/adapter.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { finishRequest } from '../src/forwarder/requests.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
+import { connectBoard } from '../src/nats/connect.mjs';
 import { credentialFrom, mintUser } from '../src/nats/credential.mjs';
 import { keep } from '../src/nats/keeper.mjs';
-import { REQUESTS, STREAM } from '../src/nats/layout.mjs';
+import { runNatsForwarder } from '../src/nats/forwarding.mjs';
+import { BUCKETS, REQUESTS, STREAM } from '../src/nats/layout.mjs';
 import { permissionsFor } from '../src/nats/permissions.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
+import { postsNotCopiedYet } from '../src/nats/unread-entries.mjs';
 import { MAX_TEXT_BYTES } from '../src/text-limit.mjs';
 import { meaningOfState } from '../src/records.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
+import { BoardRefusal, isOfOneMessage } from '../src/refusal.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { withPrompt } from '../src/turn-record.mjs';
@@ -22,6 +24,7 @@ import { timingOf } from '../src/timing.mjs';
 import { timeText } from '../src/time-forms.mjs';
 import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/members.mjs';
 import { systemTiming } from './support/values/clock.mjs';
+import { asTheAccount } from './support/places/nats/administrator.mjs';
 import { memberRecordOf } from './support/places/nats/decided-records.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { KEPT_WAITING_BYTES, largeMailbox } from './support/places/nats/large-mailbox.mjs';
@@ -90,7 +93,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     await critics.recordBaseline(critic, { kind: 'waiter-armed', session, at: AT_MS, waiter: receiver, until: AT_MS + 60_000 });
     assert.equal((await critics.armedReceiver(critic))?.toString(), receiver.toString());
     await critics.startRun(critic, session);
-    assert.equal(await critics.runSuperseded(critic, session), false);
+    assert.deepEqual(await critics.conversationsUnder(critic), { prompted: [], holding: [] });
     assert.equal(await critics.unreadCount(critic, session), 2);
     assert.equal((await critics.nextUnread(critic, { session }))?.id.toString(), first.id);
     assert.equal(await critics.commitWake(critic, { session, ids: [first.id], at: AT_MS, follows: undefined }), true);
@@ -123,13 +126,13 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.deepEqual([...exercised].sort(), [...PORT_OPERATIONS].sort());
   });
 
-  test('every operation asked as another member than the credential is of is refused not-granted, saying whose credential it is', async () => {
+  test('every operation asked as another member than the credential is of is refused not-granted, saying whose credential it is, and not as of one message', async () => {
     const critics = portOf(critic);
     const operationsAs = PORT_OPERATIONS.filter((name) => !ASKED_ABOUT_ANY_MEMBER.includes(name));
     for (const name of operationsAs) {
       const asked = askedAs(builder)[name] ?? [builder, {}];
       const refusal = await critics[name](...asked).then((answer) => assert.fail(`${name} answered ${JSON.stringify(answer)}`), (error) => error);
-      assert.ok(refusal instanceof BoardRefusal && refusal.code === 'not-granted' && refusal.message.startsWith(`this credential is ${critic}'s, so it does not`), `${name}: ${refusal.stack}`);
+      assert.ok(refusal instanceof BoardRefusal && refusal.code === 'not-granted' && !isOfOneMessage(refusal) && refusal.message.startsWith(`this credential is ${critic}'s, so it does not`), `${name}: ${refusal.stack}`);
     }
   });
 
@@ -162,16 +165,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.equal(handed.id.toString(), oldest.toString());
   });
 
-  const listenerOf = (member) => asAdmin((jsm) => jsm.consumers.info(STREAM, SUBJECTS.listener(member)));
-
-  async function asAdmin(work) {
-    const admin = await connect({ servers: board.server.url, authenticator: credsAuthenticator(new TextEncoder().encode(board.server.admin)) });
-    try {
-      return await work(await jetstreamManager(admin));
-    } finally {
-      await admin.close();
-    }
-  }
+  const listenerOf = (member) => asTheAccount(board.server, async (nc) => (await jetstreamManager(nc)).consumers.info(STREAM, SUBJECTS.listener(member)));
 });
 
 describe('an inbox on a NATS board, under a credential issued with its grant', () => {
@@ -191,6 +185,46 @@ describe('an inbox on a NATS board, under a credential issued with its grant', (
   });
 });
 
+/*
+ * The server copies a post among its member's unread entries some time after the board holds it, longest as it
+ * starts again. Only the server shows what it writes on a copy, and a case makes the wait by having it copy nothing.
+ */
+describe('a post on a NATS board its server has not copied among the unread entries yet', () => {
+  let board;
+  before(async () => {
+    board = await newNatsBoard({ account: await natsServer.account() });
+    await board.grant(GRANTS);
+    await board.start();
+  });
+  after(() => board?.close());
+
+  test('the last entry left says where the copying got to, and a message delivered since is unread and waiting', async ({ signal }) => {
+    const [builders, critics] = [builder, critic].map((member) => board.port(member));
+    const session = SessionId.parse('before-the-copy');
+    const post = async (text) => (await builders.post({ from: builder, to: critic, text })).id;
+    const client = await connectBoard({ server: board.server.url }, board.envOf(critic.toString()).BOARD_KEEPER, systemTiming);
+    const postedSinceTheLastCopy = async () => {
+      const entries = await client.list(`KV_${BUCKETS.unread}`, `$KV.${BUCKETS.unread}.${SUBJECTS.unreadOf(critic)}`, { lastPerSubject: true, headersOnly: true });
+      return (await postsNotCopiedYet(client, entries, SUBJECTS.postsTo(critic))).map(({ subject }) => SUBJECTS.parsePost(subject).id.toString());
+    };
+    try {
+      const read = await post('read');
+      await critics.markRead(read, critic);
+      await eventually(signal, postedSinceTheLastCopy, (since) => since.length === 0, 'the server has copied the message');
+      assert.equal(await critics.nextUnread(critic, { session, timeout: 0 }), undefined);
+      assert.deepEqual(await postedSinceTheLastCopy(), []);
+
+      await asTheAccount(board.server, async (nc) => (await jetstreamManager(nc)).streams.update(`KV_${BUCKETS.unread}`, { sources: [] }));
+      const delivered = await post('delivered');
+      assert.deepEqual(await postedSinceTheLastCopy(), [delivered]);
+      assert.deepEqual((await critics.inbox(critic, critic, { unread: true })).map(({ id }) => id.toString()), [delivered]);
+      assert.equal(await critics.unreadCount(critic, session), 1);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
 /** The port, with the name of each operation called through it added to `exercised`. */
 function recording(port, exercised) {
   return Object.fromEntries(PORT_OPERATIONS.map((name) => [name, (...args) => {
@@ -198,3 +232,14 @@ function recording(port, exercised) {
     return port[name](...args);
   }]));
 }
+
+test("a member lists whom it may address once the board's forwarder has said it forwards, though the forwarder is stopped as it says so", async (t) => {
+  const board = await newNatsBoard({ account: await natsServer.account() });
+  t.after(() => board.close());
+  await board.grant(GRANTS);
+  const stopping = new AbortController();
+  const config = { server: board.server.url, issuer: board.server.account };
+  const ended = await runNatsForwarder(config, { grants: board.grantsFolder, input: board.server.signingSeed, watch: 50, emit: () => stopping.abort(), signal: stopping.signal, timing: systemTiming });
+  assert.deepEqual(ended, { stopped: config.server });
+  assert.ok((await board.port(MEMBERS.builder).members(builder)).some(({ id }) => id.equals(critic)));
+});

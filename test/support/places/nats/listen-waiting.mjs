@@ -1,7 +1,7 @@
-import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { STREAM } from '../../../../src/nats/layout.mjs';
 import { SUBJECTS } from '../../../../src/nats/subjects.mjs';
 import { settles } from '../../values/watchdog.mjs';
+import { administratorOf } from './administrator.mjs';
 
 /**
  * Watches, as the board account's own user, for `member`'s listen to wait on the board, for a case
@@ -19,9 +19,8 @@ import { settles } from '../../values/watchdog.mjs';
  *   naming what the run ended with, where the run ends before it, and at the watchdog where neither
  *   comes
  */
-export async function listenWaiting(t, { url, admin }, member) {
-  const witness = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(admin)) });
-  t.after(() => witness.close());
+export async function listenWaiting(t, account, member) {
+  const witness = await administratorOf(t, account);
   const pulled = firstPull(witness, member);
   await witness.flush();
   const waits = (listening) => settles(t.signal, Promise.race([pulled, endedBeforeItWaits(listening)]), 'the listen waits on the board');

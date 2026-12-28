@@ -6,24 +6,23 @@ import { systemClock } from '../../../../src/system-clock.mjs';
 import { timingOf } from '../../../../src/timing.mjs';
 
 /**
- * A TCP proxy in front of a NATS server that cuts a client off once the client has written to a
- * subject beginning with `prefix`: it passes that write on to the server, holds back everything the
- * server says after it, and closes the client's connection once `afterMs` has passed. So the server
- * has taken the write, and the client never hears that it did.
+ * A TCP proxy in front of a NATS server that resets a client's connection as the client writes to a
+ * subject beginning with `prefix`, so the client never hears an answer to it, and may reset the connects
+ * that follow.
  *
  * @param {string} serverUrl the server's `nats://host:port`
- * @param {{ prefix: string, afterMs: number, limit?: number, refuseAfter?: number, resets?: number }} cut `limit` is how many clients it cuts,
- *   every one by default; the clients that come after pass through untouched, unless `refuseAfter`
- *   cuts have been made, after which the proxy listens no more and a connect is refused, as by a server out of reach
+ * @param {{ prefix: string, limit?: number, resets?: number }} cut `limit` is how many clients it cuts so,
+ *   every one by default, and `resets` how many of the connects after the first cut it resets, none by default;
+ *   every other client passes through untouched
  * @returns {Promise<{ url: string, cuts: () => number, connectsReset: () => number, close: () => Promise<void> }>}
  */
-export async function cuttingProxy(serverUrl, { prefix, afterMs, limit = Infinity, refuseAfter = Infinity, resets }) {
+export async function cuttingProxy(serverUrl, { prefix, limit = Infinity, resets = 0 }) {
   const target = new URL(serverUrl);
   const sockets = new Set();
   let cuts = 0;
   let connectsReset = 0;
   const proxy = createServer((client) => {
-    if (cuts > 0 && connectsReset < (resets ?? 0)) {
+    if (cuts > 0 && connectsReset < resets) {
       connectsReset += 1;
       client.on('error', () => {});
       client.resetAndDestroy();
@@ -41,12 +40,8 @@ export async function cuttingProxy(serverUrl, { prefix, afterMs, limit = Infinit
       if (cutting || cuts >= limit || !chunk.toString('latin1').includes(`PUB ${prefix}`)) return;
       cutting = true;
       cuts += 1;
-      if (cuts >= refuseAfter) proxy.close();
-      setTimeout(() => {
-        if (resets === undefined) client.destroy();
-        else client.resetAndDestroy();
-        server.destroy();
-      }, afterMs);
+      client.resetAndDestroy();
+      server.destroy();
     });
     server.on('data', (chunk) => {
       if (!cutting) client.write(chunk);
@@ -72,11 +67,10 @@ export async function cuttingProxy(serverUrl, { prefix, afterMs, limit = Infinit
  *
  * @param {{ url: string }} proxy
  * @param {{ BOARD_CONFIG: string, BOARD_KEEPER: string }} env the environment of the member the port acts as
- * @param {Record<string, number>} [leases] the board's lengths of time, its defaults where none are given
  */
-export async function portThrough(t, proxy, { BOARD_CONFIG, BOARD_KEEPER }, leases) {
+export async function portThrough(t, proxy, { BOARD_CONFIG, BOARD_KEEPER }) {
   const config = { ...JSON.parse(await readFile(BOARD_CONFIG, 'utf8')), server: proxy.url };
-  const opened = openNatsBoard(config, { BOARD_KEEPER }, timingOf(leases, systemClock));
+  const opened = openNatsBoard(config, { BOARD_KEEPER }, timingOf(undefined, systemClock));
   t.after(() => opened.close().catch(() => {}));
   return opened.port;
 }

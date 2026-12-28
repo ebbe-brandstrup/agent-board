@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { endWithItsDescendants, isRunning, killIfStill, processStateOf, runProcess, startWatched } from './support/places/run-board.mjs';
+import { endWithItsDescendants, isRunning, killIfStill, processStateOf, runProcess, startWatched, textOf } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 import { processIdentity } from '../src/harness-process.mjs';
 
@@ -17,6 +17,12 @@ test('a command that ends without reading its standard input is run to its end, 
     const ran = await runProcess('/bin/sh', ['-c', 'echo done; exit 3'], { env: process.env, stdin });
     assert.deepEqual([ran.status, ran.stdout], [3, 'done\n'], name);
   }
+});
+
+test('what a started command printed is there to read once it has ended, though nobody read it before', async ({ signal }) => {
+  const { child } = await startWatched('/bin/sh', ['-c', 'echo said; echo complained >&2'], { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+  await eventually(signal, () => [child.stdio[1], child.stdio[2]].every(({ closed }) => closed), Boolean, 'the command has ended and its outputs are closed');
+  assert.deepEqual([await textOf(child.stdout), await textOf(child.stderr)], ['said\n', 'complained\n']);
 });
 
 test('a process recorded with its start is killed while its id is still that process', async () => {

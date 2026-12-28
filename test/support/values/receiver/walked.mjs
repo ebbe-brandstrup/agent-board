@@ -19,6 +19,7 @@ export const INTERVAL = 1000;
 
 /** The presence lease the cases' receivers keep their waiter lease on, unless a case gives its own. */
 export const PRESENCE_MS = 30_000;
+export const TURN_LEASE_MS = 600_000;
 
 /** The bound the cases' receivers watch their harness process for once asked to stop, unless a case gives its own. */
 export const HARNESS_END_MS = 1000;
@@ -85,10 +86,11 @@ const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
  * `{ time, looks, commits }`, the time, how many looks it has begun and how many commits it has asked
  * for. `process` answers whether the receiver is stopped or its session has ended, running by
  * default; `armed`, the member's armed receiver, `RECEIVER` by default; `lastWake`, the member's last
- * wake, none by default; `commit`, whether a wake is committed, as it is by default; `facts`, a
+ * wake, none by default; `count`, how many messages wait for the run, those a look would give by default; `commit`, whether a wake is committed, as it is by default; `facts`, a
  * message's facts, unread by default; `run`, a command's status, 0 by default; `harnessProcess`, the
- * harness process the session runs in, `HARNESS` by default; `presence`, the member's presence as the
- * board's `present` answers it, not present by default; `record`, `release` and `serving`, nothing. A
+ * harness process the session runs in, `HARNESS` by default; `conversations`, what the board holds of that
+ * process's conversations, none by default; `says`, what the harness says of one, nothing by default; `presence`, the member's presence as the
+ * board's `present` answers it, not present by default; `record`, `startRun`, `release` and `serving`, nothing. A
  * release gives its messages back to the looks. A function that throws is a failed answer; `next`
  * replaces the looks for a case whose look fails.
  *
@@ -99,7 +101,7 @@ const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
  */
 export async function walked(input, observations = {}, asks = []) {
   const { unread = [], process = () => RUNNING, armed = () => RECEIVER, lastWake = () => undefined, commit = () => true } = observations;
-  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), harnessProcess = () => HARNESS, presence = () => ({ present: false }), record = () => {}, release = () => {}, superseded = () => false, next } = observations;
+  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), harnessProcess = () => HARNESS, presence = () => ({ present: false }), record = () => {}, release = () => {}, startRun = () => {}, conversations = () => ({ prompted: [], holding: [] }), says = () => undefined, next, count = () => waiting().length } = observations;
   const handed = new Set();
   const seen = { time: 0, looks: 0, commits: 0 };
   const waiting = (except = []) => unread.filter(({ id, arrivesAt = 0 }) => arrivesAt <= seen.time && !handed.has(id.toString()) && !except.map(String).includes(id.toString()));
@@ -115,15 +117,16 @@ export async function walked(input, observations = {}, asks = []) {
     [ASKS.armed]: armed,
     [ASKS.presence]: presence,
     [ASKS.record]: record,
-    [ASKS.startRun]: () => {},
-    [ASKS.superseded]: superseded,
+    [ASKS.startRun]: startRun,
+    [ASKS.conversations]: conversations,
+    [ASKS.says]: says,
     [ASKS.lastWake]: lastWake,
     [ASKS.wait]: ({ ms }) => { seen.time += ms; },
     [ASKS.next]: (ask) => {
       seen.looks += 1;
       return (next ?? look)(ask, seen);
     },
-    [ASKS.count]: () => waiting().length,
+    [ASKS.count]: count,
     [ASKS.commit]: (ask) => {
       const committed = commit(ask, seen);
       seen.commits += 1;
@@ -145,7 +148,7 @@ export async function walked(input, observations = {}, asks = []) {
     if (kind !== ASKS.time) asks.push({ ...ask, time: seen.time });
     return answer(ask, seen);
   }]));
-  return answeredWalk(receiverWalk({ member: critic, session, interval: INTERVAL, presence: PRESENCE_MS, harnessEnd: HARNESS_END_MS, receiver: RECEIVER, ...input }), logged, RECEIVER_WALK);
+  return answeredWalk(receiverWalk({ member: critic, session, interval: INTERVAL, presence: PRESENCE_MS, turnLease: TURN_LEASE_MS, harnessEnd: HARNESS_END_MS, receiver: RECEIVER, ...input }), logged, RECEIVER_WALK);
 }
 
 /**

@@ -1,7 +1,7 @@
 import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { copyFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commandPath } from './support/places/commands.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
@@ -134,6 +134,7 @@ describe('board-receive on a local board', () => {
     await eventually(signal, () => isStopped(receiver), Boolean, 'the receiver stops itself once it has handled its first SIGHUP');
     process.kill(receiver, 'SIGHUP');
     dying.kill('SIGKILL');
+    await settles(signal, dying.exited, 'the harness is gone before the receiver looks for it');
     process.kill(receiver, 'SIGCONT');
     await eventually(signal, () => isRunning(receiver), (running) => !running, 'the receiver ends');
     assert.equal(typeof (await criticsRecord()).ended, 'string');
@@ -148,14 +149,14 @@ describe('board-receive on a local board', () => {
   });
 
   for (const [which, recordedBefore] of [['the first version of the record', async () => {}], ['a later version of the record', () => board.run(['heartbeat', '--as', critic])]]) {
-    test(`a receiver stopped as ${which} lands holds back no newer receiver of its member: the newer one arms and hands the next message over while it stays stopped`, async ({ signal }) => {
+    test(`a receiver stopped as ${which} lands holds back no newer receiver of its session: the newer one arms and hands the next message over while it stays stopped`, async ({ signal }) => {
       await recordedBefore();
-      const stopped = await agyReceiver(envOver(env(), { NODE_OPTIONS: PAUSED_IN_RECORD_WRITE }), 'the-stopped-session');
+      const stopped = await agyReceiver(envOver(env(), { NODE_OPTIONS: PAUSED_IN_RECORD_WRITE }), 'the-session');
       started.push(stopped);
       try {
         await eventually(signal, () => isStopped(stopped.pid), Boolean, 'the first receiver stops once its arming lands in the record');
-        assert.equal((await criticsRecord())?.session, 'the-stopped-session', "the first receiver stopped once its arming had landed in the member's record");
-        const newer = await waitingReceiver('the-newer-session');
+        assert.equal((await criticsRecord())?.session, 'the-session', "the first receiver stopped once its arming had landed in the member's record");
+        const newer = await waitingReceiver('the-session');
         const posted = await post('while the first receiver is stopped');
         const [status] = await settles(signal, newer.exited, 'the newer receiver ends once it has handed the message over');
         assert.deepEqual([status, (await newer.stdout).startsWith(`Message ${posted.id} `)], [0, true]);
@@ -172,11 +173,11 @@ describe('board-receive on a local board', () => {
 
   test("a receiver paused inside its wake commit does not hold a newer receiver's wake", async ({ signal }) => {
     const posted = await post('waiting before either receiver');
-    const paused = await agyReceiver(envOver(env(), { NODE_OPTIONS: PAUSED_IN_WAKE_COMMIT }), 'the-paused-session');
+    const paused = await agyReceiver(envOver(env(), { NODE_OPTIONS: PAUSED_IN_WAKE_COMMIT }), 'the-session');
     started.push(paused);
     try {
       await eventually(signal, () => isStopped(paused.pid), Boolean, 'the first receiver stops inside its wake commit');
-      const newer = await waitingReceiver('the-newer-session');
+      const newer = await waitingReceiver('the-session');
       const [status] = await settles(signal, newer.exited, "the newer receiver ends once it has committed its wake and handed the message over");
       assert.deepEqual([status, (await newer.stdout).startsWith(`Message ${posted.id} `)], [0, true]);
       assert.ok(await isStopped(paused.pid), 'the first receiver was still stopped when the newer one handed the message over');
@@ -201,7 +202,7 @@ describe('board-receive on a local board', () => {
     const during = await agyReceiver(env(), 'during-the-failure', MEMBERS.orchestrator);
     started.push(during);
     await eventually(signal, () => board.present(MEMBERS.orchestrator), (present) => present, 'the receiver started during the failure makes its member present');
-    const listening = runCommand('board', ['listen', '--as', builder, '--timeout', '120000'], env());
+    const listening = runCommand('board', ['listen', '--as', builder], env());
     await copyFile(putBack, record);
     const forBuilder = (await board.run(['post', '--from', critic, '--to', builder, 'for the listen'])).value;
     const forOrchestrator = (await board.run(['post', '--from', critic, '--to', MEMBERS.orchestrator, 'once it is put back'])).value;
@@ -226,7 +227,7 @@ describe('board-receive on a local board', () => {
 });
 
 for (const [kind, { open, verifiedBy }] of Object.entries(BOARDS)) {
-  describe(`A5 one receiver per member, the newest, on the ${kind} board`, () => {
+  describe(`A5 one receiver per session, the newest, on the ${kind} board`, () => {
     let board;
     const started = [];
     beforeEach(async () => {
@@ -242,10 +243,10 @@ for (const [kind, { open, verifiedBy }] of Object.entries(BOARDS)) {
     };
     const isPresent = () => board.present(critic);
 
-    test('a receiver armed after another retires it: the earlier one ends as displaced by a newer receiver, handing nothing over, and the newer one alone hands the next message over', async ({ signal }) => {
-      const earlier = await receiving('the-earlier-session');
+    test('a receiver armed after another of its session retires it: the earlier one ends as displaced by a newer receiver, handing nothing over, and the newer one alone hands the next message over', async ({ signal }) => {
+      const earlier = await receiving('the-session');
       await eventually(signal, isPresent, (present) => present, 'the earlier receiver makes its member present');
-      const newer = await receiving('the-newer-session');
+      const newer = await receiving('the-session');
       const [earlierStatus] = await settles(signal, earlier.exited, 'the earlier receiver ends once a newer one is armed');
       assert.deepEqual([earlierStatus, JSON.parse(await earlier.stdout)], [0, { handedOver: [], failed: [], ended: 'newer-receiver' }]);
       const { value: posted } = await board.run(['post', '--from', builder, '--to', critic, 'for the newer receiver']);
@@ -254,6 +255,41 @@ for (const [kind, { open, verifiedBy }] of Object.entries(BOARDS)) {
     });
   });
 }
+
+describe('where the receiver of an agy conversation is killed, one standing by for another conversation of the process hands the next message over', () => {
+  /** How long each way of learning that the conversation has left takes: with agy's word the leases stay as they are by default, far longer than a case waits for a turn's. */
+  const WAYS = {
+    'as soon as agy keeps no folder of that conversation': { leases: {}, agyKeeps: ['stands-by'] },
+    'a turn lease after it last served, where agy says nothing': { leases: { presence: 1_500, turn: 3_000 } },
+  };
+  for (const [when, { leases, agyKeeps }] of Object.entries(WAYS)) {
+    test(when, async ({ signal }) => {
+      const board = await newLocalBoard({ leases });
+      const started = [];
+      try {
+        await board.grant(GRANTS);
+        await board.start();
+        const dataFolder = await scratch();
+        for (const conversation of agyKeeps ?? []) await mkdir(path.join(dataFolder, 'brain', conversation), { recursive: true });
+        const receiving = async (conversation) => {
+          const receiver = await agyReceiver({ ...board.envOf(critic), ...(agyKeeps === undefined ? {} : { ANTIGRAVITY_APP_DATA_DIR: dataFolder }) }, conversation);
+          started.push(receiver);
+          return receiver;
+        };
+        const serving = await receiving('serves');
+        await eventually(signal, () => board.present(critic), (present) => present, 'the first receiver serves');
+        serving.child.kill('SIGKILL');
+        await serving.exited;
+        const other = await receiving('stands-by');
+        const { value: posted } = await board.run(['post', '--from', builder, '--to', critic, 'for the one left']);
+        const [status] = await settles(signal, other.exited, 'the receiver standing by hands the message over');
+        assert.deepEqual([status, await other.stdout], [0, frameOf(posted, 'for the one left')]);
+      } finally {
+        await allInTurn([() => stopAll(started), () => board.close()]);
+      }
+    });
+  }
+});
 
 describe('a receiver that leaves the ask of a kept read waiting', () => {
   test('ends once it has handed a message over, though the board has not decided the read', async () => {
@@ -271,8 +307,7 @@ describe('a receiver that leaves the ask of a kept read waiting', () => {
       const outcome = JSON.parse(ended.stdout);
       assert.deepEqual([ended.status, outcome.handedOver.includes(waiting.id), outcome.ended], [0, true, 'handed-over'], 'it ended while the forwarder was still held, within the watchdog');
     } finally {
-      await letGo?.();
-      await board.close();
+      await allInTurn([() => letGo?.(), board.close]);
     }
   });
 });

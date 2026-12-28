@@ -216,7 +216,6 @@ test('a write to the view waits however long another connection holds it, on the
   try {
     assert.equal(await waiting.apply({ messages: [first], facts: [] }, '{}'), 1);
   } finally {
-    if (holder.isTransaction) holder.exec('ROLLBACK');
     holder.close();
   }
   assert.ok(clock.now() >= release);
@@ -235,7 +234,6 @@ test('a view cannot be read yet where it has no file, a file without its tables,
     making.exec('BEGIN EXCLUSIVE');
     assert.equal(viewTablesIfReadable(file), undefined, 'a file locked while its tables are made');
   } finally {
-    making.exec('ROLLBACK');
     making.close();
   }
   (await openView(file, { clock: idle })).close();

@@ -1,6 +1,7 @@
 import { after as nodeAfter, afterEach as nodeAfterEach, before as nodeBefore, beforeEach as nodeBeforeEach, describe as nodeDescribe, it as nodeIt, test as nodeTest } from 'node:test';
 import { setTimeout as later } from 'node:timers';
 import { setTimeout as pause } from 'node:timers/promises';
+import { allInTurn } from './in-turn.mjs';
 
 /**
  * The bound on how long the tests wait, and the one place in the tests that reads a clock.
@@ -11,7 +12,9 @@ import { setTimeout as pause } from 'node:timers/promises';
  * declared through this module's `test`, `describe` and hooks, which end it at `CASE_LIMIT_MS`,
  * so a case that hangs outside any wait ends too, however its file is run. Once a file's cases have
  * ended, its process ends within the watchdog, whatever a case or a failed cleanup left holding it,
- * and every process it started through `startWatched` ends with it. Each of these bounds holds as
+ * and every process it started through `startWatched` ends with it. The cleanups a case registers
+ * with its context's `after`, and the `after` hooks of one suite or of the file, all run, in the order
+ * they were registered, whatever one of them does (`allInTurn`). Each of these bounds holds as
  * long as the event loop gets a turn: a loop that never gives it one holds the process past any
  * timer, and only whoever runs the file can end it. None is an assertion about the product: the
  * watchdog is set well beyond any wait's normal length, and a loaded machine raises it with the
@@ -29,24 +32,31 @@ const PROBE_EVERY_MS = 20;
 
 let casesEnded = false;
 
-/** The failures of `after` hooks, which this file's cases-ended hook fails the file with. */
+/** The failures of suites' `after` hooks, which this file's cases-ended hook fails the file with. */
 const failedTeardowns = [];
+
+/** The file's own `after` hooks, which this file's cases-ended hook runs. */
+const fileCleanups = [];
 
 /**
  * Ends the test file's process, failing and naming what still holds it, where it is still running
  * `WATCHDOG_MS` after its cases have ended: a timer, a socket or a child process a case or a failed
- * cleanup left behind. The file's own top-level `after` hooks run within that time, so they are
+ * cleanup left behind. It runs the file's own top-level `after` hooks, within that time, so they are
  * ended at the watchdog together rather than each at `CASE_LIMIT_MS`.
  * Its cases have ended where `node:test` says they have, at its first top-level `after` hook, which
- * this module registers as it is loaded, before any file's own; `node --test-force-exit` ends a run
- * at the same point. It also fails the file with every `after` hook that failed before it
- * (`countedAfter`). Ending the process closes the lifeline of every process it started
- * (`startWatched` in `test/support/places/run-board.mjs`), so those end too.
+ * this module registers as it is loaded; `node --test-force-exit` ends a run at the same point. It
+ * also fails the file with every suite's `after` hook that failed (`countedAfter`), once the file's
+ * own have run, since `node:test` runs no hook after one that fails. Ending the process closes the
+ * lifeline of every process it started (`startWatched` in `test/support/places/run-board.mjs`), so
+ * those end too.
  */
-nodeAfter(() => {
+nodeAfter((context) => {
   casesEnded = true;
   later(endHeldProcess, WATCHDOG_MS).unref();
-  if (failedTeardowns.length > 0) throw new AggregateError(failedTeardowns, "a suite's teardown failed");
+  const failWithTheSuites = () => {
+    if (failedTeardowns.length > 0) throw new AggregateError(failedTeardowns, "a suite's teardown failed");
+  };
+  return allInTurn([...fileCleanups.map((cleanup) => () => cleanup(context)), failWithTheSuites]);
 });
 
 function endHeldProcess() {
@@ -155,8 +165,12 @@ function limited(declare, partsOf) {
   return declared;
 }
 
-function withCaseLimit(args, partsOf) {
+function refuseOnceCasesEnded() {
   if (casesEnded) throw new Error("a case or hook was declared after the file's cases had ended; declare every case before any top-level `await` that follows one");
+}
+
+function withCaseLimit(args, partsOf) {
+  refuseOnceCasesEnded();
   const { leading, given, trailing } = partsOf(args);
   if (Object.hasOwn(given, 'timeout')) throw new Error("a case or hook takes the watchdog's limit; it does not set a `timeout` of its own");
   return [...leading, { ...given, timeout: CASE_LIMIT_MS }, ...trailing];
@@ -171,6 +185,58 @@ function caseParts(args) {
 
 /** A hook's options come after its function. */
 const hookParts = ([run, given = {}]) => ({ leading: [run], given, trailing: [] });
+
+/**
+ * What registers the cleanups of one case or one suite, each run in the order they were registered
+ * whatever the ones before it did. `node:test` alone leaves out every one after the first that fails.
+ *
+ * @param {(run: (...args: unknown[]) => Promise<void>) => void} declareHook declares the one hook they all
+ *   run in, called at the first of them
+ * @returns {(cleanup: Function) => void}
+ */
+function cleanupsTogether(declareHook) {
+  let cleanups;
+  return (cleanup) => {
+    if (cleanups === undefined) {
+      cleanups = [];
+      declareHook((...args) => allInTurn(cleanups.map((each) => () => each(...args))));
+    }
+    cleanups.push(cleanup);
+  };
+}
+
+/** The case function `run`, given its context with an `after` that runs every cleanup the case registers. */
+function cleaningUpWhole(run) {
+  return function runCase(context) {
+    const declareHook = context.after.bind(context);
+    context.after = cleanupsTogether((hook) => declareHook(hook, { timeout: CASE_LIMIT_MS }));
+    return run.call(this, context);
+  };
+}
+
+/** A case's parts, its function given a context as `cleaningUpWhole` gives it. */
+function cleaningCaseParts(args) {
+  const { leading, given, trailing } = caseParts(args);
+  return { leading, given, trailing: trailing.map((run) => cleaningUpWhole(run)) };
+}
+
+const afterOfOneSuite = () => cleanupsTogether(limited((run, options) => nodeAfter(countedAfter(run), options), hookParts));
+/** Registers an `after` hook of the suite whose cases are being declared, or of the file outside every suite. */
+let afterHere = (cleanup) => { fileCleanups.push(cleanup); };
+
+/** A suite's parts, its function run with the `after` hooks it declares kept apart from those around it. */
+function suiteParts(args) {
+  const { leading, given, trailing } = caseParts(args);
+  return { leading, given, trailing: trailing.map((declareCases) => function declareSuite(...handed) {
+    const around = afterHere;
+    afterHere = afterOfOneSuite();
+    try {
+      return declareCases.apply(this, handed);
+    } finally {
+      afterHere = around;
+    }
+  }) };
+}
 
 /**
  * The `after` hook `run`, whose failure the file's cases-ended hook throws again. `node:test`
@@ -188,11 +254,15 @@ function countedAfter(run) {
   };
 }
 
-export const test = limited(nodeTest, caseParts);
-export const it = limited(nodeIt, caseParts);
-export const describe = limited(nodeDescribe, caseParts);
+export const test = limited(nodeTest, cleaningCaseParts);
+export const it = limited(nodeIt, cleaningCaseParts);
+export const describe = limited(nodeDescribe, suiteParts);
 export const before = limited(nodeBefore, hookParts);
-export const after = limited(nodeAfter, ([run, given = {}]) => hookParts([countedAfter(run), given]));
+/** Declares an `after` hook, which runs whatever the ones declared before it in the same suite, or in the file, did. */
+export const after = (run) => {
+  refuseOnceCasesEnded();
+  afterHere(run);
+};
 export const beforeEach = limited(nodeBeforeEach, hookParts);
 export const afterEach = limited(nodeAfterEach, hookParts);
 

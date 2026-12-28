@@ -64,8 +64,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   `{ message: { id, from, thread, text, verifiedBy, project?, effort?, fields?, attachments? }, ack() }`, `verifiedBy` being what the
  *   board verified the sender by (`VERIFIED_BY`), waiting at most `timeout` milliseconds where
  *   given, and on NATS past it by as long as the server takes to answer the look under way, 10.25 s
- *   at most, counted once the board is reached; `undefined` when the wait ends with none. A message that waits already is taken
- *   whatever the `timeout`, 0 included, on NATS where the server answers in that time. Until `ack()` resolves, no later message is
+ *   at most; `undefined` when the wait ends with none. A message that waits already is taken
+ *   whatever the `timeout`, 0 included, on NATS where the server answers in that time and is reached by the
+ *   command's deadline (`Timing`), or within 5 s where that comes sooner. It is refused `no-board` where the server is not
+ *   reached by then, or left the wait's last look unanswered. Until `ack()` resolves, no later message is
  *   taken, and the same message is taken again: at once on the local board, and on NATS once its
  *   acknowledgement wait has passed.
  * - `nextUnread(member, { session, holder?, timeout?, except? })` resolves to the oldest message to the
@@ -75,15 +77,17 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   not count: only a read or a return settles a message here.
  * - `unreadCount(member, session, holder?)` resolves to how many messages `nextUnread` would give the
  *   current run of `session`, as `holder` holds it, now, one after another: those to the member that are
- *   unread and were not handed to the run.
- * - `startRun(member, session, { holder, keptForItsHolder })` resolves once a new run of the member's
+ *   unread and were not handed to the run; `undefined` where the board cannot tell now, as a local board cannot while
+ *   its views are lost or damaged.
+ * - `startRun(member, session, { holder, keptForItsHolder, prompted })` resolves once a new run of the member's
  *   `session` has started: the run was handed nothing, so `nextUnread` for it gives again each
  *   message that is unread. Where `keptForItsHolder` and the run is held by the
- *   harness process `holder` already, the run goes on as it was. What other sessions' runs were
+ *   harness process `holder` already, the run goes on as it was. Where `prompted`, `session` is from
+ *   then on the last of the conversations prompted under `holder` (`conversationsUnder`). What other sessions' runs were
  *   handed is left as it is.
- * - `runSuperseded(member, session, holder)` resolves to whether a newer conversation has started
- *   under the harness process `holder` since `session` (`isRunSuperseded`), or `false` where
- *   `holder` is undefined.
+ * - `conversationsUnder(member, holder)` resolves to `{ prompted, holding }`: the ids of the sessions recorded as prompted
+ *   under the harness process `holder`, in the order they last were, and those whose run as it holds them was handed
+ *   messages the board still counts as handed, `{ session, since }`, `since` being its last hand-over in milliseconds since the epoch.
  * - `commitWake(member, { session, ids, at, follows, holder })` commits one wake of the member's session
  *   whole: the messages `ids` are handed to the current run of `session`, and `at`, milliseconds
  *   since the epoch, is the member's last wake. `follows` is the member's last wake as the caller
@@ -165,7 +169,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   absent where it holds none. So a receiver's arming, which makes it armed
  *   and present in one write, is never seen armed and not yet present. The read may be of a state
  *   older than the last write, so it may name a receiver older than the one `armedReceiver` names.
- * - `ownPresence(member)` resolves as `present` does, from the member's own record as `armedReceiver`
+ * - `ownPresence(member)` resolves as `present` does, with `servedUntil`, until when a receiver of that session
+ *   serves or served, in milliseconds since the epoch, where the record holds it, from the member's own record as `armedReceiver`
  *   reads it, so a member's look after its own arming sees that arming or a later one. A member
  *   acting as itself asks it, as a receiver or a hook does deciding whether its session needs a
  *   receiver of its own; a board may refuse `not-granted` to a caller that is not the member.
@@ -226,13 +231,13 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   parent's, since the board stores no reply to a post it does not hold. It is the board's own
  *   order, so it holds where the clocks that wrote the posts' times disagree.
  *
- * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, runSuperseded: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
+ * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, conversationsUnder: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function,
  *   memberState: Function, successorOf: Function, members: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, inbox: Function, show: Function,
  *   armedReceiver: Function, unreadCount: Function, lastWake: Function, turn: Function, changeTurn: Function, threads: Function, thread: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'runSuperseded', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'successorOf', 'members', 'facts', 'present', 'ownPresence', 'posts', 'inbox', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'conversationsUnder', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'successorOf', 'members', 'facts', 'present', 'ownPresence', 'posts', 'inbox', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

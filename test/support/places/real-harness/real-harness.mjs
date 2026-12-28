@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
-import { cp, mkdir, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,12 +95,13 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
     },
     exit: (window) => window.type(setup.exit),
     abort: (window) => window.keys(...setup.abort),
+    taskEnded: (window, session) => taskEnded(setup.taskEnded, { window, session, folders }),
     compact: async (window) => {
       await window.type(setup.compact);
       await window.keys(...setup.sendNow);
     },
-    receivers: () => processesRunning(receiverOf(door)),
-    close: () => allInTurn([() => terminal.close(), () => receiversEnded(door), () => model.close(), () => proxy.close()]),
+    receivers: async () => (await processesRunning(receiverOf(door))).map(({ pid }) => pid),
+    close: () => allInTurn([() => terminal.close(), () => doorProgramsEnded(door), () => model.close(), () => proxy.close()]),
     nothingLeftRunning: () => doorProcessesEnded(door),
   };
 }
@@ -126,10 +127,13 @@ export async function startRealHarness(name, { program, root, member, boardEnvir
  * @property {(window: import('./terminal.mjs').Window) => Promise<void>} abort aborts the turn the session in `window` runs
  * @property {(window: import('./terminal.mjs').Window) => Promise<void>} compact asks the session in `window` to compact
  *   now, mid-turn too
+ * @property {(window: import('./terminal.mjs').Window, session: string) => Promise<void>} taskEnded resolves once the
+ *   harness has ended the last task of `session`, its hooks included, and takes a command typed in `window`; at once for
+ *   one that refuses none
  * @property {() => Promise<number[]>} receivers the ids of the processes running the door's receiver
- * @property {() => Promise<void>} close ends every process the harness started, waits for each receiver its hooks started
- *   apart from it to end with it, so none still writes in the board once the board is closed, and ends the model and
- *   proxy; refuses where a receiver outlives the watchdog
+ * @property {() => Promise<void>} close ends every process the harness started, waits for each program of the door its
+ *   hooks started apart from it to end, a receiver and one that files a turn alike, so none still writes in the board
+ *   once the board is closed, and ends the model and proxy; refuses where one outlives the watchdog
  * @property {() => Promise<void>} nothingLeftRunning resolves once no process runs the door, as a receiver a hook
  *   started apart from its harness ends once the harness has; refuses where one outlives the watchdog, once it has
  *   killed it. A forwarder a door started is the board's, and runs in the board's folder, so it is called once the
@@ -169,19 +173,42 @@ async function seeded(home, files) {
   }
 }
 
-/** The ids of the processes on this host whose arguments name `file`, or a file in the folder `file`, by the path given or as the system resolves it. */
+/** The processes on this host, each its `pid` and its arguments `args`, whose arguments name `file`, or a file in the folder `file`, by the path given or as the system resolves it. */
 async function processesRunning(file) {
   const names = [file, realpathSync(file)];
   const { stdout } = await runProcess('ps', ['-A', '-o', 'pid=,args='], { env: process.env });
-  return stdout.split('\n').filter((line) => names.some((name) => line.includes(name))).map((line) => Number(line.trim().split(/\s+/)[0]));
+  return stdout.split('\n').filter((line) => names.some((name) => line.includes(name))).map((line) => {
+    const [, pid, args] = /^\s*(\d+)\s+(.*)$/.exec(line);
+    return { pid: Number(pid), args };
+  });
+}
+
+/**
+ * Resolves once the harness itself says the last task of `session` has ended, as its row's `taskEnded` reads it: in the
+ * record it keeps of the session, and then in its window, which hears of the end a moment later. The board's record of a
+ * turn's end comes from a hook, before the harness has ended the task that hook is part of.
+ */
+async function taskEnded(row, { window, session, folders }) {
+  if (row === null) return;
+  await eventually(NO_CASE, () => sessionRecord(row.records(folders), session), (record) => record !== undefined && row.says(record), `the record of session ${session} says its last task has ended`);
+  await eventually(NO_CASE, () => window.screen(), (shown) => !shown.includes(row.running), 'the window shows no task running');
+}
+
+/** The text of the one file under `folder` named for `session`; undefined where there is none yet. */
+async function sessionRecord(folder, session) {
+  const name = (await readdir(folder, { recursive: true })).find((file) => file.endsWith(`${session}.jsonl`));
+  return name === undefined ? undefined : readFile(path.join(folder, name), 'utf8');
 }
 
 /** The door's receiver, which a harness's `SessionStart` hook runs. */
 const receiverOf = (door) => path.join(door, 'board-receive.mjs');
 
-/** Resolves once no process runs the receiver of the door `door`, as each ends once the harness it watches has. */
-function receiversEnded(door) {
-  return eventually(NO_CASE, () => processesRunning(receiverOf(door)), (running) => running.length === 0, `every receiver of the door in ${door} has ended with its harness`);
+/** Whether the process with the arguments `args` is a forwarder a door's program started, which is the board's to end. */
+const isForwarder = (args) => args.includes('board.mjs forward');
+
+/** Resolves once no process but a forwarder runs the door `door`: a receiver ends once the harness it watches has, any other once its work is done. */
+function doorProgramsEnded(door) {
+  return eventually(NO_CASE, async () => (await processesRunning(door)).filter(({ args }) => !isForwarder(args)), (running) => running.length === 0, `every program of the door in ${door} but a forwarder has ended with its harness`);
 }
 
 /**
@@ -192,7 +219,7 @@ async function doorProcessesEnded(door) {
   try {
     await eventually(NO_CASE, () => processesRunning(door), (running) => running.length === 0, `every process running the door in ${door} has ended, the harness and the board closed`);
   } catch (error) {
-    for (const pid of await processesRunning(door)) killedIfRunning(pid);
+    for (const { pid } of await processesRunning(door)) killedIfRunning(pid);
     throw error;
   }
 }

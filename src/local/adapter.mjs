@@ -11,7 +11,7 @@ import { readGrants } from './grants-folder.mjs';
 import { membersShownTo } from './members-shown.mjs';
 import { harnessLives as harnessLivesHere } from '../harness-process.mjs';
 import { forwarderStarter } from './forwarder-starter.mjs';
-import { isRunSuperseded, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
+import { conversationsUnder, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
 import { TURN_RECORDS } from './turn-records.mjs';
 import { changeWakeRecord, readWakeRecord } from './wake-records.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
@@ -38,7 +38,7 @@ import { nextUnread, unreadCount } from './unread.mjs';
  *
  * Every operation that makes, writes or removes anything in a member's folders, or reads its wake
  * record or turn record, `post`, `take`, `markRead`, `heartbeat`, `recordBaseline`, `recordLayer`, `posts`, `inbox`,
- * `startRun`, `runSuperseded`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount`, `lastWake`, `turn` and `changeTurn`, first asks the board's rule for them (`ownFoldersOf`)
+ * `startRun`, `conversationsUnder`, `commitWake`, `releaseHandOver`, `nextUnread`, `unreadCount`, `lastWake`, `turn` and `changeTurn`, first asks the board's rule for them (`ownFoldersOf`)
  * and refuses `not-granted` or `bad-grants`, before anything in them is touched, for a user the rule
  * does not allow. What gives a member messages, `take`, `nextUnread`, `unreadCount`, `posts` and `inbox`,
  * also refuses `not-granted` for a member the grants do not define, as the forwarder refuses its every
@@ -61,7 +61,8 @@ import { nextUnread, unreadCount } from './unread.mjs';
  * every wait that needs one: a post's or a read's for the forwarder's decision, which lasts only
  * while the board has a forwarder, and a `take`'s or a `nextUnread`'s for a message, as a listen or
  * a receiver waits, the last two no later than their timeout. Every wait, the opening's included, ends by
- * the command's deadline where it gives one. So a wait ends unanswered only where no
+ * the command's deadline where it gives one, and `close` waits for a launch of a forwarder still under way, so
+ * a command leaves one launched however short its limit. So a wait ends unanswered only where no
  * forwarder could be had, and a long wait has a forwarder started for it whenever none runs. Where
  * the board's last forwarder failed lately (`ForwarderFailed`), a post or a read is answered queued
  * with why, the opening refuses nothing, and a `take` or a `nextUnread` goes on waiting, as it reads
@@ -75,7 +76,8 @@ import { nextUnread, unreadCount } from './unread.mjs';
  *   the file of the command that is running, whose folder holds the `board` entry a forwarder is
  *   started from; the environment the forwarder is started with; and how a recorded harness
  *   process is checked, on this host by default
- * @returns {import('../adapter.mjs').BoardPort} whose `post` and `markRead` write their request and wait for
+ * @returns {{ port: import('../adapter.mjs').BoardPort, close: () => Promise<void> }} `close`, which resolves once
+ *   no launch of a forwarder is under way (`launched`), and the port, whose `post` and `markRead` write their request and wait for
  *   the forwarder's decision for as long as the board has a forwarder (`submission.mjs`): `post`
  *   resolves `{ id, thread }` once the record holds it, or `{ id, queued: 'no-forwarder' }` where no
  *   forwarder could be had, leaving the request for the next to decide, and refuses
@@ -83,7 +85,8 @@ import { nextUnread, unreadCount } from './unread.mjs';
  *   or `{ recorded: false, queued }` with the same reasons. A command that reads, `take`, `facts`,
  *   `show`, `posts`, `inbox`, `records`, `nextUnread` and `unreadCount`, answers at once from the last views,
  *   whatever holds the record, and a board nothing has been published for answers as one that holds
- *   nothing; such a read refuses `bad-record` for a view the forwarder did not publish. A post, a
+ *   nothing; such a read refuses `bad-record` for a view the forwarder did not publish, but `unreadCount`,
+ *   which answers `undefined`. A post, a
  *   read and a listen or a receiver's wait meeting such a view still write their request or wait,
  *   as the forwarder decides from the record and publishes the view again. A
  *   post, a read or an acknowledgement is refused `outbox-full`, writing nothing, where the member's
@@ -95,7 +98,7 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
   const timingAndStarter = { timing, starter };
   const waiting = { ...timing, askForForwarder: forwarderAskedForEachSlice(starter, timing) };
   const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives });
-  return asPort(afterOpening(root, starter, timing.clock.now, {
+  const { operations, launched } = afterOpening(root, starter, timing.clock.now, {
     post: (message) => post(folder, message, timingAndStarter),
     take: (member, { timeout } = {}) => take(folder, member, timeout, waiting),
     markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
@@ -118,10 +121,10 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
     inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
     nextUnread: (member, { session, holder, timeout, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout, new Set(except.map(String)), waiting),
-    startRun: async (member, session, { holder, keptForItsHolder } = {}) => {
-      await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session, holder, keptForItsHolder }, read), timing);
+    startRun: async (member, session, { holder, keptForItsHolder, prompted } = {}) => {
+      await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session, holder, keptForItsHolder, prompted }, read), timing);
     },
-    runSuperseded: async (member, session, holder) => isRunSuperseded((await readWakeRecord(await ownFoldersOf(folder, member))).record, requireSessionId(session), holder),
+    conversationsUnder: async (member, holder) => conversationsUnder((await readWakeRecord(await ownFoldersOf(folder, member))).record, holder),
     commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session, ids, at, follows, holder }, read), timing),
     releaseHandOver: async (member, { session, ids, holder }) => {
       await changeWakeRecord(folder, member, (record, read) => withHandOverReleased(record, { session, ids, holder }, read), timing);
@@ -136,5 +139,6 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
     thread: (reader, id) => threadGiven(folder, reader, id),
     records: (reader, { after } = {}) => readRecords(folder, reader, after),
     mayPost: (member) => grantedToPost(folder, member),
-  }));
+  });
+  return { port: asPort(operations), close: launched };
 }

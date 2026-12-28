@@ -10,11 +10,12 @@ const POLL_MS = 20;
 /**
  * The board's starter as every ask of this board reaches it: each ask is waited for no later than
  * the command's `deadline` (`untilSettledOrDeadline`), and one the deadline cuts off answers that no
- * forwarder could be had by then. The start it asked for goes on, and the next ask meets what it did.
+ * forwarder could be had by then. The deadline cuts only the wait: the start it asked for goes on while the
+ * command runs, the next ask meets what it did, and the command ends once its forwarder is launched (`launched`).
  * The board hands no other starter to anything that asks, so no ask can miss the deadline.
  */
 export function byTheDeadline(starter, { clock, deadline }) {
-  return { ensure: async () => (await untilSettledOrDeadline(starter.ensure(), deadline, clock)) ?? false };
+  return { ...starter, ensure: async () => (await untilSettledOrDeadline(starter.ensure(), deadline, clock)) ?? false };
 }
 
 /**
@@ -27,24 +28,44 @@ export function byTheDeadline(starter, { clock, deadline }) {
  * that waits on a forwarder meets it there, and one that reads the views answers from them.
  *
  * @param {string} root the board folder
- * @param {{ ensure: () => Promise<boolean> }} starter
+ * @param {{ ensure: () => Promise<boolean>, launched: () => Promise<void> }} starter
  * @param {() => number} now the clock a new folder's form is stamped by
  * @param {Record<string, Function>} operations
+ * @returns {{ operations: Record<string, Function>, launched: () => Promise<void> }} the operations, and what a
+ *   command waits for before its process ends: that an opening under way has asked for its forwarder, and that
+ *   no launch of one is under way, so a board found with no forwarder has had one launched, whatever the
+ *   command's time limit
  */
 export function afterOpening(root, starter, now, operations) {
   let opening;
+  let asked = Promise.resolve();
   const open = async () => {
-    await boardFolderInThisForm(root, now);
-    await starter.ensure().catch(unlessTheForwarderFailed);
+    const asking = Promise.withResolvers();
+    asked = asking.promise;
+    try {
+      await boardFolderInThisForm(root, now);
+      const answer = starter.ensure();
+      asking.resolve();
+      await answer.catch(unlessTheForwarderFailed);
+    } finally {
+      asking.resolve();
+    }
   };
   const opened = () => (opening ??= open().catch((error) => {
     opening = undefined;
     throw error;
   }));
-  return Object.fromEntries(Object.entries(operations).map(([name, operation]) => [name, async (...args) => {
+  const afterIt = Object.entries(operations).map(([name, operation]) => [name, async (...args) => {
     await opened();
     return operation(...args);
-  }]));
+  }]);
+  return {
+    operations: Object.fromEntries(afterIt),
+    launched: async () => {
+      await asked;
+      await starter.launched();
+    },
+  };
 }
 
 /** The end of a wait given `timeout`: its timeout from now, or the command's deadline where that comes first. */
@@ -57,8 +78,8 @@ function waitsUntil(timeout, { clock, deadline }) {
  * of the forwarder lease across every wait of this board, so a listen or a receiver that waits on a
  * board with no forwarder has one started, as a post's wait does, where its user may start one. The
  * ask is waited for no later than the wait's `deadline` (`untilSettledOrDeadline`), so a wait with a
- * timeout ends at its timeout however long a start takes; a start still running then goes on, and
- * the next ask meets what it did. A forwarder that failed (`ForwarderFailed`) does not end the wait:
+ * timeout ends at its timeout however long a forwarder takes to serve; its start goes on while the
+ * command runs, and the next ask meets what it did. A forwarder that failed (`ForwarderFailed`) does not end the wait:
  * a wait reads the views, which the failure leaves as they were, and the next ask meets the
  * forwarder started once the failure has passed, so a message posted after the record is put right
  * still reaches it.

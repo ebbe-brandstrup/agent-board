@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { FACT_KINDS, factKey, isFactKey, recordFromJson } from '../records.mjs';
 import { BoardId } from '../ids.mjs';
 import { MemberId } from '../member-id.mjs';
@@ -303,4 +304,31 @@ export function badView(why) {
  */
 export function unreadableView(why) {
   return new BoardRefusal('bad-record', `a view of the board cannot be read by this process: ${why}`);
+}
+
+/** What a file system answers where a folder or a file went away, or gave way to something of another kind, under a write; macOS answers `EINVAL` to a link into a folder as it is removed. */
+const TAKEN_AWAY_CODES = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'EEXIST', 'ENOTEMPTY', 'EINVAL', 'ELOOP']);
+
+/**
+ * What a failure met while the forwarder writes the views comes to. A view lost under the write, as
+ * where a folder the views are written in is removed by hand, or any part of it, is a view lost like any other: the
+ * record still holds it, so every view is set aside and published again from the first commit. Views
+ * something keeps taking away are refused in the end, as a record's place is that nothing lands in
+ * (`MAX_COMMIT_TRIES` in `owned-record.mjs`). Any other failure is the work's own, such as a full
+ * disk or a folder this process may not write: it says nothing of the views there, and setting them
+ * aside would take from members what they can still read.
+ *
+ * @param {unknown} error what the write failed with
+ * @param {{ roots: string[], tries: number, most: number }} met the folders the views are written in; how many times in a
+ *   row, this one included, the views were lost under the write; and the most times they may be
+ * @returns {'publish-again' | 'kept-away' | 'not-a-loss'}
+ */
+export function failedWriteComesTo(error, { roots, tries, most }) {
+  if (!(error instanceof ViewNotRead || roots.some((root) => isOfAPlaceTakenAway(error, root)))) return 'not-a-loss';
+  return tries < most ? 'publish-again' : 'kept-away';
+}
+
+function isOfAPlaceTakenAway(error, root) {
+  const isInViews = (place) => typeof place === 'string' && (place === root || place.startsWith(`${root}${path.sep}`));
+  return TAKEN_AWAY_CODES.has(error?.code) && (isInViews(error.path) || isInViews(error.dest));
 }

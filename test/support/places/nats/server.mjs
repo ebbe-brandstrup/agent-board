@@ -2,13 +2,13 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { encodeAccount, encodeOperator, encodeUser, fmtCreds } from '@nats-io/jwt';
-import { connect } from '@nats-io/transport-node';
-import { credsAuthenticator } from '@nats-io/nats-core';
 import { createAccount, createOperator, createUser } from '@nats-io/nkeys';
 import { MAX_CONTROL_LINE_BYTES, MAX_PAYLOAD_BYTES } from '../../../../src/nats/layout.mjs';
 import { provisionBoard } from '../../../../src/nats/provision.mjs';
-import { isStopped, startWatched } from '../run-board.mjs';
+import { allInTurn, isStopped, startWatched } from '../run-board.mjs';
 import { selfSignedCertificate } from '../../values/self-signed.mjs';
+import { asTheAccount, connectedAs } from './administrator.mjs';
+import { heldAddress } from './held-address.mjs';
 import { after, eventually, NO_CASE, settles } from '../../values/watchdog.mjs';
 
 const UNLIMITED = { conn: -1, subs: -1, data: -1, payload: -1, imports: -1, exports: -1, wildcards: true, leaf: -1, mem_storage: -1, disk_storage: -1, streams: -1, consumer: -1 };
@@ -25,39 +25,54 @@ const PROOF_WAIT_S = 300;
  * on it (`account()` of `startedServer`). It gives that account's keys, and `pid`; `stop()` kills
  * the server by its process id and removes its folder; `pause()` stops the server's process and
  * resolves, once the system shows it stopped, to a function that resumes it and resolves once the
- * system shows it running again; `restart()` kills the server and starts it again on the
- * same port and store, as an operator's restart does. With `tls`, it also takes encrypted
- * connections, at the same address under `tls://`, and `ca` is the file of the authority its
- * certificate is checked against.
+ * system shows it running again; `restart()` kills the server and starts it again on the same
+ * store, as an operator's restart does. Its clients reach it at one address throughout, `url`, which
+ * the test's process holds (`heldAddress`): while the server is down a connection there is reset, and
+ * `published()` gives the subjects clients have published to there. With `tls`, it also takes
+ * encrypted connections, at the same address under `tls://`, and `ca` is the file of the authority
+ * its certificate is checked against.
  *
  * @param {{ provisioned?: boolean, tls?: boolean }} [options]
- * @returns {Promise<{ url: string, ca?: string, account: string, signingSeed: string, operatorSeed: string, system: string, systemUserAllowed: (subjects: string[]) => Promise<string>, admin: string, pid: number, pause: Function, restart: Function, stop: Function }>}
+ * @returns {Promise<{ url: string, ca?: string, account: string, signingSeed: string, operatorSeed: string, system: string, systemUserAllowed: (subjects: string[]) => Promise<string>, admin: string, pid: number, published: () => string[], pause: Function, restart: Function, stop: Function }>}
  */
 export async function startNatsServer({ provisioned = true, tls = false } = {}) {
-  const server = await startedServer({ tls });
+  const address = await heldAddress();
+  const teardown = [address.close];
+  const stop = () => allInTurn(teardown.toReversed());
+  let server;
   let board;
   try {
+    server = await startedServer({ tls });
+    teardown.push(server.stop);
+    address.leadTo(server.url());
     board = await server.account({ provisioned });
   } catch (error) {
-    await server.stop();
+    await stop();
     throw error;
   }
   return {
     ...board,
+    url: address.url,
     ca: server.ca,
     get pid() {
       return server.pid;
     },
+    published: address.published,
     pause: server.pause,
-    restart: server.restart,
-    stop: server.stop,
+    restart: async () => {
+      address.leadNowhere();
+      await server.restart();
+      address.leadTo(server.url());
+    },
+    stop,
   };
 }
 
 /**
  * One NATS server for the test file that calls it, started at the first `account()` and stopped once
  * the file's tests have run; call it at the top level of a test file, where `after` belongs to the
- * file. Each `account()` is a board account of its own on that server, so a case given one shares no
+ * file. A server that could not be started fails the case that asked for it, and the next case starts one of its own.
+ * Each `account()` is a board account of its own on that server, so a case given one shares no
  * stream, bucket or subject with another case's: the accounts' JetStream and subjects are kept apart
  * by the server.
  *
@@ -75,9 +90,12 @@ export function natsServerPerFile(options) {
     const server = await starting?.catch(() => undefined);
     await server?.stop();
   });
-  const started = () => (starting ??= startedServer(options));
+  const started = () => (starting ??= startedServer(options).catch((error) => {
+    starting = undefined;
+    throw error;
+  }));
   return {
-    url: async () => (await started()).url,
+    url: async () => (await started()).url(),
     account: async (accountOptions) => {
       const server = await started();
       return { ...(await server.account(accountOptions)), stop: async () => {} };
@@ -87,7 +105,8 @@ export function natsServerPerFile(options) {
 
 /**
  * A NATS server run by `nats-server` from the path: decentralised accounts under an operator made
- * for it, a system account, JetStream in a temporary folder, listening on a port the system chooses.
+ * for it, a system account, JetStream in a temporary folder, listening at `url()`, on a port the system
+ * chooses at each start.
  * `account({ provisioned })` makes a board account on it, with a signing key and no limits, given to
  * the server through its system account, and, unless `provisioned` is false, the board's stream and
  * buckets made in it; it resolves to the keys of an installation: the account's public key and a
@@ -115,12 +134,11 @@ async function startedServer({ proofWait = PROOF_WAIT_S, line = MAX_CONTROL_LINE
     `resolver_preload: { ${system.getPublicKey()}: ${JSON.stringify(systemJwt)} }`,
     ...(encrypted === undefined ? [] : ['allow_non_tls: true', `tls: { cert_file: ${JSON.stringify(encrypted.cert)}, key_file: ${JSON.stringify(encrypted.key)} }`]),
   ].join('\n'));
-  let server = await launched(folder);
-  const url = server.url;
+  let server = await launchedOr(folder, () => rm(folder, { recursive: true, force: true }));
   const systemCredential = await credentialOf('system', system, system);
   let accounts = 0;
   return {
-    url,
+    url: () => server.url,
     ca: encrypted?.ca,
     get pid() {
       return server.started.pid;
@@ -129,9 +147,9 @@ async function startedServer({ proofWait = PROOF_WAIT_S, line = MAX_CONTROL_LINE
       accounts += 1;
       const [account, signer] = [createAccount(), createAccount()];
       const accountJwt = await encodeAccount(`BOARD-${accounts}`, account, { signing_keys: [signer.getPublicKey()], limits: UNLIMITED }, { signer: operator });
-      await givenToTheServer(url, systemCredential, accountJwt);
+      await givenToTheServer(server.url, systemCredential, accountJwt);
       const keys = {
-        url,
+        url: server.url,
         account: account.getPublicKey(),
         signingSeed: seedOf(signer),
         operatorSeed: seedOf(operator),
@@ -139,7 +157,7 @@ async function startedServer({ proofWait = PROOF_WAIT_S, line = MAX_CONTROL_LINE
         systemUserAllowed: (subjects) => credentialOf('narrowed', system, system, { pub: { allow: subjects } }),
         admin: await credentialOf('admin', account, signer),
       };
-      if (provisioned) await provisionedAs(url, keys.admin);
+      if (provisioned) await asTheAccount(keys, (nc) => provisionBoard(nc, keys.url));
       return keys;
     },
     pause: async () => {
@@ -153,15 +171,9 @@ async function startedServer({ proofWait = PROOF_WAIT_S, line = MAX_CONTROL_LINE
     },
     restart: async () => {
       await killed(server.started);
-      const port = new URL(url).port;
-      const conf = path.join(folder, 'server.conf');
-      await writeFile(conf, (await readFile(conf, 'utf8')).replace(/^listen: .*$/m, `listen: 127.0.0.1:${port}`));
       server = await launched(folder);
     },
-    stop: async () => {
-      await killed(server.started);
-      await rm(folder, { recursive: true, force: true });
-    },
+    stop: () => allInTurn([() => killed(server.started), () => rm(folder, { recursive: true, force: true })]),
   };
 }
 
@@ -173,17 +185,24 @@ async function certificateIn(folder) {
   return files;
 }
 
-/** A connection that stays unencrypted where the server offers encryption too, so it needs no authority to check the server against. */
-const connectedInTheClear = (url, credential) => connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(credential)), tls: null });
-
 /** Gives the server an account's JWT through its system account, as an operator pushes one to a full resolver. */
 async function givenToTheServer(url, systemCredential, accountJwt) {
-  const nc = await connectedInTheClear(url, systemCredential);
+  const nc = await connectedAs({ url }, systemCredential);
   try {
     const answer = (await nc.request('$SYS.REQ.CLAIMS.UPDATE', accountJwt)).json();
     if (answer.error !== undefined) throw new Error(`the server did not take the account: ${answer.error.description}`);
   } finally {
     await nc.close();
+  }
+}
+
+/** The server started on `folder`; where it cannot be, `cleanup` is run before that fails. */
+async function launchedOr(folder, cleanup) {
+  try {
+    return await launched(folder);
+  } catch (error) {
+    await cleanup();
+    throw error;
   }
 }
 
@@ -206,15 +225,6 @@ async function credentialOf(name, account, signer, permissions = {}) {
   const user = createUser();
   const jwt = await encodeUser(name, user, account, permissions, { signer });
   return new TextDecoder().decode(fmtCreds(jwt, user));
-}
-
-async function provisionedAs(url, credential) {
-  const nc = await connectedInTheClear(url, credential);
-  try {
-    await provisionBoard(nc, url);
-  } finally {
-    await nc.close();
-  }
 }
 
 async function portsOf(folder, started, log) {

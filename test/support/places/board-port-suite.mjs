@@ -1,5 +1,6 @@
 import { describe, test, beforeEach, afterEach, eventually, settles } from '../values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { steppedClock } from '../values/clock.mjs';
 import { GRANTS, MEMBERS } from '../values/members.mjs';
 import { afterAWholePass } from './pass-marker.mjs';
 import { BoardId } from '../../../src/ids.mjs';
@@ -12,11 +13,13 @@ import { msOfTime } from '../../../src/time-forms.mjs';
 const [orchestrator, builder, critic, outsider] = [MEMBERS.orchestrator, MEMBERS.builder, MEMBERS.critic, MEMBERS.outsider].map((id) => MemberId.parse(id));
 const [session, otherSession] = [SessionId.parse('session-one'), SessionId.parse('session-two')];
 const [first, second] = [msOfTime('2026-12-01T10:00:00.000Z'), msOfTime('2026-12-01T10:00:07.250Z')];
-/** A presence lease that outlasts any case, and one that has lapsed by the time it is asked of. */
+/** A length of time that outlasts any case, as a presence lease or a look's timeout, and a presence lease that has lapsed by the time it is asked of. */
 const LONG_TTL_MS = 3_600_000;
 /** The end of a lease that lasts past any run of the suite, so a member armed with it is present while a case runs. */
 const LEASE_PAST_EVERY_RUN = msOfTime('2999-01-01T00:00:00.000Z');
 const LAPSED_TTL_MS = 1;
+/** How far a case moves the clock of a look at a time: the pause between two of a port's polls, and next to nothing of `LONG_TTL_MS`. */
+const A_POLL_MS = 20;
 /**
  * How long a look that is expected to end with none waits. Only such a look is given a timeout: a look
  * expected to give a message waits without one, so an adapter that withholds it ends the case at the
@@ -38,11 +41,13 @@ const asId = (text) => BoardId.parse(text);
  *
  * Each case opens a board of its own, grants it `GRANTS` and starts its forwarder.
  *
- * @param {() => Promise<{ portAs: (member: MemberId, command?: { timeLimit: number }) => object, grant: (table: object, name?: string) => Promise<void>,
+ * @param {() => Promise<{ portAs: (member: MemberId, command?: { timeLimit?: number, clock?: object }) => object, isAWaitForAPost: (longest: number, timeout: number) => boolean, grant: (table: object, name?: string) => Promise<void>,
  *   start: () => Promise<void>, stop: () => Promise<void>, holdDelivery: () => Promise<() => Promise<void>>,
  *   fillOutbox: (member: MemberId) => Promise<void>, close: () => Promise<void> }>} openBoard opens a fresh board:
  *   `portAs(member, command?)` is a port that acts as `member`, opened after every grant it acts under,
- *   as a command with `timeLimit` milliseconds opens it where given, and another one at each call;
+ *   as a command with `timeLimit` milliseconds opens it where given, on `clock` where given, and another one at each call;
+ *   `isAWaitForAPost(longest, timeout)` says of a port's look given `timeout` milliseconds whether it found nothing
+ *   and waits for a post, from the time left of the longest sleep on its clock (`steppedClock`), and is not still on its way there;
  *   `holdDelivery()` keeps the board's forwarders from deciding anything, as one stopped part way would,
  *   and resolves to a function that lets them go on; `grant(table, name?)`
  *   writes a grants table; `start()` starts a forwarder and `stop()` stops every one; `fillOutbox(member)`
@@ -99,11 +104,25 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
     });
 
     test('a wait with nothing unread ends with none at its timeout, and a post made during it ends it', async ({ signal }) => {
-      const port = portAs();
-      await noneNext(port);
-      const waiting = port.nextUnread(critic, { session });
+      await noneNext(portAs());
+      const clock = steppedClock();
+      let answer;
+      const waiting = board.portAs(critic, { clock }).nextUnread(critic, { session, timeout: LONG_TTL_MS }).finally(() => { answer = waiting; });
+      waiting.catch(() => {});
+      const waitsOrAnswers = () => {
+        if (answer !== undefined || board.isAWaitForAPost(clock.longest(), LONG_TTL_MS)) return true;
+        clock.advance(A_POLL_MS);
+        return false;
+      };
+      await eventually(signal, waitsOrAnswers, Boolean, 'the look waits for a post');
+      assert.equal(answer, undefined, 'the look goes on while there is no post');
       const posted = await post('during the wait');
-      assert.equal(idOf(await settles(signal, waiting, 'the post made during the wait ends it')), posted.id);
+      const answers = () => {
+        clock.advance(A_POLL_MS);
+        return answer !== undefined;
+      };
+      await eventually(signal, answers, Boolean, 'the post made during the wait ends it');
+      assert.equal(idOf(await answer), posted.id);
     });
 
     test("a committed wake's messages are left out for that session's run alone and stay unread, and the wake is the member's last", async () => {
@@ -177,20 +196,27 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.equal(await port.lastWake(critic), first);
     });
 
-    test('a run kept for the harness process holding it goes on where that process starts a receiver again, is handed nothing as another process holds it, starts anew where another does, and is superseded once a newer conversation starts under the same process', async () => {
+    test('a run kept for the harness process holding it goes on where that process starts a receiver again, is handed nothing as another process holds it, starts anew where another does, and is passed over by another conversation of the process until it starts anew, those conversations named in the order they were last prompted', async () => {
       const port = portAs();
       const [holder, another] = [{ host: 'a-host', pid: 41, startedAt: '1798059838.207102' }, { host: 'a-host', pid: 42, startedAt: '1798059838.207102' }];
       const one = await post('one');
+      const handedAt = msOfTime((await portAs(builder).facts(builder, one.id)).delivered);
       await port.startRun(critic, session, { holder, keptForItsHolder: true });
-      assert.equal(await port.runSuperseded(critic, session, holder), false);
-      await port.commitWake(critic, { session, ids: [one.id], at: first, follows: await port.lastWake(critic), holder });
+      assert.deepEqual(await port.conversationsUnder(critic, holder), { prompted: [], holding: [] });
+      await port.commitWake(critic, { session, ids: [one.id], at: handedAt, follows: await port.lastWake(critic), holder });
       await port.startRun(critic, session, { holder, keptForItsHolder: true });
       await noneNext(port, { holder });
+      await port.startRun(critic, otherSession, { holder, keptForItsHolder: true, prompted: true });
+      assert.deepEqual(await port.conversationsUnder(critic, holder), { prompted: [otherSession.toString()], holding: [{ session: session.toString(), since: handedAt }] });
+      assert.deepEqual(await port.conversationsUnder(critic, another), { prompted: [], holding: [] });
+      await noneNext(port, { session: otherSession, holder });
+      assert.equal(await port.unreadCount(critic, otherSession, holder), 0);
+      assert.equal(await port.commitWake(critic, { session: otherSession, ids: [one.id], at: handedAt + 1, follows: await port.lastWake(critic), holder }), false);
       assert.deepEqual([await nextId(port, { holder: another, timeout: NONE_WITHIN_MS }), await port.unreadCount(critic, session, another), await port.unreadCount(critic, session, holder)], [one.id.toString(), 1, 0]);
+      await port.startRun(critic, session, { holder, keptForItsHolder: false });
+      assert.equal(await nextId(port, { session: otherSession, holder }), one.id);
       await port.startRun(critic, session, { holder: another, keptForItsHolder: true });
       assert.equal(await nextId(port), one.id);
-      await port.startRun(critic, otherSession, { holder, keptForItsHolder: true });
-      assert.deepEqual([await port.runSuperseded(critic, session, holder), await port.runSuperseded(critic, otherSession, holder)], [true, false]);
     });
 
     test("a hand-over released from a run is given to it again, and the member's last wake, the run's other hand-overs and other sessions' runs stay", async () => {
@@ -316,12 +342,15 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.deepEqual([present, receiver?.toString(), of?.toString()], [true, newer.toString(), session.toString()]);
     });
 
-    test('of receivers armed at once, each in place of the one it read armed, exactly one is the armed one, and it stays so', async () => {
-      const receivers = Array.from({ length: 16 }, () => BoardId.fresh(systemClock));
-      await Promise.all(receivers.map((receiver) => armedOn(portAs(), receiver)));
-      const armed = (await portAs().armedReceiver(critic))?.toString();
-      assert.equal(receivers.filter((receiver) => receiver.toString() === armed).length, 1);
-      assert.equal((await portAs().armedReceiver(critic))?.toString(), armed);
+    test('of receivers armed at once in place of the same one, exactly one is answered that it is the armed one, and it stays so', async () => {
+      const replaces = BoardId.fresh(systemClock);
+      await armedOn(portAs(), replaces);
+      const armings = Array.from({ length: 16 }, () => ({ receiver: BoardId.fresh(systemClock), port: portAs() }));
+      for (const { port } of armings) assert.equal((await port.armedReceiver(critic)).toString(), replaces.toString());
+      const answers = await Promise.all(armings.map(({ receiver, port }) => port.recordBaseline(critic, { kind: 'waiter-armed', session, waiter: receiver, at: first, until: first + LONG_TTL_MS, replaces })));
+      const armed = armings.map(({ receiver }) => receiver.toString()).filter((receiver, at) => answers[at].waiter.toString() === receiver);
+      assert.equal(armed.length, 1, `answered as armed: ${armed}`);
+      assert.equal((await portAs().armedReceiver(critic)).toString(), armed[0]);
     });
 
     test('what a member the grants no longer define asks for its messages or another\'s posts is refused not-granted, saying the grants do not define it', { skip: capabilities.refusesListenOutsideGrants === true ? false : capabilities.refusesListenOutsideGrants }, async () => {
@@ -363,8 +392,16 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       const posted = await post('read past the deadline');
       const letGo = await board.holdDelivery();
       try {
-        const timed = board.portAs(critic, { timeLimit: 2000 });
-        assert.deepEqual(await timed.markRead(asId(posted.id), critic), { recorded: false, queued: 'time-limit' });
+        const clock = steppedClock();
+        const timed = board.portAs(critic, { timeLimit: LONG_TTL_MS, clock });
+        assert.equal(idOf(await timed.show(critic, asId(posted.id))), posted.id, 'the port has reached the board');
+        let answer;
+        const reading = timed.markRead(asId(posted.id), critic).finally(() => { answer = reading; });
+        reading.catch(() => {});
+        await eventually(signal, () => answer !== undefined || clock.sleeping() > 0, Boolean, 'the read waits for its decision');
+        assert.equal(answer, undefined, 'the read goes on while its command has time left');
+        clock.advance(LONG_TTL_MS);
+        assert.deepEqual(await settles(signal, reading, 'the read is answered at the deadline'), { recorded: false, queued: 'time-limit' });
       } finally {
         await letGo();
       }

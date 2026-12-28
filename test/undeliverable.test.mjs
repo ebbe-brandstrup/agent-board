@@ -4,7 +4,7 @@ import { followedKey, mayBeDue, stillFollowed, undeliverableFacts, undeliverable
 import { MemberId } from '../src/member-id.mjs';
 import { EMPTY_WAKE_RECORD, withHandOverReleased, withWake } from '../src/wake-record.mjs';
 import { BoardId } from '../src/ids.mjs';
-import { at, attached, harness, newer, otherHarness, record, session, text } from './support/values/member-records.mjs';
+import { at, attached, harness, newer, otherHarness, record, session, text, turnLease } from './support/values/member-records.mjs';
 
 const BOUND = 5 * 60_000;
 const [first, second] = [BoardId.parse('01JF0000000000000000000010'), BoardId.parse('01JF0000000000000000000011')];
@@ -18,7 +18,7 @@ const handed = (minutes, ids = [first], run = session) => ({ record: withWake(EM
 const NOTHING_HANDED = Object.freeze({ record: EMPTY_WAKE_RECORD });
 
 /** What the forwarder decides of `message` at `now`, from a member record and its wake record, the harness alive and the member granted unless the case says otherwise. */
-const decidedAt = (now, { message: given = message(0), record: kept, wakes = NOTHING_HANDED, harnessLives = 'alive', granted = true } = {}) => undeliverableGiven({ message: given, record: kept, wakes, harnessLives, granted, now, bound: BOUND });
+const decidedAt = (now, { message: given = message(0), record: kept, wakes = NOTHING_HANDED, harnessLives = 'alive', granted = true } = {}) => undeliverableGiven({ message: given, record: kept, wakes, harnessLives, granted, now, bound: BOUND, turnLease });
 
 test('A24 a message to a member with no waiter attached gets the fact once the bound has passed, with the state and since then', () => {
   const ended = record({ waiterEnded: text(1), harness });
@@ -45,6 +45,43 @@ test('A24 a message handed to a run another harness process holds is in reach of
   const listening = attached({ until: text(59) });
   assert.equal(decidedAt(at(50), { record: listening, wakes: handedIn(otherHarness) }), undefined);
   assert.deepEqual(decidedAt(at(8), { record: listening, wakes: handedIn(harness) }), { state: 'listening', since: text(0) });
+});
+
+/** A wake record whose run of another conversation than the one that serves was handed the message at `minutes`, both held by `process`. */
+const handedElsewhere = (minutes, process = harness) => ({ record: withWake(EMPTY_WAKE_RECORD, { session: newer, ids: [first], at: at(minutes), holder: process }, new Set()) });
+/** What the conversation that serves does meanwhile: it waits, is in a turn begun since, or has no receiver. */
+const SERVING = {
+  listening: attached({ until: text(59) }),
+  working: attached({ until: text(59), turn: 'in', turnSince: text(17), turnUntil: text(40) }),
+  deaf: record({ waiterEnded: text(17), harness }),
+};
+
+for (const [state, serving] of Object.entries(SERVING)) {
+  test(`A24 a message handed to another conversation of the serving one's process and not read gets the fact as that hand-over's turn would lapse and the bound pass, the one that serves ${state}`, () => {
+    assert.equal(decidedAt(justBefore(18), { record: serving, wakes: handedElsewhere(3) }), undefined);
+    assert.equal(decidedAt(at(18), { record: serving, wakes: handedElsewhere(3) })?.state, state);
+  });
+}
+
+test('A24 a message handed to a conversation of another process than the serving one\'s is in reach of the one that serves', () => {
+  assert.equal(decidedAt(at(50), { record: SERVING.listening, wakes: handedElsewhere(3, otherHarness) }), undefined);
+});
+
+test('A24 a message released from the run that serves and handed to another conversation since is judged by that hand-over', () => {
+  const once = withWake(EMPTY_WAKE_RECORD, { session, ids: [first], at: at(1), holder: harness }, new Set());
+  const again = withWake(withHandOverReleased(once, { session, ids: [first], holder: harness }, new Set()), { session: newer, ids: [first], at: at(3), follows: at(1), holder: harness }, new Set());
+  assert.deepEqual([justBefore(18), at(18)].map((now) => decidedAt(now, { record: SERVING.listening, wakes: { record: again } })?.state), [undefined, 'listening']);
+});
+
+test('A24 a message whose hand-over to another conversation of the process failed and was released is in reach of the one that serves', () => {
+  const released = { record: withHandOverReleased(handedElsewhere(3).record, { session: newer, ids: [first], holder: harness }, new Set()) };
+  assert.equal(decidedAt(at(50), { record: SERVING.listening, wakes: released }), undefined);
+});
+
+test('A24 a message handed to another conversation of a process that has ended gets the fact once the bound has passed since the process was last seen, as one handed to the conversation that serves does', () => {
+  const given = { record: attached({ until: text(59), renewedAt: text(4) }), wakes: handedElsewhere(3), harnessLives: 'gone' };
+  assert.equal(decidedAt(justBefore(9), given), undefined);
+  assert.deepEqual(decidedAt(at(9), given), { state: 'offline', since: text(4) });
 });
 
 test('A24 a hand-over that failed and was released keeps the moment of the first hand-over, so the bound runs from it', () => {
@@ -115,7 +152,7 @@ test('a member whose wake record cannot be read can be handed nothing, so a mess
 
 test('undeliverableNow writes nothing before the bound and the state with its since at it, and leaves out a since that is unknown', () => {
   const deafSince = { state: 'deaf', since: text(1), waiterAttached: false };
-  const given = { message: message(0), handedAt: undefined, handable: true, bound: BOUND };
+  const given = { message: message(0), handOver: undefined, handable: true, bound: BOUND, turnLease };
   assert.equal(undeliverableNow({ ...given, state: deafSince, now: justBefore(6) }), undefined);
   assert.deepEqual(undeliverableNow({ ...given, state: deafSince, now: at(6) }), { state: 'deaf', since: text(1) });
   assert.deepEqual(undeliverableNow({ ...given, state: { state: 'deaf', waiterAttached: false }, now: at(5) }), { state: 'deaf' });
@@ -128,7 +165,7 @@ test('A24 the facts of a pass are written by the recipient each message could no
     [listeningOne.toString(), { record: attached({ until: text(59) }), harnessLives: 'alive', wakes: NOTHING_HANDED, granted: true }],
   ]);
   const messages = [{ ...message(0, {}, first), id: first, to: deafOne }, { ...message(0, {}, second), id: second, to: listeningOne }];
-  const facts = undeliverableFacts({ messages, observedOf: (member) => observed.get(member.toString()), now: at(10), bound: BOUND });
+  const facts = undeliverableFacts({ messages, observedOf: (member) => observed.get(member.toString()), now: at(10), bound: BOUND, turnLease });
   assert.deepEqual(facts.map(({ fact, about, by, at: when, state, since }) => [fact, about.toString(), by.toString(), when, state, since]), [['undeliverable', first.toString(), 'run/deaf', text(10), 'deaf', text(1)]]);
 });
 

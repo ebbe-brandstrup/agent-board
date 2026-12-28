@@ -3,13 +3,13 @@ import { handedItem, readOrStandIn } from '../unreadable.mjs';
 import { handedTo } from '../wake-record.mjs';
 import { definedMembersFolders } from './board-folders.mjs';
 import { firstFound } from './board-waits.mjs';
-import { readViews } from './view-reads.mjs';
+import { readViews, unlessTheViewsCannotBeRead } from './view-reads.mjs';
 import { readWakeRecord } from './wake-records.mjs';
 
 /**
  * Waits for the oldest post to the member that its head lists unread, that was not handed
  * to `run`, a session's current run as the harness process `holder` holds it (`{ session, holder }`),
- * and is not in `except`. The head is read before the wake record,
+ * nor to another conversation of that process (`handedTo`), and is not in `except`. The head is read before the wake record,
  * so a message that left the unread and was dropped from the wake record between the two can be given
  * here; the receiver's look at its facts once its wake is committed is what keeps it out of the wake.
  * One the board holds and cannot read is given as its stand-in, in its turn. Refused
@@ -24,10 +24,16 @@ export async function nextUnread(folder, member, run, timeout, except, waiting) 
   return post === undefined ? undefined : handedItem(post);
 }
 
-/** @returns {Promise<number>} how many unread messages `nextUnread` would give the run now, one after another */
+/**
+ * It waits for no view: a receiver asks it between finding a message and committing its wake, where it still
+ * renews its lease and heeds its stop, and the look it makes next waits for the views as every look does.
+ *
+ * @returns {Promise<number | undefined>} how many unread messages `nextUnread` would give the run now, one after another;
+ *   undefined where a view it reads is lost or damaged, as while the forwarder makes them again
+ */
 export async function unreadCount(folder, member, run) {
   const own = await definedMembersFolders(folder, member);
-  return readViews(folder, async (views) => (await waitingFor(views, own, run, new Set())).length);
+  return unlessTheViewsCannotBeRead(() => readViews(folder, async (views) => (await waitingFor(views, own, run, new Set())).length), undefined);
 }
 
 /** The oldest unread post to the member that the run was not handed and `except` does not name; undefined for none. */

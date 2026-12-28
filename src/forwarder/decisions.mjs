@@ -1,6 +1,6 @@
 import { refuseUnlessTaken } from '../addressing.mjs';
 import { refuseUnlessAttached } from '../attachments.mjs';
-import { filesOf, mayPost, mayRecord, refuseUnlessDefined, stampFor, successorOf } from '../grants.mjs';
+import { areReadWhole, filesOf, mayPost, mayRecord, refuseUnlessDefined, stampFor, successorOf } from '../grants.mjs';
 import { newFact, newPost } from '../records.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { currentThread } from '../threads.mjs';
@@ -116,7 +116,8 @@ function readOrNone(read) {
  * move, and a fact about a thread, are recorded as `thread-decisions.mjs` says. Its
  * file's name says its kind; a file that could not be read holds no request. Anything else is
  * refused, to the outbox's owner under the request's name, except a request of a kind nobody waits
- * on, an acknowledgement, which is deferred instead. Both adapters' forwarders decide by this one
+ * on, an acknowledgement, which is deferred instead. So is a request the grants would refuse while one of
+ * their tables could not be read (`areReadWhole`), as a refusal is final and that table may allow it. Both adapters' forwarders decide by this one
  * rule; what an adapter knows of where a request came from reaches it as `origin`.
  *
  * @param {object} input
@@ -140,7 +141,7 @@ export function decideRequest({ record, grants, entry, origin, now }) {
     return judgement.kind.decide({ ...judgement.judged, now });
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
-    return refusedDecision(entry, error);
+    return areReadWhole(grants) ? refusedDecision(entry, error) : { outcome: 'deferred' };
   }
 }
 
@@ -164,8 +165,8 @@ function decidedBefore(record, entry) {
 
 /**
  * Whether a request waits in its outbox for a later pass, as `decideRequest` defers it: one the
- * record does not hold the outcome of, of a kind nobody waits on, that its outbox's owner may not
- * make. It is judged without a time, as is everything that decides it.
+ * record does not hold the outcome of that its outbox's owner may not make, of a kind nobody waits on or
+ * by grants not read whole. It is judged without a time, as is everything that decides it.
  *
  * @param {{ record: RecordLookUp, grants: import('../grants.mjs').Grants, entry: Entry,
  *   origin: { refusal: BoardRefusal } | { verifiedBy: string } }} input as `decideRequest` takes them
@@ -175,7 +176,7 @@ export function isDeferred({ record, grants, entry, origin }) {
   return decidedBefore(record, entry).decision === undefined && waitsForLaterPass(judgementOf({ record, grants, entry, origin }));
 }
 
-const waitsForLaterPass = ({ kind, refusal }) => refusal !== undefined && kind?.awaited === false;
+const waitsForLaterPass = ({ kind, refusal, mayBeAllowed }) => refusal !== undefined && (kind?.awaited === false || mayBeAllowed);
 
 /** The decision that refuses an entry's request, to its outbox's owner, with `refusal`. */
 export function refusedDecision({ owner, name }, refusal) {
@@ -213,15 +214,17 @@ function refusedUnlessDeferred(entry, why) {
 }
 
 /**
- * A request judged without a time: its kind, where its name has one, and either the refusal of it
- * or what its kind's `decide` is given besides the time.
+ * A request judged without a time: its kind, where its name has one, and either the refusal of it, with
+ * whether a grants table that could not be read may allow it, or what its kind's `decide` is given besides the time.
  */
 function judgementOf({ record, grants, entry, origin }) {
   let kind;
+  let mayBeAllowed = false;
   try {
     const asked = parseRequestFileName(entry.name);
     kind = kindNamed(asked, entry.name);
     const request = requestIn(entry, kind);
+    mayBeAllowed = !areReadWhole(grants);
     refuseUnlessDefined(grants, entry.owner);
     if (origin.refusal !== undefined) throw origin.refusal;
     const judged = { record, grants, owner: entry.owner, verifiedBy: origin.verifiedBy, id: asked.message, attempt: asked.attempt, request };
@@ -229,7 +232,7 @@ function judgementOf({ record, grants, entry, origin }) {
     return { kind, judged };
   } catch (error) {
     if (!(error instanceof BoardRefusal)) throw error;
-    return { kind, refusal: error };
+    return { kind, refusal: error, mayBeAllowed };
   }
 }
 

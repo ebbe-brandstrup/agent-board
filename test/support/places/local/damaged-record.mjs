@@ -3,6 +3,7 @@ import { boardFolder } from '../../../../src/local/board-folder.mjs';
 import { loadSqlite } from '../../../../src/local/sqlite.mjs';
 import { BoardId } from '../../../../src/ids.mjs';
 import { readOwnedRecord } from '../../../../src/local/owned-record.mjs';
+import { inTransaction, isHeld } from '../../../../src/local/record-hold.mjs';
 import { newFact } from '../../../../src/records.mjs';
 import { recordedAsDecided } from './decided-records.mjs';
 import { STORED_TEXT } from '../damaged-records-suite.mjs';
@@ -38,13 +39,31 @@ export async function damageFact(board, id, fact, { to }) {
   await editedInRecord(board, (database) => database.prepare('UPDATE facts SET record = ? WHERE about = ? AND kind = ?').run(STORED_TEXT, id.toString(), fact));
 }
 
-/** Changes the record as it is, whether a forwarder serves the board or not, and nothing else. */
-export function editedAsItIs(board, edit) {
-  const database = new DatabaseSync(boardFolder(board.folder).record, { timeout: 5000 });
+/**
+ * Changes the record as it is, whether a forwarder serves the board or not, and nothing else, in one
+ * transaction once no other connection holds the record, however long one does.
+ *
+ * @param {object} board as `newLocalBoard` makes it
+ * @param {(database: object) => void} edit
+ * @param {AbortSignal} signal the test's signal, which ends the wait
+ */
+export async function editedAsItIs(board, edit, signal) {
+  const database = new DatabaseSync(boardFolder(board.folder).record, { timeout: 0 });
   try {
-    edit(database);
+    await eventually(signal, () => editedNow(database, edit), Boolean, 'the record is edited, once no other connection holds it');
   } finally {
     database.close();
+  }
+}
+
+/** @returns {boolean} whether `edit` was made; false, with nothing changed, while another connection holds the record */
+function editedNow(database, edit) {
+  try {
+    inTransaction(database, () => edit(database));
+    return true;
+  } catch (error) {
+    if (!isHeld(error)) throw error;
+    return false;
   }
 }
 
@@ -58,7 +77,7 @@ export function editedAsItIs(board, edit) {
 export async function editedInRecord(board, edit) {
   const folder = boardFolder(board.folder);
   await board.stop();
-  editedAsItIs(board, edit);
+  await editedAsItIs(board, edit, NO_CASE);
   await rm(folder.views.mark, { recursive: true });
   await board.start();
   await eventually(NO_CASE, () => readOwnedRecord(folder.views.mark), ({ text }) => text !== undefined, 'the edited record is published');

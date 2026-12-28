@@ -13,13 +13,13 @@ const HARNESS = { host: 'the-host', pid: 4242, startedAt: 'Tue Dec  1 09:59:00 2
 
 /**
  * A member's record and wake record, each with every field the board stores, as a board of the form
- * `7-returned` holds them on either board: written by hand, so no change to what writes them changes these.
+ * `8-prompted` holds them on either board: written by hand, so no change to what writes them changes these.
  */
 const HELD = {
-  form: '7-returned',
+  form: '8-prompted',
   armedInTurn: `{"session":"the-session","waiter":"01JF0000000000000000000000","until":"2026-12-01T10:30:00.000Z","waiterSince":"2026-12-01T10:00:00.000Z","renewedAt":"2026-12-01T10:00:00.000Z","harness":${JSON.stringify(HARNESS)},"turn":"in","turnSince":"2026-12-01T10:01:00.000Z","turnUntil":"2026-12-01T10:11:00.000Z","turnHarness":${JSON.stringify(HARNESS)},"layerChangedAt":"2026-12-01T10:01:00.000Z"}`,
   ended: `{"session":"the-session","waiter":"01JF0000000000000000000000","waiterEnded":"2026-12-01T10:02:00.000Z","harness":${JSON.stringify(HARNESS)},"ended":"2026-12-01T10:02:00.000Z","turn":"out"}`,
-  wakeRecord: `{"last":"2026-12-01T10:03:00.000Z","runs":{"the-session":{"${POST_ID}":{"state":"handed","since":"2026-12-01T10:03:00.000Z"}}},"holders":{"the-session":${JSON.stringify(HARNESS)}},"newest":{"the-host\\u00004242\\u0000Tue Dec  1 09:59:00 2026":"the-session"}}`,
+  wakeRecord: `{"last":"2026-12-01T10:03:00.000Z","runs":{"the-session":{"${POST_ID}":{"state":"handed","since":"2026-12-01T10:03:00.000Z"}}},"holders":{"the-session":${JSON.stringify(HARNESS)}},"prompted":{"process":${JSON.stringify(HARNESS)},"conversations":["the-session"]}}`,
 };
 
 const fieldsOf = (text) => JSON.parse(text);
@@ -34,7 +34,7 @@ test("a member's record, armed and in a turn or ended, holds the fields the boar
 });
 
 test("a member's wake record, with a run its harness process holds, holds the fields the board's form says, and is read back from the text of that form", () => {
-  const started = withRunStarted(EMPTY_WAKE_RECORD, { session, holder: HARNESS, keptForItsHolder: true }, new Set());
+  const started = withRunStarted(EMPTY_WAKE_RECORD, { session, holder: HARNESS, keptForItsHolder: true, prompted: true }, new Set());
   const record = withWake(started, { session, ids: [POST_ID], at: at(3), holder: HARNESS }, new Set());
   assert.deepEqual({ form: BOARD_FORM, wakeRecord: fieldsOf(serialiseWakeRecord(record)) }, { form: HELD.form, wakeRecord: fieldsOf(HELD.wakeRecord) }, CHANGE_THE_FORM);
   assert.deepEqual(parseWakeRecord(HELD.wakeRecord), record, CHANGE_THE_FORM);

@@ -6,7 +6,7 @@ import { makeBoard } from './board-folders.mjs';
 import { isLive, readForwarderLease } from './forwarder-record.mjs';
 import { boardEntryBeside, launchDetached } from './forwarder-launch.mjs';
 import { BoardRefusal } from '../refusal.mjs';
-import { answerAfterStart, forwarderArgs, mayStartOn, nextLook, startDecision } from './forwarder-starting.mjs';
+import { answerAfterStart, forwarderArgs, mayStartOn, nextLook, oneStartAtATime, startDecision } from './forwarder-starting.mjs';
 import { FORWARDER_LOG } from './start-output.mjs';
 import { newStartOutputName } from './start-output-files.mjs';
 
@@ -22,7 +22,7 @@ const OUTPUT_END_BYTES = 64 * 1024;
  * running command, and the forwarder it spawns claims the board's lease or is refused it
  * (`takeForwarderLease`), so starting one is "spawn one and let the claim decide".
  *
- * Askings that overlap share one attempt. It starts nothing where a forwarder's lease is live, nor
+ * Askings that overlap share one attempt (`oneStartAtATime`). It starts nothing where a forwarder's lease is live, nor
  * where the running user neither owns the board folder nor is making it, since only the owner writes
  * a lease. It waits for the forwarder it started for at most one forwarder lease, the board's own
  * measure of a forwarder that is not making progress, and then answers without it. It never ends the
@@ -49,7 +49,9 @@ const OUTPUT_END_BYTES = 64 * 1024;
  * @param {Record<string, string | undefined>} context.env the environment the forwarder inherits
  * @param {number} [context.user] the user id of the running user, whose own board folder it may start
  *   a forwarder on; the process's own by default
- * @returns {{ ensure: () => Promise<boolean> }} `ensure` resolves to whether a forwarder's lease is
+ * @returns {{ ensure: () => Promise<boolean>, launched: () => Promise<void> }} `launched` resolves once no launch is
+ *   under way: what precedes one is a few calls on the board's own files and the making of the process, which
+ *   wait on no other process, so it is over in milliseconds however long the forwarder then takes to serve. `ensure` resolves to whether a forwarder's lease is
  *   live: at once where one is, otherwise once the forwarder it started holds one, has ended, or has
  *   had one forwarder lease to take one; and to false where none may be started or the start could
  *   not be made. It rejects with `ForwarderFailed` where no lease is live and a failure ended the
@@ -73,8 +75,9 @@ export function forwarderStarter(root, { timing, running, env, user = userInfo()
   };
 
   /** Starts a forwarder on its own start output, which it never touches again, and resolves to whether a forwarder's lease is live once it looks no more. */
-  async function start() {
+  async function start(launchIsOver) {
     const child = await launchedWhereAllowed(path.join(root, newStartOutputName()));
+    launchIsOver();
     if (child === undefined) return false;
     return (await liveOnceLookedEnough(child)) !== undefined;
   }
@@ -124,19 +127,18 @@ export function forwarderStarter(root, { timing, running, env, user = userInfo()
     return { lease: await readForwarderLease(folder), output: await boardOutput(), user, now: clock.now(), length: leases.forwarder };
   }
 
-  async function attempt() {
+  async function attempt(launchIsOver) {
     const decision = startDecision({ ...(await observed()), failedAt });
     if (typeof decision === 'object') throw new ForwarderFailed(decision.failed);
     if (decision !== 'start') return decision === 'live';
-    const started = await start();
+    const started = await start(launchIsOver);
     if (!started) failedAt = clock.now();
     const answer = answerAfterStart({ ...(await observed()), started });
     if ('failed' in answer) throw new ForwarderFailed(answer.failed);
     return answer.hasForwarder;
   }
 
-  let asking;
-  return { ensure: () => (asking ??= attempt().finally(() => { asking = undefined; })) };
+  return oneStartAtATime(attempt);
 }
 
 /**

@@ -55,7 +55,7 @@ test("a pass whose reads of the record are met by a record another connection ho
   await writeIntoOutbox(await ownFoldersOf(folder, builder), { name: requestFileName(asked), text: serialiseRequest(postRequest({ to: MemberId.parse('run/critic'), text: 'held back' })) }, { now: () => 0 });
   const timing = timingOf({ forwarder: LEASE_MS }, tickingClock(300));
   const held = () => { throw new RecordUnavailable(new Error('held by another connection')); };
-  const openRecord = () => ({ available: () => {}, refusal: held, addressed: held, facts: held, post: held, close: () => {} });
+  const openRecord = () => ({ available: () => {}, whileHeld: (work) => work(), refusal: held, addressed: held, facts: held, post: held, close: () => {} });
   const ended = await runForwarder(root, { emit: () => {}, timing, openRecord });
   assert.equal(ended.pass.recorded, 0);
   const renewals = await renewalsOf(folder);

@@ -26,6 +26,7 @@ async function openLocalBoard(options) {
   const board = await newLocalBoard(options);
   return {
     portAs: (_member, command) => board.port(timingFor(command)),
+    isAWaitForAPost: (longest) => longest > 0,
     holdDelivery: () => board.holdDelivery(),
     grant: (table, name) => board.grant(table, name),
     writeTable: (name, table) => board.writeGrantsText(name, JSON.stringify(table)),
@@ -68,9 +69,9 @@ async function recordCopied({ record, views }) {
   };
 }
 
-/** The timing a command opens the board with: the machine's clock, and the deadline its time limit sets from now, where it has one. */
+/** The timing a command opens the board with: its clock, the machine's by default, and the deadline its time limit sets from now, where it has one. */
 function timingFor(command) {
   if (command === undefined) return undefined;
-  const { clock } = systemTiming;
-  return timingOf(undefined, clock, { deadline: clock.now() + command.timeLimit });
+  const { timeLimit, clock = systemTiming.clock } = command;
+  return timingOf(undefined, clock, timeLimit === undefined ? undefined : { deadline: clock.now() + timeLimit });
 }

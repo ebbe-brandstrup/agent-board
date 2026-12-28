@@ -7,33 +7,28 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { jetstream, jetstreamManager } from '@nats-io/jetstream';
-import { createAccount } from '@nats-io/nkeys';
-import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { requestFileName } from '../src/forwarder/requests.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { mintUser } from '../src/nats/credential.mjs';
 import { BoardId } from '../src/ids.mjs';
-import { provision } from '../src/nats/installation.mjs';
 import { streams } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { MEANING_OF_ABSENCE, newPost, serialiseRecord } from '../src/records.mjs';
-import { BoardRefusal } from '../src/refusal.mjs';
 import { systemClock } from '../src/system-clock.mjs';
-import { systemTiming } from './support/values/clock.mjs';
 import { frameShown } from './support/values/frames.mjs';
-import { GRANTS, MEMBERS } from './support/values/members.mjs';
+import { MEMBERS } from './support/values/members.mjs';
+import { administratorOf, managerOf } from './support/places/nats/administrator.mjs';
 import { UNREADABLE_HEADERS } from './support/places/nats/damaged-record.mjs';
 import { startForwarder } from './support/places/nats/board-factory.mjs';
 import { silencingProxy } from './support/places/nats/silencing-proxy.mjs';
 import { natsInstallations } from './support/places/nats/installation.mjs';
 import { listenWaiting } from './support/places/nats/listen-waiting.mjs';
-import { runCommand } from './support/places/run-board.mjs';
+import { commandPath } from './support/places/commands.mjs';
+import { runCommand, startWatched, textOf } from './support/places/run-board.mjs';
 
 const { builder, critic, orchestrator } = MEMBERS;
 const installation = natsInstallations();
 /** An installation whose server takes a line of 64 KiB, shorter than the board asks for. */
 const installationOfAShorterLine = natsInstallations({ line: 64 * 1024 });
-const ACCOUNT = createAccount();
 /** A listen's `--timeout` past the watchdog, which fails the case where the listen's process stays for its own timeout rather than ending with its connection. */
 const LONGER_THAN_A_CASE_WAITS = String(10 * WATCHDOG_MS);
 
@@ -125,61 +120,6 @@ test("a member's listen waiting on the board is refused not-granted, exit 1, as 
   assert.deepEqual([status, value.refused], [1, 'not-granted'], JSON.stringify(value));
 });
 
-test('board-read with --timeout, while the forwarder is stopped and its lease still runs, ends by then, its read left on the board, and the forwarder records it once it goes on', async (t) => {
-  const { server, run, env, grants, forward, keep } = await installation(t);
-  await writeFile(env.BOARD_CONFIG, JSON.stringify({ ...JSON.parse(await readFile(env.BOARD_CONFIG, 'utf8')), leases: { forwarder: 2 * WATCHDOG_MS } }));
-  const forwarder = await forward();
-  const asMember = async (member) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper });
-  const [asBuilder, asCritic] = [await asMember(builder), await asMember(critic)];
-  const { value: posted } = await run(['post', '--from', builder, '--to', critic, 'read me'], '', asBuilder);
-  const readOf = async () => (await run(['facts', posted.id, '--as', critic], '', asCritic)).value.read;
-  forwarder.kill('SIGSTOP');
-  try {
-    const { status } = await runCommand('board-read', ['--as', critic, '--harness', 'codex', '--timeout', '1500'], { ...env, ...asCritic }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: frameShown(posted, { from: builder, text: 'read me', verifiedBy: 'credential' }) }) });
-    assert.deepEqual([status, await readOf()], [0, undefined]);
-  } finally {
-    forwarder.kill('SIGCONT');
-  }
-  await eventually(t.signal, readOf, (read) => typeof read === 'string', 'the forwarder records the read once it goes on');
-});
-
-test("board-read whose credential is another member's, or was revoked, tells its Codex user the board refused it not-granted, exit 0, rather than answering that each message is", async (t) => {
-  const { server, run, env, grants, keep } = await installation(t);
-  const keeperOf = async (member) => (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper;
-  const [another, revoked] = [await keeperOf(builder), await keeperOf(critic)];
-  const keys = JSON.stringify({ signingKey: server.signingSeed, operatorKey: server.operatorSeed, system: server.system });
-  assert.equal((await run(['revoke', '--as', critic], keys)).status, 0);
-  const message = BoardId.fresh(systemClock).toString();
-  const shown = frameShown({ id: message, thread: message }, { from: builder, text: 'handed over', verifiedBy: 'credential' });
-  for (const keeper of [another, revoked]) {
-    const refused = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, BOARD_KEEPER: keeper }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown }) });
-    assert.deepEqual([refused.status, JSON.parse(refused.stdout).systemMessage.startsWith('agent-board: the board refused a read of yours, not-granted: ')], [0, true], refused.stdout);
-  }
-});
-
-test("board-read for a member dropped from the grants tables, its credential still valid, tells its Codex user the board's reason for the member, exit 0, rather than answering that each message is", async (t) => {
-  const { server, run, env, grants, forward, keep } = await installation(t);
-  await forward();
-  const asMember = async (member) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper });
-  const [asBuilder, asCritic] = [await asMember(builder), await asMember(critic)];
-  const shown = [];
-  for (const text of ['one', 'two']) {
-    const { value } = await run(['post', '--from', builder, '--to', critic, text], '', asBuilder);
-    shown.push(frameShown(value, { from: builder, text, verifiedBy: 'credential' }));
-  }
-  const { [critic]: dropped, ...members } = GRANTS.members;
-  assert.ok(dropped);
-  await writeFile(path.join(grants, 'members.json'), JSON.stringify({ ...GRANTS, members }));
-  const refused = await runCommand('board-read', ['--as', critic, '--harness', 'codex'], { ...env, ...asCritic }, { stdin: harnessEvent('codex', 'UserPromptSubmit', { prompt: shown.join('\n') }) });
-  assert.deepEqual([refused.status, JSON.parse(refused.stdout).systemMessage], [0, `agent-board: the board refused a read of yours, not-granted: ${critic} is not a member the grants define; put that right, and the read, kept on this machine, is asked for again by itself`]);
-});
-
-/** A connection as the board account's own user, for what a case writes or changes on the server itself. */
-async function adminOf(t, { url, admin }) {
-  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(admin)) });
-  t.after(() => nc.close());
-  return nc;
-}
 
 /** The board's streams made again by the account's own user, holding `records` from their subjects to their texts and no others, as a board another build made holds its own. */
 async function streamsMadeAgainHolding(admin, records) {
@@ -202,7 +142,7 @@ for (const [what, records] of [
   test(`a board ${what} is refused whole as its forwarder starts, its members' posts answered no-forwarder, and the steps the refusals name make a board that delivers, under the same configuration`, async (t) => {
     const { server, env, run, grants, keep } = await installation(t);
     const keeperOf = async (member, signingSeed) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], signingSeed)).value))).first.keeper });
-    await streamsMadeAgainHolding(await adminOf(t, server), records);
+    await streamsMadeAgainHolding(await administratorOf(t, server), records);
     const forwarded = await run(['forward', '--watch', '20', '--grants', grants], server.signingSeed);
     assert.deepEqual([forwarded.status, forwarded.value.refused], [1, 'bad-record'], JSON.stringify(forwarded.value));
     assert.match(forwarded.value.why, /run `board provision`, which .* says how to start a new board/);
@@ -225,7 +165,7 @@ for (const [what, records] of [
 
 test('a board whose provisioning was cut short is refused as its forwarder starts, and provisioning it again, as the refusal says, makes a board its forwarder serves', async (t) => {
   const { server, run, grants, forward } = await installation(t, { provisioned: false });
-  const jsm = await jetstreamManager(await adminOf(t, server));
+  const jsm = await managerOf(t, server);
   for (const stream of streams()) await jsm.streams.add(stream);
   const { status, value } = await run(['forward', '--grants', grants], server.signingSeed);
   assert.deepEqual([status, value.refused], [1, 'bad-record'], JSON.stringify(value));
@@ -240,7 +180,7 @@ test("what the forwarder cannot read, of a message, a request, a refusal or whom
   const [asBuilder, asCritic] = [await keeperOf(builder), await keeperOf(critic)];
   const [refusedBefore, damagedParent, absentParent] = Array.from({ length: 3 }, () => BoardId.fresh(systemClock));
   const addressOf = (id) => SUBJECTS.post({ to: MemberId.parse(critic), id, from: MemberId.parse(builder) });
-  const js = jetstream(await adminOf(t, server));
+  const js = jetstream(await administratorOf(t, server));
   await js.publish(SUBJECTS.refused(MemberId.parse(builder), requestFileName({ message: refusedBefore })), JSON.stringify({ code: 'not-granted', why: 'no' }));
   for (const id of [damagedParent, absentParent]) await js.publish(SUBJECTS.id(id), addressOf(id).slice('board.post.'.length));
   await js.publish(addressOf(damagedParent), 'not a record');
@@ -265,7 +205,7 @@ test('what a member is told of a message it may not read, as it replies to it, r
   const { value: issued } = await run(['issue', '--as', builder, '--grants', grants], server.signingSeed);
   const asBuilder = { BOARD_KEEPER: (await keep(JSON.stringify(issued))).first.keeper };
   const [from, to] = [critic, orchestrator].map((id) => MemberId.parse(id));
-  const js = jetstream(await adminOf(t, server));
+  const js = jetstream(await administratorOf(t, server));
   const placed = async (recordsOf) => {
     const id = BoardId.fresh(systemClock);
     const post = SUBJECTS.post({ to, id, from });
@@ -295,22 +235,7 @@ test('what a member is told of a message it may not read, as it replies to it, r
   assert.equal(await answersAbout(await placed(() => ({}))), toldOfIntact[0], 'a message the board does not hold');
 });
 
-test('provision given text that is no credential is refused bad-credential, not as a server out of reach', async (t) => {
-  const { run } = await installation(t, { provisioned: false });
-  const { status, value } = await run(['provision'], 'not a credentials file');
-  assert.deepEqual([status, value.refused], [1, 'bad-credential'], JSON.stringify(value));
-});
-
-test('provision with no server at its address is refused no-board, naming the address', async () => {
-  const nobodyThere = createServer().listen(0, '127.0.0.1');
-  await once(nobodyThere, 'listening');
-  const server = `nats://127.0.0.1:${nobodyThere.address().port}`;
-  await new Promise((resolve) => nobodyThere.close(resolve));
-  const { credential } = await mintUser({ account: ACCOUNT.getPublicKey(), signingSeed: new TextDecoder().decode(ACCOUNT.getSeed()), name: 'installation', permissions: {} });
-  await assert.rejects(provision({ server }, { input: credential }, systemTiming), (error) => error instanceof BoardRefusal && error.code === 'no-board' && error.message.includes(server));
-});
-
-test('board-read against a server that accepts and never answers ends by its --timeout, its output whole, telling its user in one sentence that the read is kept and the turn not recorded', async (t) => {
+test('against a server that accepts and never answers a command with a --timeout ends long before its connection lease, its output whole: board-read telling its user in one sentence that the read is kept and the turn not recorded, a listen and a receiver refused no-board', async (t) => {
   const { env, keep, run, grants, server } = await installation(t);
   const mute = createServer(() => {});
   mute.listen(0, '127.0.0.1');
@@ -323,7 +248,43 @@ test('board-read against a server that accepts and never answers ends by its --t
   const kept = await keep(JSON.stringify((await run(['issue', '--as', critic, '--grants', grants], server.signingSeed)).value));
   const shown = { id: BoardId.fresh(systemClock), from: builder, text: 'shown while the board is mute', verifiedBy: 'credential' };
   const prompt = `woken by ${frameShown({ id: shown.id, thread: shown.id }, shown)}`;
-  const ended = await runCommand('board-read', ['--as', critic, '--harness', 'claude', '--timeout', '1500'], { ...env, BOARD_CONFIG: config, BOARD_KEEPER: kept.first.keeper, XDG_STATE_HOME: home }, { stdin: harnessEvent('claude', 'UserPromptSubmit', { prompt }) });
+  const asCritic = { ...env, BOARD_CONFIG: config, BOARD_KEEPER: kept.first.keeper, XDG_STATE_HOME: home };
+  const ended = await runCommand('board-read', ['--as', critic, '--harness', 'claude', '--timeout', '1500'], asCritic, { stdin: harnessEvent('claude', 'UserPromptSubmit', { prompt }) });
   assert.equal(ended.status, 0, ended.stderr);
   assert.match(JSON.parse(ended.stdout).systemMessage, /^agent-board: a read of yours is not written yet, as .*; it is kept on this machine and asked for again by itself; for the same reason, the start of your turn was not recorded; the turn's next event that the board records starts it$/, 'ended within the watchdog, its connection lease ten times longer');
+  const listened = await runCommand('board', ['listen', '--as', critic, '--timeout', '1500'], asCritic);
+  assert.deepEqual([listened.status, JSON.parse(listened.stdout).refused], [1, 'no-board'], listened.stderr);
+  const received = await runCommand('board-receive', ['--as', critic, '--harness', 'pi', '--session', 'a-pi-session', '--timeout', '1500'], asCritic);
+  assert.deepEqual([received.status, received.stdout], [1, ''], received.stderr);
+  assert.match(received.stderr, /^board-receive: no-board: .*time limit/);
+});
+
+test('a forwarder, a watching recorder and a receiver told to stop while a server that accepts and never answers holds their connect say so and end', async (t) => {
+  const { env, keep, run, grants, server } = await installation(t);
+  const kept = await keep(JSON.stringify((await run(['issue', '--as', critic, '--grants', grants], server.signingSeed)).value));
+  const home = await mkdtemp(path.join(tmpdir(), 'board-nats-mute-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const stoppedAt = (url) => ({ stopped: url });
+  const COMMANDS = {
+    board: { args: ['forward', '--watch', '20', '--grants', grants], says: stoppedAt },
+    'board-recorder': { args: ['--as', critic, '--view', path.join(home, 'view.sqlite'), '--watch', '20'], says: stoppedAt },
+    'board-receive': { args: ['--as', critic, '--harness', 'pi', '--session', 'a-pi-session'], says: () => ({ handedOver: [], failed: [], ended: 'stopped' }) },
+  };
+  for (const [name, { args, says }] of Object.entries(COMMANDS)) {
+    const mute = createServer(() => {}).listen(0, '127.0.0.1');
+    t.after(() => void mute.close());
+    await once(mute, 'listening');
+    const config = path.join(home, `${name}.json`);
+    const url = `nats://127.0.0.1:${mute.address().port}`;
+    await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(env.BOARD_CONFIG, 'utf8')), server: url, leases: { connection: 10 * WATCHDOG_MS } }));
+    const connecting = once(mute, 'connection');
+    const started = await startWatched(process.execPath, [commandPath(name), ...args], { env: { ...env, BOARD_CONFIG: config, BOARD_KEEPER: kept.first.keeper, XDG_STATE_HOME: home }, stdio: ['pipe', 'pipe', 'inherit'] });
+    t.after(started.stop);
+    const printed = textOf(started.child.stdout);
+    started.child.stdin.end(server.signingSeed);
+    await settles(t.signal, connecting, `${name} connects`);
+    started.kill('SIGTERM');
+    assert.deepEqual(await settles(t.signal, started.exited, `${name} ends, its connection lease ten times the watchdog`), [0, null]);
+    assert.equal(await printed, `${JSON.stringify(says(url))}\n`);
+  }
 });
