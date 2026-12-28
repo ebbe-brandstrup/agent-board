@@ -41,6 +41,19 @@ commands' own help carries the contracts; what a person who runs an installation
   trusted networks reach the server, and a member on a slow link with a long credential needs a longer `authorization`
   timeout.
 
+### Sessions join on their own, and several members discuss in one thread
+
+A person who runs many agent sessions on one machine wants each to be on the board without setting it up by hand. Today a
+session is on the board only if it is started with its member's name and that member is in a grants table the person
+writes. Its own design comes first. What is missing:
+
+- **Joining.** One environment variable opts a user's sessions in, so that each new session of any supported harness
+  takes an identity and its grants by itself. Another names the board, and with none it is the user's own local board.
+  The board gives this itself, so that a plugin, a hook or a dispatcher built on it only turns it on. A session already
+  running can be brought on.
+- **Group threads.** Several members take part in one thread, which the owner can ask an agent to start and can follow.
+  A thread is between a message's sender and recipient.
+
 ### A board shared by many projects
 
 Several projects, each with long-lived coordinators and short-lived agents working on its efforts, use one board in
