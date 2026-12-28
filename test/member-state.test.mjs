@@ -2,7 +2,7 @@ import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { armedReceiverOf } from '../src/member-record.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { answerOfPresence, presenceOf, stateOf, withRetirement } from '../src/member-state.mjs';
+import { answerOfPresence, hasLeft, presenceOf, stateOf, withRetirement } from '../src/member-state.mjs';
 import { waiter, harness, text, at, record, attached, alive } from './support/values/member-records.mjs';
 
 test('a harness that ended is offline from its end', () => {
@@ -124,4 +124,22 @@ test("A55 a retired member's state, presence and heartbeat name its successor an
       assert.deepEqual(withRetirement(answer, { member, successor: undefined }), answer);
     }
   }
+});
+
+const MINUTE = 60_000;
+/** The first minute of the hour at which the session a record is about has left, with a presence lease of 3 minutes and a turn's of 20; undefined for none. */
+const leftFrom = (of) => Array.from({ length: 60 }, (_, minute) => minute).find((minute) => hasLeft(of, { now: at(minute), leases: { presence: 3 * MINUTE, turn: 20 * MINUTE } }));
+
+test('a session has left where no record holds one, and as the lease of a waiter that recorded no end lapses, whatever turn the record claims', () => {
+  assert.equal(leftFrom(undefined), 0);
+  assert.equal(leftFrom(attached({ until: text(20) })), 20);
+  assert.equal(leftFrom(attached({ until: text(20), turn: 'in', turnSince: text(2), turnUntil: text(50) })), 20);
+});
+
+test("a session whose waiter ended has left a turn's lease later, and, once a turn's end is recorded since, a presence lease after that", () => {
+  const ended = (more = {}) => record({ waiter: waiter.toString(), waiterSince: text(0), waiterEnded: text(10), harness, ...more });
+  assert.equal(leftFrom(ended()), 30);
+  assert.equal(leftFrom(ended({ turnSince: text(5) })), 30, 'a turn that ended before the waiter did');
+  assert.equal(leftFrom(ended({ turnSince: text(25) })), 28);
+  assert.equal(leftFrom(ended({ turn: 'in', turnSince: text(11), turnUntil: text(40) })), 43, 'a turn whose claim lapses');
 });

@@ -82,11 +82,10 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   `session` has started: the run was handed nothing, so `nextUnread` for it gives again each
  *   message that is unread. Where `keptForItsHolder` and the run is held by the
  *   harness process `holder` already, the run goes on as it was. Where `newestOfItsProcess`, `session` is from
- *   then on the newest conversation of `holder`, which supersedes every other. What other sessions' runs were
+ *   then on the newest conversation of `holder` (`newestConversation`), in place of any other. What other sessions' runs were
  *   handed is left as it is.
- * - `runSuperseded(member, session, holder)` resolves to whether another conversation is the newest
- *   of the harness process `holder` (`isRunSuperseded`), and to `false` where none is said to be, or
- *   `holder` is undefined.
+ * - `newestConversation(member, holder)` resolves to the id of the session last recorded as the newest conversation of
+ *   the harness process `holder`, and to undefined where none is or `holder` is undefined.
  * - `commitWake(member, { session, ids, at, follows, holder })` commits one wake of the member's session
  *   whole: the messages `ids` are handed to the current run of `session`, and `at`, milliseconds
  *   since the epoch, is the member's last wake. `follows` is the member's last wake as the caller
@@ -168,7 +167,8 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   absent where it holds none. So a receiver's arming, which makes it armed
  *   and present in one write, is never seen armed and not yet present. The read may be of a state
  *   older than the last write, so it may name a receiver older than the one `armedReceiver` names.
- * - `ownPresence(member)` resolves as `present` does, from the member's own record as `armedReceiver`
+ * - `ownPresence(member)` resolves as `present` does, with `left: true` where the session the record is about has left
+ *   (`hasLeft`), from the member's own record as `armedReceiver`
  *   reads it, so a member's look after its own arming sees that arming or a later one. A member
  *   acting as itself asks it, as a receiver or a hook does deciding whether its session needs a
  *   receiver of its own; a board may refuse `not-granted` to a caller that is not the member.
@@ -229,13 +229,13 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   parent's, since the board stores no reply to a post it does not hold. It is the board's own
  *   order, so it holds where the clocks that wrote the posts' times disagree.
  *
- * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, runSuperseded: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
+ * @typedef {{ post: Function, take: Function, nextUnread: Function, startRun: Function, newestConversation: Function, commitWake: Function, releaseHandOver: Function, markRead: Function, recordInTheLog: Function,
  *   heartbeat: Function, recordBaseline: Function, recordLayer: Function,
  *   memberState: Function, successorOf: Function, members: Function, facts: Function, present: Function, ownPresence: Function, posts: Function, inbox: Function, show: Function,
  *   armedReceiver: Function, unreadCount: Function, lastWake: Function, turn: Function, changeTurn: Function, threads: Function, thread: Function, records: Function,
  *   mayPost: Function }} BoardPort
  */
-export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'runSuperseded', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'successorOf', 'members', 'facts', 'present', 'ownPresence', 'posts', 'inbox', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
+export const PORT_OPERATIONS = Object.freeze(['post', 'take', 'nextUnread', 'unreadCount', 'startRun', 'newestConversation', 'commitWake', 'releaseHandOver', 'markRead', 'recordInTheLog', 'heartbeat', 'recordBaseline', 'recordLayer', 'memberState', 'successorOf', 'members', 'facts', 'present', 'ownPresence', 'posts', 'inbox', 'show', 'armedReceiver', 'lastWake', 'turn', 'changeTurn', 'threads', 'thread', 'records', 'mayPost']);
 
 /**
  * @param {object} implementation an adapter's operations

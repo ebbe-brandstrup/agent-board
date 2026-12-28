@@ -208,7 +208,7 @@ row's map gives it, and `check:docs` fails where the two disagree.
 
 | Event | Meaning |
 | --- | --- |
-| `SessionStart` | tells the agent its member and asks it to start the receiver; records the conversation as the process's newest |
+| `SessionStart` | tells the agent its member and asks it to start the receiver; records the conversation as the process's newest, which serves the member first |
 | `PreInvocation` | turn-started; tells the agent of its prompt; on the first model call (`invocationNum: 0`), tells the agent its member and asks it to start the receiver if not yet told for this run, and records the conversation as the process's newest where a prompt began the turn |
 | `PostInvocation` | in-turn; writes the read for what the model call was newly shown |
 | `Stop` | turn-ended; has the turn posted, and asks the agent to start the receiver where none is attached for this conversation |
@@ -260,17 +260,20 @@ row's map gives it, and `check:docs` fails where the two disagree.
   `--settings` for one session) allows it, such as `command(node '<plugin folder>/board-receive.mjs')` for the
   receiver; its matching is shell-aware: exact rules match exact commands, while prefix rules allow quoted
   metacharacters (`;`, `$(...)`, quotes) and still prompt on unquoted `;`, `&&`, `|`, `>`, `&`, or a newline.
-- **Fork, clear and `/new`:** each starts a new conversation in the same agy process; `/new` fires `SessionStart` with
-  a new `conversationId` in that same parent process, and a background command started in the previous conversation
-  outlives `/new`. The door records the new conversation as the process's newest (`startRun`) so the old
-  conversation's receiver ends immediately, and asks whether a waiter is attached for its own conversation so the new
-  conversation tells the agent its identity and asks it to start its receiver. agy tells the old conversation that its
-  background command ended, which begins a turn there: `PreInvocation` with `invocationNum` 0 and `Stop`, on agy 1.6.4.
-  A conversation becomes the newest as it starts and as its user types into it, never by such a turn, whose transcript
-  holds no prompt typed since the last turn began, and one another has superseded is asked for no receiver, as the two
-  would otherwise retire each other's for as long as the process lives. A user who goes back to the old conversation with
-  `/resume` and types into it makes it the newest again. A waiter attached for a conversation of
-  another agy process is that session's, and the door leaves it be.
+- **Several conversations in one process:** `/new`, `/clear` and `/fork` each start a new conversation in the same agy
+  process, and `/btw` asks its question in one of its own, which agy deletes once the answer is dismissed. `/new` fires
+  `SessionStart` with a new `conversationId`; `/fork` and `/btw` fire no `SessionStart` but `PreInvocation` with
+  `invocationNum` 0. A background command started in the previous conversation outlives them, and its end begins a turn
+  there, with `PreInvocation` and `Stop`, whichever conversation the user is in. Escape, a dismissal and a deletion from
+  `/resume` run no hook; the last two kill the conversation's background commands.
+- **Which of them serves the member:** the one last prompted, once its receiver runs; until then, and once the one that
+  serves has left, another whose receiver runs. The door asks each conversation for a receiver of its own and records the
+  one prompted as the process's newest (`startRun`), as it starts or as its user types into it. A receiver not to serve
+  stands by without ending (`placeOf`), so no conversation is given a turn by another. The one that serves has left
+  (`hasLeft`) when its receiver's lease lapsed with no end recorded, as after a dismissal or a deletion; or, with no
+  receiver, a presence lease after its last turn ended or its claim lapsed, or a turn's lease after its receiver ended with
+  no turn's end recorded since. A message handed to one is handed to no other within a turn's lease. A waiter attached for
+  a conversation of another agy process is that session's, and the door leaves it be.
 - **Before the first prompt:** a bare launch fires no hook until the first typed prompt, which fires `SessionStart`;
   `agy -i '<prompt>'` fires `SessionStart` at launch, and the door's `systemMessage` tells the agent its member
   identity and asks it to start the receiver in that first turn. Until that first hook runs, a bare launched session

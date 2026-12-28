@@ -35,9 +35,12 @@ const NOW = Object.freeze({ ask: ASKS.time });
 export function* armedWaiter({ session, receiver, presence, harness, atTurnEnd = false }) {
   const grounds = yield* armingGrounds({ session, atTurnEnd, harness });
   if (grounds === undefined) return undefined;
-  const { replaces } = grounds;
-  const waiter = { session, receiver, presence, harness };
-  return { waiter, renewalDue: yield* leased(waiter, 'waiter-armed', { harness, replaces }) };
+  return yield* armedInPlaceOf(grounds.replaces, { session, receiver, presence, harness });
+}
+
+/** Arms the receiver in place of the one it `replaces`, undefined where none is armed, and gives the armed waiter as `armedWaiter` does. */
+export function* armedInPlaceOf(replaces, waiter) {
+  return { waiter, renewalDue: yield* leased(waiter, 'waiter-armed', { harness: waiter.harness, replaces }) };
 }
 
 /** Records `kind` with a waiter lease of `presence` from now, and says when its renewal is due. */

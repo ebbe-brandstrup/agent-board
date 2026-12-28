@@ -3383,6 +3383,15 @@ function presenceOf(record, reading) {
   const leases = [record.until, isInLiveTurn(record, reading.now) ? record.turnUntil : void 0].filter((until) => isLive(until, reading.now));
   return { present: true, until: latest(...leases) };
 }
+function hasLeft(record, { now, leases }) {
+  if (record === void 0) return true;
+  if (isLive(record.until, now)) return false;
+  if (record.waiter !== void 0 && record.waiterEnded === void 0) return true;
+  const turnEnd = lastTurnEnd(record);
+  const lastSeen = latest(record.waiterEnded, turnEnd);
+  if (lastSeen === void 0) return true;
+  return now >= msOfTime(lastSeen) + (lastSeen === turnEnd ? leases.presence : leases.turn);
+}
 function answerOfPresence(presence) {
   return presence.present ? presence : { ...presence, means: MEANING_OF_ABSENCE };
 }
@@ -3428,7 +3437,7 @@ function requireWithinLimit(text2) {
 }
 
 // src/adapter.mjs
-var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "runSuperseded", "commitWake", "releaseHandOver", "markRead", "recordInTheLog", "heartbeat", "recordBaseline", "recordLayer", "memberState", "successorOf", "members", "facts", "present", "ownPresence", "posts", "inbox", "show", "armedReceiver", "lastWake", "turn", "changeTurn", "threads", "thread", "records", "mayPost"]);
+var PORT_OPERATIONS = Object.freeze(["post", "take", "nextUnread", "unreadCount", "startRun", "newestConversation", "commitWake", "releaseHandOver", "markRead", "recordInTheLog", "heartbeat", "recordBaseline", "recordLayer", "memberState", "successorOf", "members", "facts", "present", "ownPresence", "posts", "inbox", "show", "armedReceiver", "lastWake", "turn", "changeTurn", "threads", "thread", "records", "mayPost"]);
 function asPort(implementation) {
   const missing = PORT_OPERATIONS.filter((name) => typeof implementation[name] !== "function");
   if (missing.length > 0) throw new TypeError(`a board port needs ${missing.join(", ")}`);
@@ -6744,11 +6753,15 @@ function earliest(...times) {
 }
 
 // src/member-records.mjs
-function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
+function memberRecordOperations(store, { clock, harnessLives: harnessLives2, leases }) {
   const readingOf = async (record, now) => ({ now, harnessLives: await harnessLives2(record?.harness) });
   const presenceIn = async (record) => {
     const { present } = presenceOf(record, await readingOf(record, clock.now()));
     return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
+  };
+  const ownPresenceIn = async (record) => {
+    const left = hasLeft(record, { now: clock.now(), leases });
+    return { ...await presenceIn(record), ...left ? { left } : {} };
   };
   const stateNow = async (member) => {
     const record = await store.read(member);
@@ -6763,7 +6776,7 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       return { state, ...since === void 0 ? {} : { since }, means: meaningOfState(state) };
     },
     present: async (member) => presenceIn(await store.read(member)),
-    ownPresence: async (member) => presenceIn(await store.readOwn(member)),
+    ownPresence: async (member) => ownPresenceIn(await store.readOwn(member)),
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {
@@ -6852,8 +6865,16 @@ var EMPTY_WAKE_RECORD = Object.freeze({ last: void 0, runs: Object.freeze({}), h
 function lastWakeOf(record) {
   return record.last;
 }
-function handedTo(record, session, process2) {
-  return new Set(Object.entries(runAsHeldBy(record, session, process2)).filter(([, { state }]) => state === "handed").map(([id]) => id));
+function handedTo(record, session, process2, heldElsewhereFrom2 = -Infinity) {
+  return /* @__PURE__ */ new Set([...idsHanded(runAsHeldBy(record, session, process2)), ...handedToAnother(record, session, process2, heldElsewhereFrom2)]);
+}
+function heldElsewhereFrom({ clock, leases }) {
+  return clock.now() - leases.turn;
+}
+var idsHanded = (run2, from = -Infinity) => Object.entries(run2).filter(([, { state, since }]) => state === "handed" && since >= from).map(([id]) => id);
+function handedToAnother(record, session, process2, from) {
+  const others = Object.keys(record.runs).filter((id) => id !== session.toString() && isSameProcess(record.holders[id], process2));
+  return others.flatMap((id) => idsHanded(record.runs[id], from));
 }
 function handedAt(record, session, process2) {
   return new Map(Object.entries(runAsHeldBy(record, session, process2)).map(([id, { since }]) => [id, since]));
@@ -6862,10 +6883,11 @@ function handedIds(record) {
   return [...new Set(Object.values(record.runs).flatMap((run2) => Object.keys(run2)))];
 }
 var change = (apply) => (record, input, noLongerUnread) => apply(stillUnread(record, noLongerUnread), checkedHandOver(input));
-var withWake = change((record, { session, ids, at, follows, holder }) => {
+var withWake = change((record, { session, ids, at, follows, holder, heldElsewhereFrom: from }) => {
   const run2 = runAsHeldBy(record, session, holder);
   if (record.last !== follows) return void 0;
-  if (ids.some((id) => run2[id]?.state === "handed")) return void 0;
+  const passedOver = handedTo(record, session, holder, from);
+  if (ids.some((id) => passedOver.has(id))) return void 0;
   const handed = Object.fromEntries(ids.map((id) => [id, { state: "handed", since: run2[id]?.since ?? at }]));
   const holders = holder === void 0 ? record.holders : { ...record.holders, [session.toString()]: holder };
   return frozenRecord(at, { ...record.runs, [session.toString()]: { ...run2, ...handed } }, holders, record.newest);
@@ -6878,11 +6900,8 @@ var withRunStarted = change((record, { session, holder, keptForItsHolder = false
   const { [session.toString()]: _started, ...others } = record.runs;
   return frozenRecord(record.last, others, record.holders, newest);
 });
-function isRunSuperseded(record, session, holder) {
-  const id = requireSessionId(session).toString();
-  if (holder === void 0) return false;
-  const current = record.newest[processKeyOf(holder)];
-  return current !== void 0 && current !== id;
+function newestUnder(record, holder) {
+  return holder === void 0 ? void 0 : record.newest[processKeyOf(holder)];
 }
 function processKeyOf(holder) {
   return `${holder.host}\0${holder.pid}\0${holder.startedAt}`;
@@ -7564,9 +7583,9 @@ async function postOrStandIn(views, id) {
   const message = await views.message(id, ["post"]);
   return readOrStandIn(id, message.post);
 }
-async function waitingFor(views, own, { session, holder }, except) {
+async function waitingFor(views, own, { session, holder, heldElsewhereFrom: heldElsewhereFrom2 }, except) {
   const { unread } = await views.head(own.member);
-  const handed = handedTo((await readWakeRecord(own)).record, session, holder);
+  const handed = handedTo((await readWakeRecord(own)).record, session, holder, heldElsewhereFrom2);
   return unread.filter((id) => !handed.has(id) && !except.has(id));
 }
 
@@ -7721,7 +7740,7 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
   const starter = byTheDeadline(forwarderStarter(root, { timing, running, env }), timing);
   const timingAndStarter = { timing, starter };
   const waiting = { ...timing, askForForwarder: forwarderAskedForEachSlice(starter, timing) };
-  const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives: harnessLives2 });
+  const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives: harnessLives2, leases: timing.leases });
   return asPort(afterOpening(root, starter, timing.clock.now, {
     post: (message) => post(folder, message, timingAndStarter),
     take: (member, { timeout: timeout2 } = {}) => take(folder, member, timeout2, waiting),
@@ -7744,18 +7763,18 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
     ownPresence: members.ownPresence,
     posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
     inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
-    nextUnread: (member, { session, holder, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout2, new Set(except.map(String)), waiting),
+    nextUnread: (member, { session, holder, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder, heldElsewhereFrom: heldElsewhereFrom(timing) }, timeout2, new Set(except.map(String)), waiting),
     startRun: async (member, session, { holder, keptForItsHolder, newestOfItsProcess } = {}) => {
       await changeWakeRecord(folder, member, (record, read2) => withRunStarted(record, { session, holder, keptForItsHolder, newestOfItsProcess }, read2), timing);
     },
-    runSuperseded: async (member, session, holder) => isRunSuperseded((await readWakeRecord(await ownFoldersOf(folder, member))).record, requireSessionId(session), holder),
-    commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read2) => withWake(record, { session, ids, at, follows, holder }, read2), timing),
+    newestConversation: async (member, holder) => newestUnder((await readWakeRecord(await ownFoldersOf(folder, member))).record, holder),
+    commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read2) => withWake(record, { session, ids, at, follows, holder, heldElsewhereFrom: heldElsewhereFrom(timing) }, read2), timing),
     releaseHandOver: async (member, { session, ids, holder }) => {
       await changeWakeRecord(folder, member, (record, read2) => withHandOverReleased(record, { session, ids, holder }, read2), timing);
     },
     show: (reader, id) => show(folder, reader, id),
     armedReceiver: members.armedReceiver,
-    unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder }),
+    unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder, heldElsewhereFrom: heldElsewhereFrom(timing) }),
     lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
     turn: async (member) => (await TURN_RECORDS.read(await ownFoldersOf(folder, member))).record,
     changeTurn: (member, change2) => TURN_RECORDS.change(folder, member, change2, timing),
@@ -22321,7 +22340,7 @@ async function thread(client, id) {
 function unreadOf(client, member, wakes) {
   const { clock } = client;
   let foundEnded;
-  const handedToRun = async ({ session, holder }) => handedTo((await wakes.read()).record, session, holder);
+  const handedToRun = async ({ session, holder, heldElsewhereFrom: heldElsewhereFrom2 }) => handedTo((await wakes.read()).record, session, holder, heldElsewhereFrom2);
   async function next(run2, deadline2, except) {
     const entries = /* @__PURE__ */ new Map();
     let changed2 = () => {
@@ -22465,7 +22484,7 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
   }, reachedBy);
   const submitting = (operation) => (...args) => finishing(connection.open().then((client) => operation(client, ...args)));
   const reachedForOneLook = () => Math.max(timing.deadline, timing.clock.now() + timing.requestWait);
-  const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives: harnessLives2 });
+  const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives: harnessLives2, leases: timing.leases });
   const successorOf2 = as((client, member) => publishedSuccessorOf(client, requireMemberId(member)));
   const lookUps = { memberState: members.memberState, successorOf: successorOf2 };
   const port = asPort({
@@ -22487,13 +22506,13 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     posts: asCaller(posts2),
     inbox: asCaller((client, _reader, whose, asked) => inbox2(client, requireMemberId(whose), asked)),
     show: asCaller(show2),
-    nextUnread: asCaller(nextUnread2),
+    nextUnread: asCaller((client, member, options) => nextUnread2(client, member, options, timing)),
     startRun: asCaller(startRun),
-    runSuperseded: asCaller(runSuperseded),
-    commitWake: asCaller(commitWake),
+    newestConversation: asCaller(newestConversation),
+    commitWake: asCaller((client, member, wake) => commitWake(client, member, wake, timing)),
     releaseHandOver: asCaller(releaseHandOver),
     armedReceiver: members.armedReceiver,
-    unreadCount: asCaller(unreadCount2),
+    unreadCount: asCaller((client, member, session, holder) => unreadCount2(client, member, { session, holder }, timing)),
     lastWake: asCaller(lastWake),
     turn: asCaller(turn),
     changeTurn: asCaller(changeTurn),
@@ -22594,15 +22613,15 @@ function listenerOf(member, redelivery) {
     deliver_policy: "all"
   };
 }
-async function nextUnread2(client, member, { session, holder, timeout: timeout2, except = [] } = {}) {
+async function nextUnread2(client, member, { session, holder, timeout: timeout2, except = [] } = {}, timing) {
   requireSessionId(session);
-  return client.unread.next({ session, holder }, timeout2 === void 0 ? Infinity : client.clock.now() + timeout2, except.map(String));
+  return client.unread.next({ session, holder, heldElsewhereFrom: heldElsewhereFrom(timing) }, timeout2 === void 0 ? Infinity : client.clock.now() + timeout2, except.map(String));
 }
-async function unreadCount2(client, member, session, holder) {
-  return client.unread.count({ session: requireSessionId(session), holder });
+async function unreadCount2(client, member, { session, holder }, timing) {
+  return client.unread.count({ session: requireSessionId(session), holder, heldElsewhereFrom: heldElsewhereFrom(timing) });
 }
-async function commitWake(client, member, { session, ids, at, follows, holder }) {
-  return client.wakes.change((record, noLongerUnread) => withWake(record, { session, ids, at, follows, holder }, noLongerUnread));
+async function commitWake(client, member, { session, ids, at, follows, holder }, timing) {
+  return client.wakes.change((record, noLongerUnread) => withWake(record, { session, ids, at, follows, holder, heldElsewhereFrom: heldElsewhereFrom(timing) }, noLongerUnread));
 }
 async function releaseHandOver(client, member, { session, ids, holder }) {
   await client.wakes.change((record, noLongerUnread) => withHandOverReleased(record, { session, ids, holder }, noLongerUnread));
@@ -22619,8 +22638,8 @@ async function changeTurn(client, member, change2) {
 async function startRun(client, member, session, { holder, keptForItsHolder, newestOfItsProcess } = {}) {
   await client.wakes.change((record, noLongerUnread) => withRunStarted(record, { session, holder, keptForItsHolder, newestOfItsProcess }, noLongerUnread));
 }
-async function runSuperseded(client, member, session, holder) {
-  return isRunSuperseded((await client.wakes.read()).record, requireSessionId(session), holder);
+async function newestConversation(client, member, holder) {
+  return newestUnder((await client.wakes.read()).record, holder);
 }
 
 // src/nats/provision.mjs

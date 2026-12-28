@@ -34,11 +34,11 @@ export function unreadOf(client, member, wakes) {
   const { clock } = client;
   /** The last message a look found no longer unread, which it stays: the one of the newest entry, left in place, which every look after meets again. */
   let foundEnded;
-  const handedToRun = async ({ session, holder }) => handedTo((await wakes.read()).record, session, holder);
+  const handedToRun = async ({ session, holder, heldElsewhereFrom }) => handedTo((await wakes.read()).record, session, holder, heldElsewhereFrom);
 
   /**
    * The oldest unread message to the member not handed to `run`, a session's current run as the
-   * harness process `holder` holds it, `{ session, holder }`, nor named in `except`, waiting until `deadline` for one; undefined at the deadline, including where the
+   * harness process `holder` holds it, `{ session, holder, heldElsewhereFrom }`, nor to another conversation of that process (`handedTo`), nor named in `except`, waiting until `deadline` for one; undefined at the deadline, including where the
    * member's views stay in use by its other looks until then. How long it runs past `deadline` does
    * not grow with the backlog of entries whose messages are no longer unread: past it, a walk begins the
    * work of two entries at most (`lookWalk`). It removes every such entry it passes but the newest, so the next look starts past

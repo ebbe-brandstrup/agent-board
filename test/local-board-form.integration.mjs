@@ -201,7 +201,7 @@ test("what a local board keeps in its folder for one post, its facts and one ref
     record.close();
   }
   await takeForwarderLease(folder, { holder: 'the-forwarder', length: 60_000, pid: '1' }, { clock });
-  await memberRecordOperations(localMemberRecords(folder, timing), { clock, harnessLives: async () => 'unknown' }).heartbeat(critic, 60_000);
+  await memberRecordOperations(localMemberRecords(folder, timing), { clock, harnessLives: async () => 'unknown', leases: timing.leases }).heartbeat(critic, 60_000);
   await changeWakeRecord(folder, critic, (wakes, read) => withWake(wakes, { session: SessionId.parse('s1'), ids: [id], at: clock.now(), follows: undefined }, read), timing);
   await TURN_RECORDS.change(folder, critic, (turn) => withPrompt(turn, { id: POST_ID, turn: 't1', text: 'one' }), timing);
   assert.deepEqual({ form: BOARD_FORM, files: await heldUnder(root) }, HELD_FOLDER, CHANGE_THE_FORM);

@@ -42,14 +42,14 @@ test('A8 reachDecision returns start again when runKey changes, a new receiver w
   }
 });
 
-test('A25 a conversation another of its process has superseded is told to start no receiver at any trigger, whoever its member is present for and whatever changed since it was last told', () => {
+test("A25 a conversation whose receiver runs is told to start none at any trigger while another of its process holds the member's record, present or not, and is told where its receiver has ended or its member is absent for it", () => {
   for (const trigger of ['session-start', 'first-model-call', 'turn-end']) {
-    for (const presence of [ABSENT, presentFor('conversation-a')]) {
-      const asked = { presence, here, trigger, now: at('r2', 2, 'run-1') };
-      for (const last of [undefined, at('r1', 1, 'run-1')]) {
-        assert.equal(reachDecision({ ...asked, last, superseded: true }), 'nothing', `${trigger}, superseded, ${JSON.stringify({ presence, last })}`);
-        assert.equal(reachDecision({ ...asked, last, superseded: false }), 'start', `${trigger}, the newest, ${JSON.stringify({ presence, last })}`);
+    for (const last of [undefined, at('r1', 1, 'run-1')]) {
+      const told = (presence, receiverRuns) => reachDecision({ presence, here, trigger, now: at('r2', 2, 'run-1'), last, receiverRuns });
+      for (const presence of [presentFor('conversation-a'), { ...presentFor('conversation-a'), present: false }]) {
+        assert.deepEqual([told(presence, true), told(presence, false)], ['nothing', 'start'], `${trigger}, ${JSON.stringify({ presence, last })}`);
       }
+      assert.deepEqual([told({ ...presentFor('conversation-b'), present: false }, true), told(ABSENT, true)], ['start', 'start'], `${trigger}, ${JSON.stringify(last)}`);
     }
   }
 });

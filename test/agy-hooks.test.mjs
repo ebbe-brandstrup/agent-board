@@ -17,6 +17,7 @@ import { answeredWalk } from '../src/walk.mjs';
 import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
+import { DEFAULT_LEASES } from '../src/timing.mjs';
 import { keptHeld } from './support/values/receiver/kept-reads.mjs';
 import { otherWorkFirst, virtualClock } from './support/values/clock.mjs';
 
@@ -51,7 +52,7 @@ const asRecorded = (arg) => (arg?.constructor === Object ? JSON.stringify(arg) :
  * thenable, as a port is not, so awaiting it gives the board itself. `markRead` answers each ask of
  * a read, where `refusal` does not refuse every call.
  */
-function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, harnessProcess = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false, markRead = () => ({ recorded: true }), members = [], superseded = false } = {}) {
+function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, harnessProcess = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false, markRead = () => ({ recorded: true }), members = [] } = {}) {
   const calls = [];
   const startedApart = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
@@ -59,7 +60,6 @@ function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_
     ownPresence: () => ({ present, ...(present ? { session: presentFor, harness: presentIn } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
     markRead,
     members: () => members,
-    runSuperseded: () => superseded,
     changeTurn: (_member, change) => change(EMPTY_TURN_RECORD),
   };
   const operation = (name) => async (...args) => {
@@ -353,11 +353,11 @@ function boardWithAHeldArming() {
     },
   };
   const clock = virtualClock(msOfTime('2026-12-01T10:00:00.000Z'));
-  const ops = memberRecordOperations(store, { clock, harnessLives: async () => 'alive' });
+  const ops = memberRecordOperations(store, { clock, harnessLives: async () => 'alive', leases: DEFAULT_LEASES });
   let held;
   const port = {
     ...ops,
-    runSuperseded: async () => false,
+    newestConversation: async () => undefined,
     recordBaseline: async (member, event) => {
       const written = await ops.recordBaseline(member, event);
       const holding = held;
@@ -398,7 +398,7 @@ test("a Stop records the turn's end, then reads the member's presence and its ar
   const reaches = reaching({ files: { '/transcript': typed(1) } });
   await decisionOf(reaches);
   const turnEnded = JSON.stringify({ kind: 'turn-ended', session: CONVERSATION, at: MADE, turnLease: TURN_LEASE, harness: AGY_PROCESS });
-  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', critic.toString(), turnEnded], ['open'], ['ownPresence', critic.toString()], ['runSuperseded', critic.toString(), CONVERSATION, JSON.stringify(AGY_PROCESS)]]);
+  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', critic.toString(), turnEnded], ['open'], ['ownPresence', critic.toString()]]);
 });
 
 test('a model call whose transcript cannot be read still records its turn, and reports why it read nothing', async () => {
@@ -514,12 +514,31 @@ const answeredOnce = (...more) => ({
   '/artifacts/scratch/agent-board-turn-starts.json': '[0]',
 });
 
-test("A25 a turn a background command's end began in a conversation another of its process has superseded claims nothing for it and asks for no receiver, at its first model call and at its end", async () => {
-  const reaches = reaching({ present: true, presentFor: 'conversation-2', superseded: true, files: answeredOnce() });
-  const before = structuredClone(reaches.files);
+const ANOTHER_RECEIVER = '01JDQ0000000000000000R0009';
+/** The steps of a conversation whose agent started its receiver in the background, and, where it `ended`, of the turn its end began. */
+const receiverStarted = ({ ended = false } = {}) => [
+  { source: 'MODEL', type: 'RUN_COMMAND', content: `Tool is running as a background task with task id: the-run/task-3\nTask Description: ${COMMAND}\nTask logs are available at: file:///logs` },
+  ...(ended ? [{ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: 'Task id "the-run/task-3" finished with result: OK' }] : []),
+];
+const toldIn = (runKey) => ({ briefRunKey: runKey, startTold: { trigger: 'session-start', armed: null, prompts: 0, runKey } });
+/** The files of a conversation told in `harness`'s run to start its receiver, by the steps of its transcript since. */
+const toldAndStarted = (steps, harness = AGY_PROCESS) => ({
+  ...answeredOnce(...steps),
+  '/artifacts/scratch/agent-board-send-back.json': JSON.stringify(toldIn(`${CONVERSATION}@${harness.host}:${harness.pid}:${harness.startedAt}`)),
+});
+
+test("A25 a turn a background command's end began in a conversation whose receiver stands by for another of its process claims nothing for it and asks for no receiver, at its first model call and at its end", async () => {
+  const reaches = reaching({ present: true, presentFor: 'conversation-2', armed: ANOTHER_RECEIVER, files: toldAndStarted(receiverStarted()) });
   for (const name of ['pre-invocation', 'stop']) assert.deepEqual(await run(name, EVENTS[name], reaches), { stdout: '{}', stderr: '' }, name);
   assert.deepEqual(reaches.calls.filter(([call]) => call === 'startRun'), []);
-  assert.equal(reaches.files['/artifacts/scratch/agent-board-send-back.json'], before['/artifacts/scratch/agent-board-send-back.json']);
+});
+
+test('A25 a conversation is asked for a receiver while another of its process serves where its own has ended, and where the one its transcript shows was started in an earlier agy process', async () => {
+  for (const [why, files] of Object.entries({ ended: toldAndStarted(receiverStarted({ ended: true })), 'of an earlier process': toldAndStarted(receiverStarted(), AGY_PROCESS_2) })) {
+    const reaches = reaching({ present: true, presentFor: 'conversation-2', armed: ANOTHER_RECEIVER, files });
+    const { stdout } = await run('stop', EVENTS.stop, reaches);
+    assert.equal(JSON.parse(stdout).decision, 'continue', why);
+  }
 });
 
 test("A25 a turn a background command's end began in the newest conversation of its process, as where its receiver was retired, asks for a receiver", async () => {
@@ -528,7 +547,7 @@ test("A25 a turn a background command's end began in the newest conversation of 
 });
 
 test('A25 a conversation its user goes back to and types into becomes the newest of its process again, and asks for its receiver', async () => {
-  const reaches = reaching({ present: true, presentFor: 'conversation-2', superseded: true, files: answeredOnce({ type: 'USER_INPUT', content: 'back again' }) });
+  const reaches = reaching({ present: true, presentFor: 'conversation-2', files: answeredOnce({ type: 'USER_INPUT', content: 'back again' }) });
   const { stdout } = await run('pre-invocation', EVENTS['pre-invocation'], reaches);
   assert.deepEqual(JSON.parse(stdout), injected(`${BRIEF}\n\n${stopInstruction(COMMAND)}`));
   assert.deepEqual(reaches.calls.filter(([call]) => call === 'startRun'), [['startRun', critic.toString(), CONVERSATION, JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true, newestOfItsProcess: true })]]);

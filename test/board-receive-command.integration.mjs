@@ -149,14 +149,14 @@ describe('board-receive on a local board', () => {
   });
 
   for (const [which, recordedBefore] of [['the first version of the record', async () => {}], ['a later version of the record', () => board.run(['heartbeat', '--as', critic])]]) {
-    test(`a receiver stopped as ${which} lands holds back no newer receiver of its member: the newer one arms and hands the next message over while it stays stopped`, async ({ signal }) => {
+    test(`a receiver stopped as ${which} lands holds back no newer receiver of its session: the newer one arms and hands the next message over while it stays stopped`, async ({ signal }) => {
       await recordedBefore();
-      const stopped = await agyReceiver(envOver(env(), { NODE_OPTIONS: PAUSED_IN_RECORD_WRITE }), 'the-stopped-session');
+      const stopped = await agyReceiver(envOver(env(), { NODE_OPTIONS: PAUSED_IN_RECORD_WRITE }), 'the-session');
       started.push(stopped);
       try {
         await eventually(signal, () => isStopped(stopped.pid), Boolean, 'the first receiver stops once its arming lands in the record');
-        assert.equal((await criticsRecord())?.session, 'the-stopped-session', "the first receiver stopped once its arming had landed in the member's record");
-        const newer = await waitingReceiver('the-newer-session');
+        assert.equal((await criticsRecord())?.session, 'the-session', "the first receiver stopped once its arming had landed in the member's record");
+        const newer = await waitingReceiver('the-session');
         const posted = await post('while the first receiver is stopped');
         const [status] = await settles(signal, newer.exited, 'the newer receiver ends once it has handed the message over');
         assert.deepEqual([status, (await newer.stdout).startsWith(`Message ${posted.id} `)], [0, true]);
@@ -173,11 +173,11 @@ describe('board-receive on a local board', () => {
 
   test("a receiver paused inside its wake commit does not hold a newer receiver's wake", async ({ signal }) => {
     const posted = await post('waiting before either receiver');
-    const paused = await agyReceiver(envOver(env(), { NODE_OPTIONS: PAUSED_IN_WAKE_COMMIT }), 'the-paused-session');
+    const paused = await agyReceiver(envOver(env(), { NODE_OPTIONS: PAUSED_IN_WAKE_COMMIT }), 'the-session');
     started.push(paused);
     try {
       await eventually(signal, () => isStopped(paused.pid), Boolean, 'the first receiver stops inside its wake commit');
-      const newer = await waitingReceiver('the-newer-session');
+      const newer = await waitingReceiver('the-session');
       const [status] = await settles(signal, newer.exited, "the newer receiver ends once it has committed its wake and handed the message over");
       assert.deepEqual([status, (await newer.stdout).startsWith(`Message ${posted.id} `)], [0, true]);
       assert.ok(await isStopped(paused.pid), 'the first receiver was still stopped when the newer one handed the message over');
@@ -227,7 +227,7 @@ describe('board-receive on a local board', () => {
 });
 
 for (const [kind, { open, verifiedBy }] of Object.entries(BOARDS)) {
-  describe(`A5 one receiver per member, the newest, on the ${kind} board`, () => {
+  describe(`A5 one receiver per session, the newest, on the ${kind} board`, () => {
     let board;
     const started = [];
     beforeEach(async () => {
@@ -243,10 +243,10 @@ for (const [kind, { open, verifiedBy }] of Object.entries(BOARDS)) {
     };
     const isPresent = () => board.present(critic);
 
-    test('a receiver armed after another retires it: the earlier one ends as displaced by a newer receiver, handing nothing over, and the newer one alone hands the next message over', async ({ signal }) => {
-      const earlier = await receiving('the-earlier-session');
+    test('a receiver armed after another of its session retires it: the earlier one ends as displaced by a newer receiver, handing nothing over, and the newer one alone hands the next message over', async ({ signal }) => {
+      const earlier = await receiving('the-session');
       await eventually(signal, isPresent, (present) => present, 'the earlier receiver makes its member present');
-      const newer = await receiving('the-newer-session');
+      const newer = await receiving('the-session');
       const [earlierStatus] = await settles(signal, earlier.exited, 'the earlier receiver ends once a newer one is armed');
       assert.deepEqual([earlierStatus, JSON.parse(await earlier.stdout)], [0, { handedOver: [], failed: [], ended: 'newer-receiver' }]);
       const { value: posted } = await board.run(['post', '--from', builder, '--to', critic, 'for the newer receiver']);

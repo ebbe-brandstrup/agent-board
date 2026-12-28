@@ -196,20 +196,24 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.equal(await port.lastWake(critic), first);
     });
 
-    test('a run kept for the harness process holding it goes on where that process starts a receiver again, is handed nothing as another process holds it, starts anew where another does, and is superseded once a newer conversation starts under the same process', async () => {
+    test('a run kept for the harness process holding it goes on where that process starts a receiver again, is handed nothing as another process holds it, starts anew where another does, and is passed over by a newer conversation of the process, which the board names as its newest', async () => {
       const port = portAs();
       const [holder, another] = [{ host: 'a-host', pid: 41, startedAt: '1798059838.207102' }, { host: 'a-host', pid: 42, startedAt: '1798059838.207102' }];
       const one = await post('one');
+      const handedAt = msOfTime((await portAs(builder).facts(builder, one.id)).delivered);
       await port.startRun(critic, session, { holder, keptForItsHolder: true });
-      assert.equal(await port.runSuperseded(critic, session, holder), false);
-      await port.commitWake(critic, { session, ids: [one.id], at: first, follows: await port.lastWake(critic), holder });
+      assert.equal(await port.newestConversation(critic, holder), undefined);
+      await port.commitWake(critic, { session, ids: [one.id], at: handedAt, follows: await port.lastWake(critic), holder });
       await port.startRun(critic, session, { holder, keptForItsHolder: true });
       await noneNext(port, { holder });
+      await port.startRun(critic, otherSession, { holder, keptForItsHolder: true, newestOfItsProcess: true });
+      assert.deepEqual([await port.newestConversation(critic, holder), await port.newestConversation(critic, another)], [otherSession.toString(), undefined]);
+      await noneNext(port, { session: otherSession, holder });
+      assert.equal(await port.unreadCount(critic, otherSession, holder), 0);
+      assert.equal(await port.commitWake(critic, { session: otherSession, ids: [one.id], at: handedAt + 1, follows: await port.lastWake(critic), holder }), false);
       assert.deepEqual([await nextId(port, { holder: another, timeout: NONE_WITHIN_MS }), await port.unreadCount(critic, session, another), await port.unreadCount(critic, session, holder)], [one.id.toString(), 1, 0]);
       await port.startRun(critic, session, { holder: another, keptForItsHolder: true });
       assert.equal(await nextId(port), one.id);
-      await port.startRun(critic, otherSession, { holder, keptForItsHolder: true, newestOfItsProcess: true });
-      assert.deepEqual([await port.runSuperseded(critic, session, holder), await port.runSuperseded(critic, otherSession, holder)], [true, false]);
     });
 
     test("a hand-over released from a run is given to it again, and the member's last wake, the run's other hand-overs and other sessions' runs stay", async () => {

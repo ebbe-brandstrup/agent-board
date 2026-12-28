@@ -26,7 +26,7 @@ import { withStates } from '../member-list.mjs';
 import { SUBJECTS } from './subjects.mjs';
 import { thread, threads } from './threads.mjs';
 import { unreadOf } from './unread.mjs';
-import { isRunSuperseded, lastWakeOf, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
+import { heldElsewhereFrom, lastWakeOf, newestUnder, withHandOverReleased, withRunStarted, withWake } from '../wake-record.mjs';
 import { EMPTY_TURN_RECORD, parseTurnRecord, serialiseTurnRecord } from '../turn-record.mjs';
 import { ownRecordOf } from './own-records.mjs';
 import { wakeRecordsOf } from './wake-records.mjs';
@@ -102,7 +102,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
   const submitting = (operation) => (...args) => finishing(connection.open().then((client) => operation(client, ...args)));
   /** A message that waits already is handed over whatever the time limit, so a listener has a request's wait at least to reach the board in. */
   const reachedForOneLook = () => Math.max(timing.deadline, timing.clock.now() + timing.requestWait);
-  const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives });
+  const members = memberRecordOperations(natsMemberRecords(as), { clock: timing.clock, harnessLives, leases: timing.leases });
   const successorOf = as((client, member) => publishedSuccessorOf(client, requireMemberId(member)));
   const lookUps = { memberState: members.memberState, successorOf };
   const port = asPort({
@@ -124,13 +124,13 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     posts: asCaller(posts),
     inbox: asCaller((client, _reader, whose, asked) => inbox(client, requireMemberId(whose), asked)),
     show: asCaller(show),
-    nextUnread: asCaller(nextUnread),
+    nextUnread: asCaller((client, member, options) => nextUnread(client, member, options, timing)),
     startRun: asCaller(startRun),
-    runSuperseded: asCaller(runSuperseded),
-    commitWake: asCaller(commitWake),
+    newestConversation: asCaller(newestConversation),
+    commitWake: asCaller((client, member, wake) => commitWake(client, member, wake, timing)),
     releaseHandOver: asCaller(releaseHandOver),
     armedReceiver: members.armedReceiver,
-    unreadCount: asCaller(unreadCount),
+    unreadCount: asCaller((client, member, session, holder) => unreadCount(client, member, { session, holder }, timing)),
     lastWake: asCaller(lastWake),
     turn: asCaller(turn),
     changeTurn: asCaller(changeTurn),
@@ -281,17 +281,17 @@ function listenerOf(member, redelivery) {
   };
 }
 
-async function nextUnread(client, member, { session, holder, timeout, except = [] } = {}) {
+async function nextUnread(client, member, { session, holder, timeout, except = [] } = {}, timing) {
   requireSessionId(session);
-  return client.unread.next({ session, holder }, timeout === undefined ? Infinity : client.clock.now() + timeout, except.map(String));
+  return client.unread.next({ session, holder, heldElsewhereFrom: heldElsewhereFrom(timing) }, timeout === undefined ? Infinity : client.clock.now() + timeout, except.map(String));
 }
 
-async function unreadCount(client, member, session, holder) {
-  return client.unread.count({ session: requireSessionId(session), holder });
+async function unreadCount(client, member, { session, holder }, timing) {
+  return client.unread.count({ session: requireSessionId(session), holder, heldElsewhereFrom: heldElsewhereFrom(timing) });
 }
 
-async function commitWake(client, member, { session, ids, at, follows, holder }) {
-  return client.wakes.change((record, noLongerUnread) => withWake(record, { session, ids, at, follows, holder }, noLongerUnread));
+async function commitWake(client, member, { session, ids, at, follows, holder }, timing) {
+  return client.wakes.change((record, noLongerUnread) => withWake(record, { session, ids, at, follows, holder, heldElsewhereFrom: heldElsewhereFrom(timing) }, noLongerUnread));
 }
 
 async function releaseHandOver(client, member, { session, ids, holder }) {
@@ -314,6 +314,6 @@ async function startRun(client, member, session, { holder, keptForItsHolder, new
   await client.wakes.change((record, noLongerUnread) => withRunStarted(record, { session, holder, keptForItsHolder, newestOfItsProcess }, noLongerUnread));
 }
 
-async function runSuperseded(client, member, session, holder) {
-  return isRunSuperseded((await client.wakes.read()).record, requireSessionId(session), holder);
+async function newestConversation(client, member, holder) {
+  return newestUnder((await client.wakes.read()).record, holder);
 }

@@ -1,0 +1,71 @@
+import { test } from './support/values/watchdog.mjs';
+import assert from 'node:assert/strict';
+import { A_TURN_MS, agyProcess, LONGER_THAN_A_LEASE_MS, SETTLED_MS } from './support/values/agy-process.mjs';
+
+/**
+ * What a user, a sender and agy itself do to a process of agy's conversations, by name. `first` is the conversation
+ * opened first and `last` the one opened last, of those still there.
+ */
+const STEPS = {
+  '/new': (agy, { next }) => agy.opens(next),
+  '/new, aborted before its answer': (agy, { next }) => { agy.opens(next); agy.passes(100); agy.aborts(next); },
+  '/new, whose claim the board does not take': (agy, { next }) => agy.opens(next, { claims: false }),
+  '/btw, dismissed': (agy, { next }) => { agy.opens(next, { firesStart: false }); agy.passes(A_TURN_MS); agy.goes(next); },
+  '/btw, dismissed as it answers': (agy, { next }) => { agy.opens(next, { firesStart: false }); agy.passes(2_000); agy.goes(next); },
+  'a prompt in the first': (agy, { first }) => agy.prompts(first),
+  'a post': (agy) => agy.posts(),
+  'a post, whose turn is aborted': (agy, { last }) => { agy.posts(); agy.passes(2_500); agy.aborts(last); },
+  'a post, and the last is deleted before it reads it': (agy, { first, last }) => { agy.posts(); agy.passes(1_200); if (first !== last) agy.goes(last); },
+  'a turn longer than a lease in the last, and two posts in it': (agy, { last }) => { agy.prompts(last, { modelMs: LONGER_THAN_A_LEASE_MS }); agy.passes(500); agy.posts(); agy.passes(LONGER_THAN_A_LEASE_MS - 1_000); agy.posts(); },
+  'a post, then another as it is read': (agy) => { agy.posts(); agy.passes(2_500); agy.posts(); },
+  'a post, then a prompt in the first as it is read': (agy, { first }) => { agy.posts(); agy.passes(1_200); agy.prompts(first); },
+  'the last is deleted': (agy, { first, last }) => { if (first !== last) agy.goes(last); },
+  'a background command of the first ends': (agy, { first }) => agy.taskEnds(first),
+  'agy is killed, and the first taken up': (agy, { first }) => agy.restartsWith(first),
+};
+
+function done(steps) {
+  const agy = agyProcess();
+  agy.opens('A');
+  agy.passes(A_TURN_MS);
+  steps.forEach((step, index) => {
+    const open = agy.open();
+    STEPS[step](agy, { first: open[0], last: open.at(-1), next: 'BCDEFG'[index] });
+    agy.passes(A_TURN_MS);
+  });
+  return agy;
+}
+
+/** Every sequence of `length` steps, each once. */
+const sequences = (length) => (length === 0 ? [[]] : sequences(length - 1).flatMap((before) => Object.keys(STEPS).map((step) => [...before, step])));
+
+/** What a sequence of steps leaves wrong, said in words; none where all holds. */
+function wrongAfter(steps) {
+  const agy = done(steps);
+  agy.passes(SETTLED_MS);
+  const served = agy.withReceivers();
+  const wrong = [];
+  const begunByAReceiver = agy.turns.filter(({ by }) => !['prompt', 'message', 'task'].includes(by));
+  if (begunByAReceiver.length > 0) wrong.push(`turns begun by the end of a receiver that handed nothing over: ${JSON.stringify(begunByAReceiver)}`);
+  const twice = agy.handed.filter(({ whileHeldBy }) => whileHeldBy.length > 0);
+  const past = agy.handed.filter(({ pastTheNewest }) => pastTheNewest !== undefined);
+  if (past.length > 0) wrong.push(`handed to another than the newest: ${JSON.stringify(past)}`);
+  if (twice.length > 0) wrong.push(`handed twice: ${JSON.stringify(twice)}`);
+  if (served.length === 0) {
+    // A conversation whose turn was aborted as it was woken has no receiver until it is prompted again, as with one alone.
+    return steps.includes('a post, whose turn is aborted') ? wrong : [...wrong, `no receiver runs, with ${agy.open()} open`];
+  }
+  if (agy.lost().length > 0) wrong.push(`never read, and held by no conversation: ${agy.lost()}`);
+  const { state, of } = agy.member();
+  if (state !== 'listening' || !served.includes(of)) wrong.push(`the member is ${state} for ${of}, with receivers in ${served}`);
+  const id = agy.posts();
+  agy.passes(A_TURN_MS);
+  const to = agy.handed.filter((each) => each.id === id).map((each) => each.to);
+  if (to.length !== 1 || to[0] !== of || !agy.isRead(id)) wrong.push(`a post was handed to ${JSON.stringify(to)}, the member's state being of ${of}`);
+  return wrong;
+}
+
+test('A25 whatever is opened, prompted, posted, aborted, dismissed and deleted in agy, and whether it is killed, in any order of three, its member is reachable while a conversation has a receiver, one conversation is handed each message, the state is of the one that serves, and none is given a turn by another', () => {
+  const wrong = [0, 1, 2, 3].flatMap(sequences).flatMap((steps) => wrongAfter(steps).map((each) => `${steps.join('; ')} -> ${each}`));
+  assert.deepEqual([wrong.length, wrong.slice(0, 5)], [0, []]);
+});

@@ -1,17 +1,17 @@
 import { BoardRefusal } from '../refusal.mjs';
 import { needsItsOwnReceiver } from '../receiver/own-receiver.mjs';
+import { isAnotherConversation } from '../receiver/place.mjs';
 
 /** The triggers `reachDecision` accepts. */
 export const REACH_TRIGGERS = Object.freeze(['session-start', 'first-model-call', 'turn-end']);
 
 /**
- * Whether a conversation becomes the newest of its agy process at the given trigger, which is the one the process's
- * user is in, and whose receiver serves the member (`runSuperseded`).
+ * Whether a conversation becomes the newest of its agy process at the given trigger: the one last prompted, whose
+ * receiver serves the member first (`placeOf`).
  *
- * A conversation starts because its user typed its first prompt, as after `/new`, `/fork` and `/clear`, and one its user
- * has gone back to is prompted. The end of a background command begins a turn too, in a conversation its user may have
- * left: the receiver of a conversation another has superseded ends, so that turn claims nothing, or the two would take
- * the receiver from each other for as long as the process lives.
+ * A conversation starts because its user typed its first prompt, as after `/new` and `/clear`, and one its user has gone
+ * back to is prompted. The end of a background command begins a turn too, in a conversation its user may have left, so
+ * that turn claims nothing.
  *
  * @param {{ trigger: 'session-start' | 'first-model-call' | 'turn-end', begunByAPrompt: boolean }} input
  *   `begunByAPrompt` says whether the turn about to ask its model was begun by a prompt (`begunByAPrompt`)
@@ -24,10 +24,10 @@ export function becomesNewest({ trigger, begunByAPrompt }) {
 /**
  * Whether an agy hook tells the agent to start its receiver at the given trigger.
  *
- * Never where another conversation of its process has superseded this one, since a receiver it started would be retired
- * at once or retire the newer one's. Otherwise only where this conversation needs a receiver of its own
- * (`needsItsOwnReceiver`), as a fork, clear or `/new` starts a new conversation in the same agy process while leaving the
- * old one's receiver attached.
+ * Only where this conversation needs a receiver of its own (`needsItsOwnReceiver`), as a fork, clear or `/new` starts a
+ * new conversation in the same agy process while the old one's receiver runs on. Not where another conversation holds the
+ * member's record and this one's receiver runs, since it stands by and serves in its turn (`placeOf`): a second one would
+ * end the first, whose end begins a turn.
  *
  * And only where `last`, the last telling the trigger is weighed against, was made for another run (`runKey`), armed
  * receiver or prompt count: a new run started, a receiver was armed since, or the conversation was prompted since, by a
@@ -46,16 +46,17 @@ export function becomesNewest({ trigger, begunByAPrompt }) {
  *   receiver, how often the conversation was prompted (`timesPrompted`), and optional run key, as they stand
  * @param {{ armed: string | null, prompts: number, runKey?: string } | undefined} input.last the
  *   same, as they stood when the conversation last told the agent at this end of a turn, undefined where it never did
- * @param {boolean} [input.superseded] whether another conversation is the newest of the process (`runSuperseded`)
+ * @param {boolean} [input.receiverRuns] whether the receiver this conversation's agent started in this process still runs
+ *   (`receiverRuns`)
  * @returns {'start' | 'nothing'}
  * @throws {BoardRefusal} `bad-invocation` for an unknown `trigger`
  */
-export function reachDecision({ presence, here, trigger, now, last, superseded = false }) {
+export function reachDecision({ presence, here, trigger, now, last, receiverRuns = false }) {
   if (!REACH_TRIGGERS.includes(trigger)) {
     throw new BoardRefusal('bad-invocation', `unknown reach trigger ${JSON.stringify(trigger)}; the triggers are ${REACH_TRIGGERS.join(', ')}`);
   }
-  if (superseded) return 'nothing';
   if (!needsItsOwnReceiver(presence, { session: here.conversation, harness: here.harness })) return 'nothing';
+  if (receiverRuns && isAnotherConversation(presence, { session: here.conversation, harness: here.harness })) return 'nothing';
   if (last === undefined) return 'start';
   if (now.runKey !== undefined && now.runKey !== last.runKey) return 'start';
   return now.armed !== last.armed || now.prompts > last.prompts ? 'start' : 'nothing';

@@ -8,8 +8,8 @@ import { readWakeRecord } from './wake-records.mjs';
 
 /**
  * Waits for the oldest post to the member that its head lists unread, that was not handed
- * to `run`, a session's current run as the harness process `holder` holds it (`{ session, holder }`),
- * and is not in `except`. The head is read before the wake record,
+ * to `run`, a session's current run as the harness process `holder` holds it (`{ session, holder, heldElsewhereFrom }`),
+ * nor to another conversation of that process (`handedTo`), and is not in `except`. The head is read before the wake record,
  * so a message that left the unread and was dropped from the wake record between the two can be given
  * here; the receiver's look at its facts once its wake is committed is what keeps it out of the wake.
  * One the board holds and cannot read is given as its stand-in, in its turn. Refused
@@ -48,10 +48,10 @@ export async function postOrStandIn(views, id) {
  * The ids of the unread posts to the member, as of the views' mark, oldest first, that the run was not
  * handed and `except` does not name.
  *
- * @param {{ session: import('../session-id.mjs').SessionId, holder?: object }} run the session's run, as the harness process `holder` holds it
+ * @param {{ session: import('../session-id.mjs').SessionId, holder?: object, heldElsewhereFrom?: number }} run the session's run, as the harness process `holder` holds it
  */
-async function waitingFor(views, own, { session, holder }, except) {
+async function waitingFor(views, own, { session, holder, heldElsewhereFrom }, except) {
   const { unread } = await views.head(own.member);
-  const handed = handedTo((await readWakeRecord(own)).record, session, holder);
+  const handed = handedTo((await readWakeRecord(own)).record, session, holder, heldElsewhereFrom);
   return unread.filter((id) => !handed.has(id) && !except.has(id));
 }
