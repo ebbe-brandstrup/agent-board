@@ -145,3 +145,14 @@ its forwarder each quarter of the lease. A case about a stopped or started forwa
   the forwarder's check repairs it. Publishing all views again costs 73 to 120 ms a commit, as before.
 - **Two guards restored:** the outbox's rewrite of a swept temporary has its case again, and a real connection reset under a post, which the
   deleted submission file had held alone, has a real-system case in `nats-connection.integration.mjs`.
+
+## 2026-12-28: review of the limits and the stops
+
+Three findings, all sent back:
+
+- **A short limit never starts a forwarder** on a local board, as the command ends before it has launched one. A message queued with no
+  forwarder then never arrives, however often its recipient polls with `--timeout 0`. This came with "every command ends once it has answered".
+- **A receiver's last 5 s run while nothing is asked of the server,** so a slow hand-over or a slow healthy server leaves its end unrecorded.
+- **A listen answers "none"** on a NATS server that fell silent after its first look.
+
+What they share: a bound meant for one wait was laid over the work beside it, or an answer said more than the last look showed.
