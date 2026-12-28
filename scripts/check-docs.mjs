@@ -23,23 +23,25 @@ import { DEFAULT_LEASES } from '../src/timing.mjs';
 
 const PACKAGE = fileURLToPath(new URL('..', import.meta.url));
 const ROOT = path.resolve(process.argv[2] ?? PACKAGE);
-const COMMAND_DOCUMENT = 'README.md';
+const COMMAND_DOCUMENT = 'docs/cli-reference.md';
+const HARNESS_DOCUMENT = 'docs/harnesses.md';
 const HARNESS_CONTRACT = 'HARNESSES.md';
-const SKIPPED_FOLDERS = new Set(['.git', 'node_modules', 'dist']);
+const SKIPPED_FOLDERS = new Set(['.git', '.lavish', 'node_modules', 'dist']);
 const TEST_FILE = /\.(?:test|integration|flow)\.mjs$/;
 const CLAUDE_RECEIVER = { limit: CLAUDE_HOOK_TIMEOUT_LIMIT_S, receiverArguments: (args) => argumentsFor(RECEIVE.form, args) };
 
 const helps = Object.fromEntries(COMMANDS.map((name) => [name, helpOf(name)]));
 const markdown = markdownFiles(ROOT).map((file) => ({ path: path.relative(ROOT, file).split(path.sep).join('/'), text: readFileSync(file, 'utf8') }));
 const commandDocument = markdown.find(({ path: file }) => file === COMMAND_DOCUMENT)?.text ?? '';
+const harnessDocument = markdown.find(({ path: file }) => file === HARNESS_DOCUMENT)?.text ?? '';
 const harnessContract = markdown.find(({ path: file }) => file === HARNESS_CONTRACT);
 
 const testTitles = testFiles(path.join(PACKAGE, 'test')).flatMap((file) => testTitlesIn(readFileSync(file, 'utf8')));
 
 const findings = [
   ...commandFormFindings(documentedCommandForms(commandDocument, COMMANDS), helpCommandForms(Object.values(helps))),
-  ...agyRecipeFindings(commandDocument, agyLaunchRecipe(EXAMPLE_RECIPE_INPUT)).map((finding) => `${COMMAND_DOCUMENT}: ${finding}`),
-  ...frameWordingFindings(commandDocument, frameWording()).map((finding) => `${COMMAND_DOCUMENT}: ${finding}`),
+  ...agyRecipeFindings(harnessDocument, agyLaunchRecipe(EXAMPLE_RECIPE_INPUT)).map((finding) => `${HARNESS_DOCUMENT}: ${finding}`),
+  ...frameWordingFindings(harnessDocument, frameWording()).map((finding) => `${HARNESS_DOCUMENT}: ${finding}`),
   ...markdown.flatMap(({ path: file, text }) => [...invocationFindings(text, helps), ...supervisedForwarderFindings(text, { forwarderLease: DEFAULT_LEASES.forwarder }), ...jsonBlockFindings(text, (table) => grantsFrom(table).faults.map(({ why }) => why)), ...claudeHookFindings(text, CLAUDE_RECEIVER)].map((finding) => `${file}: ${finding}`)),
   ...brokenLinks(markdown, (file) => existsSync(path.join(ROOT, file))),
   ...capabilityFindings(HARNESS_ROWS, CAPABILITIES, testTitles).map((finding) => `HARNESS_ROWS: ${finding}`),
