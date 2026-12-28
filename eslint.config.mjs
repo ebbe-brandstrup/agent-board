@@ -94,6 +94,13 @@ const STARTED_PROCESSES = {
 /** Cases are declared through the watchdog, which ends every case and hook at its limit however the file is run. */
 const CASES = { name: 'node:test', message: 'Declare cases and hooks through `test/support/values/watchdog.mjs`, which gives each one the case limit.' };
 
+/** A NATS server is reached through one fixture, whose only bound is the watchdog. */
+const NATS_CONNECTIONS = {
+  name: '@nats-io/transport-node',
+  importNames: ['connect', 'default'],
+  message: 'Connect through `test/support/places/nats/administrator.mjs`: the library gives a connection and each request a limit of its own, which fails a case for a server that was only slow.',
+};
+
 /**
  * The test module whose work is the time, so the rules on the time do not reach it: the watchdog,
  * which holds the bound on every wait.
@@ -287,7 +294,7 @@ export default [
   {
     files: ['test/**/*.mjs'],
     ignores: ['test/**/*.test.mjs', 'test/**/*.integration.mjs', 'test/**/*.flow.mjs', ...TIME_BY_DESIGN, ...ON_A_CLOCK_OF_THE_CASE, 'test/support/places/run-board.mjs', 'test/support/places/local/forwarder-liveness.mjs', ...STOPS_A_COMMAND],
-    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
+    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES, NATS_CONNECTIONS), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
   {
     files: ['test/support/values/**/*.mjs'],
@@ -304,11 +311,11 @@ export default [
   },
   {
     files: ['test/**/*.integration.mjs'],
-    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS)),
+    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES, NATS_CONNECTIONS), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS)),
   },
   {
     files: ['test/**/*.flow.mjs'],
-    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS), RUNS_THE_SHIPPED_COMMANDS),
+    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES, NATS_CONNECTIONS), refusingSyntax(...MACHINE_CLOCK_IN_UNIT_TESTS), RUNS_THE_SHIPPED_COMMANDS),
   },
   {
     /*
@@ -325,14 +332,18 @@ export default [
      * made; it reads no clock.
      */
     files: STOPS_A_COMMAND,
-    rules: testRules(IN_TESTS_BUT_MODULE, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
+    rules: testRules(IN_TESTS_BUT_MODULE, importing(CASES, STARTED_PROCESSES, NATS_CONNECTIONS), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
   {
     files: ['test/support/places/local/forwarder-liveness.mjs'],
-    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES)),
+    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES, NATS_CONNECTIONS)),
   },
   {
     files: ['test/support/places/run-board.mjs'],
     rules: testRules(IN_TESTS, importing(CASES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
+  },
+  {
+    files: ['test/support/places/nats/administrator.mjs'],
+    rules: testRules(IN_TESTS, importing(CASES, STARTED_PROCESSES), refusingSyntax(...CLOCK_METHODS_IN_TESTS)),
   },
 ];
