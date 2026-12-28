@@ -73,8 +73,8 @@ describe('a failure of the connection to the NATS board', () => {
   }
 
   test('the system account cannot be reached either, so its work is refused no-board', async () => {
-    const refusal = await refusalOf(asSystem({ server: SERVER }, 'a credential', async () => assert.fail('it was reached'), timingOf(undefined, systemClock), async () => { throw socketError('ECONNREFUSED'); }));
-    assert.deepEqual([refusal.code, refusal.message.includes(SERVER)], ['no-board', true]);
+    const refusal = await refusalOf(asSystem({ server: SERVER }, 'a credential', async () => assert.fail('it was reached'), timingOf(undefined, systemClock), { transport: async () => { throw socketError('ECONNREFUSED'); } }));
+    assert.deepEqual([refusal.code, refusal.message.includes(SERVER), refusal.message.includes('ECONNREFUSED')], ['no-board', true, true], refusal.message);
   });
 
   for (const [what, error] of [
