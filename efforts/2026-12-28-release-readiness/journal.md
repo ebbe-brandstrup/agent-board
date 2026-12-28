@@ -1,0 +1,46 @@
+# release-readiness: journal
+
+Goal: get the board ready for its next release with three things its owner chose: an agy session stays in reach however
+many messages reach it without a pause; the board's answers carry a version; `board post --help` says what form `--id` takes.
+
+## 2026-12-28: what makes an agy session stop listening
+
+**Reproduced on agy 1.6.4,** with the scripted model, from a scratch copy of the repository whose hooks logged each event.
+Messages were posted one after another, each as the one before was read.
+
+- One turn never ended. Each message reached it inside the turn, as one more model call (`invocationNum` above 0), and each
+  turn's end sent the agent back to start the next receiver. At `executionNum` 10 agy ended the turn whatever the hook said.
+- The count starts again with the next turn. The first time, a message's receiver had already ended, so agy began a new
+  turn at once with `executionNum` 0, and the session went on. The second time none had, and the session stayed `deaf`.
+- An agent that does all it is asked, answering and starting the receiver together, spends one send-back a message too.
+
+**Why the model call that shows a message asks for nothing.** `PreInvocation` asks only at a turn's first call. Lifting that
+alone changed nothing: the hook judges by whether the member is present, and a member in a turn is present, receiver or not.
+
+## 2026-12-28: the candidate, measured
+
+Ask at every model call, judged by whether a receiver is attached; and at a turn's end ask nothing where agy has yet to show
+its agent the end of a receiver, since agy shows it in a turn it begins for it, whose first call asks.
+
+- Messages without a pause, the agent answering and starting the receiver in one response: 19 read, no send-back. Starting it
+  after its answer: 15 read, none. With a model that takes 1.5 s: 8 and 6 read, none. Each shown once.
+- An agent that starts a receiver only when a turn's end asks, ignoring what it is told beside a message: 11 read, a
+  send-back for each. No asking helps an agent that does not do what it is asked.
+- **A turn that failed is different.** With a message's receiver ended during a call that failed, holding back at the turn's end
+  left the session `deaf` and the message unread. agy keeps a notice back after a failed turn (`TECH_DEBT.md`, "agy drops a
+  message handed over while it ends a failed turn"). With the turn's end asking as it does today, the message was read.
+  The event says which it is: `terminationReason` `ERROR`, and `error` not empty.
+
+The runs were made on a heavily loaded machine, load average 70 to 137, so their message counts say nothing of speed.
+
+**Seen beside it:** in these runs the harness fixture's sandbox refused the board's state folder (`EPERM: operation not
+permitted, mkdir '…/state'`), so a read the board does not answer at once cannot be kept there. It touches the tests alone.
+
+## 2026-12-28: choices
+
+- **Asking for the receiver: in the hook, not in the wake's text,** which `TODOS.md` suggested. The wake is printed by a
+  receiver that cannot see whether its conversation needs another, and a receiver that ends without a message prints no wake.
+  The text of a wake is also what the agent is told to take as a teammate's words. The hook sees the need and speaks as the board.
+- **Versions: a number in every answer is what the design recommends.** The owner chooses at approval.
+- **Found by reading:** `board keep` takes exactly `{ member, credential }`, so it would refuse what `board issue` prints once
+  that carries a version. The design has it take the version.
