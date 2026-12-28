@@ -67,3 +67,14 @@ came during a failed call was read.
 
 The owner approved the design, with a version number in every answer. Lost: a `board version` command, which a reader must ask again to
 notice an upgrade, and a version named by the caller, which adds an option to every subcommand.
+
+## 2026-12-28: the plan
+
+- **`board keep` changes in the task that adds the version,** not in one of its own: between the two, `board keep` would refuse what
+  `board issue` prints.
+- **The end of a failed turn is a trigger of its own,** and what the last receiver does is one of three values, so agy's rule is a table held as
+  data with no condition beside it.
+- **What `threads`, `thread`, `members`, `finish` and `reopen` print is composed in pure functions first.** Part of it is composed in the subcommands and,
+  the same twice, in the two boards' reads, where the held forms could only be reached through a port written for the test.
+- **Baselines seen:** `board post --help` names no ULID and carries no version, and `board keep` refuses a field `version`
+  (`an issued credential does not take version`).
