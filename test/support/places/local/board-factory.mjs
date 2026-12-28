@@ -116,7 +116,8 @@ export async function withNoForwarder(base, scratch) {
  * folders to remove them.
  *
  * `leases` sets the board's lengths of time (`leases` in the configuration), such as `{ forwarder: 300 }`;
- * absent, the board's defaults.
+ * absent, the board's defaults. `setLeases(leases)` gives the configuration others in their place, which each
+ * command and forwarder started from then on reads, and one that runs already does not.
  *
  * @returns {Promise<object>}
  * @throws {Error} run as root
@@ -126,7 +127,8 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
   const home = await mkdtemp(path.join(tmpdir(), 'board-local-'));
   const folder = path.join(home, 'board');
   const config = path.join(home, 'config.json');
-  await writeFile(config, JSON.stringify({ adapter: 'local', folder, wakeInterval, leases }));
+  const setLeases = (lengths) => writeFile(config, JSON.stringify({ adapter: 'local', folder, wakeInterval, leases: lengths }));
+  await setLeases(leases);
   const forwardersClosed = path.join(home, 'forwarders-closed');
   const env = noForwarderOver(envOver(process.env, { BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state') }), forwardersClosed);
   let forwarders = [];
@@ -153,6 +155,7 @@ export async function newLocalBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, leas
   const board = {
     folder,
     envOf: () => env,
+    setLeases,
     run,
     runText: (args, input) => runBoard(args, env, input),
     as: () => ({ run }),

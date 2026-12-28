@@ -125,7 +125,7 @@ async function becomesOfAPostMadeAt(madeAt) {
   return became;
 }
 
-test('A9 a post the grants tables came to allow just before it was made is recorded or left to the next pass, whenever in a pass that was, and never refused', async () => {
+test('a post the grants tables came to allow just before it was made is recorded or left to the next pass, whenever in a pass that was, and never refused', async () => {
   const became = [];
   for (let madeAt = 0; madeAt < Object.keys(PASS_ASKS).length; madeAt += 1) became.push(await becomesOfAPostMadeAt(madeAt));
   assert.deepEqual([...new Set(became)], ['recorded', 'left'], JSON.stringify(became));

@@ -18,7 +18,7 @@ test("a message's post and facts live at its address", () => {
   assert.equal(SUBJECTS.address(address), 'studio/agent-board/critic.01ARYZ6S41TSV4RRFFQ69G5FAV.run.critic');
 });
 
-test('a post subject reads back to its address, the longest member ids included', () => {
+test('A9 a post subject reads back to its address, the longest member ids included', () => {
   const read = SUBJECTS.parsePost(SUBJECTS.post(address));
   assert.deepEqual([read.to.toString(), read.id.toString(), read.from.toString()], [studio.toString(), id.toString(), critic.toString()]);
   const longest = longestMemberId();

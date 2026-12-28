@@ -213,7 +213,7 @@ test("a failure of the record's own ends the pass, as it is of the board and not
   await assert.rejects(onePass({ outboxes: { 'run/builder': { uid: UID, files: [postFile(id, critic)] } }, record: failingAbout(id, held), sayFault: () => {} }), (error) => error === held);
 });
 
-test('A9 a request is judged by the grants tables as they stand once it is taken: a post they came to allow since the pass began is recorded, and one they no longer allow is refused', async () => {
+test('a request is judged by the grants tables as they stand once it is taken: a post they came to allow since the pass began is recorded, and one they no longer allow is refused', async () => {
   const [post] = idsOf(1).map((id) => postFile(id, critic));
   const outboxes = { 'run/builder': { uid: UID, files: [post] } };
   const addressingNobody = grantsFrom({ members: { 'run/builder': {}, 'run/critic': {} } });

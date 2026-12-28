@@ -59,7 +59,8 @@ import { startNatsServer } from './server.mjs';
  *   `forwarderLines()` reads the lines the first forwarder printed.
  *
  * `leases` sets the board's lengths of time (`leases` in the configuration), such as `{ forwarder: 300 }`;
- * absent, the board's defaults. `account` is the board account the board is made in, such as an
+ * absent, the board's defaults. `setLeases(leases)` gives the configuration others in their place, which each
+ * command and forwarder started from then on reads, and one that runs already does not. `account` is the board account the board is made in, such as an
  * account on the file's server (`natsServerPerFile`); absent, the board has a server of its own.
  *
  * @returns {Promise<object>}
@@ -71,7 +72,8 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
   const grantsFolder = path.join(home, 'grants');
   await mkdir(grantsFolder);
   const configured = { adapter: 'nats', server: server.url, issuer: server.account, wakeInterval, leases };
-  await writeFile(config, JSON.stringify(configured));
+  const setLeases = (lengths) => writeFile(config, JSON.stringify({ ...configured, leases: lengths }));
+  await setLeases(leases);
   const ports = [];
   const presencePorts = new Map();
   const tables = new Map();
@@ -94,6 +96,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
     config,
     grantsFolder,
     envOf,
+    setLeases,
     openPort: (member, timing = systemTiming, keeper = keeperOf(member.toString())?.socket ?? '') => {
       const opened = openNatsBoard(configured, { BOARD_KEEPER: keeper }, timing);
       ports.push(opened);
