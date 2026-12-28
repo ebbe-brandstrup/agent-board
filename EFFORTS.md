@@ -6,6 +6,29 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### robust-gate — 2026-12-28
+
+**A failing full gate now means a fault.** The gate had failed on branches that touched nothing the failing tests cover, so
+six readers went through every integration and flow case for what could fail by timing, order, load or a shared resource.
+What they found came down to four causes: a real time limit that runs while the case still has to reach its step; one
+process's progress taken as proof of another's; a cleanup that a failure cuts short; and a fixture doing by hand, less
+well, what the board does. Each was removed and not given more time. A case brings its moment about by an event, a rule
+sits in a unit case on a clock the case steps, and one watchdog is the only bound on a wait.
+
+About as much was wrong with the board as with its tests, and that is mended too. A command ends once it has answered, and
+its time limit holds against a server that never answers. A member is refused by grants read after its request was found.
+Local views that go missing are put back whole, in one step. Of several conversations in one agy process, the one last
+prompted gets the messages, and another takes over once it has left. The last of these changed what a board stores, so a
+board of an earlier form has to be started anew.
+
+It learned that a flaky test is worth believing: most of these faults had been seen before as a test that failed once. It
+learned that a repair needs a reader as much as a feature does, as several of the first repairs were wrong in a way that
+only a reader who ran them found. And it learned that a test is not shown to be spare by reading. Six behaviours lost their
+only guard as cases were cleared away, each judged to be held elsewhere, and only breaking the code behind every deleted
+case showed it.
+
+design: absent · plan: absent · [journal](efforts/2026-12-28-robust-gate/journal.md)
+
 ### agy-double-handover — 2026-12-27
 
 **An agy session is shown each board message once, also where the message was already waiting as its receiver started.** The
