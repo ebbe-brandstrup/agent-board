@@ -6,7 +6,7 @@ import { Command } from '../contract.mjs';
 import { MEMBER_REFUSALS, REQUEST_REFUSALS } from '../subcommands.mjs';
 import { HARNESS_ROWS, eventNameOf, harnessRow, meaningOf, receiverReadsEvent, requireEventName, runsInBackground, sessionOf, runStartOf, stateDoorReadsEvent } from './harness-rows.mjs';
 import { readWhatWasShown } from './read-door.mjs';
-import { GIVEN_UP, STEP_WAIT_MS, byDeadline, stepDeadline } from './step-wait.mjs';
+import { GIVEN_UP, STEP_WAIT_MS, byDeadline, stepDeadline, timeLeftOf } from './step-wait.mjs';
 import { stepTells } from './step-told.mjs';
 import { detaches, harnessToWatch, hookAnswer } from './detached.mjs';
 import { receive } from './receiver.mjs';
@@ -51,7 +51,7 @@ export const RECEIVE = harnessDoor({
     "Hands the member's messages to its session as they come: the unread ones this run of the session was not handed yet, oldest first, no oftener than the board's wake interval.",
     `On ${harnessesWhere(({ handOver }) => handOver.by === 'exit')} it ends once it has handed some over, and its harness has the next receiver started; on ${harnessesWhere(({ handOver }) => handOver.by === 'command')} it goes on.`,
     `On ${harnessesWhere(({ earliestWake }) => earliestWake > 0)} it hands nothing over in its first second, as the harness would show its agent the message twice.`,
-    'It also ends when the session ends or a newer receiver replaces it, and, waking nobody, after --timeout milliseconds.',
+    'It also ends when the session ends or a newer receiver replaces it, and, waking nobody, --timeout milliseconds after the command started.',
     "It records no turn and marks nothing read that a session was shown: the harness's other doors do. As it serves, it asks the board again for each read the member keeps on this machine.",
     `On ${harnessesWhere(receiverReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ session }) => session.from === 'argument')} --session names the session; on ${harnessesWhere(({ session }) => session.from === 'environment')} the session comes from the environment; on ${harnessesWhere(({ eventName }) => eventName.from === 'argument')} --event names the event; on ${harnessesWhere(({ run }) => run.from === 'argument')} --session-start gives the reason a session started.`,
     `On ${harnessesWhere(({ hook }) => hook.waits)}, which waits for its hooks to end, the hook starts the receiver apart from itself, giving it --harness-process, and ends once that one listens.`,
@@ -62,6 +62,7 @@ export const RECEIVE = harnessDoor({
   ].join(' '),
   refuses: { 'no-harness-process': 'the hook would start a receiver apart from itself and cannot read the harness process to have it watch, so none was started' },
   run: async ({ member, harness, session: argument, sessionStart, event, timeout, harnessProcess: watching }, io) => {
+    const timeLeft = timeLeftOf(io.clock, timeout);
     const input = receiverReadsEvent(harness) ? await io.readStdin() : '';
     const session = sessionOf(harness, { input, argument, env: io.env });
     const runStart = runStartOf(harness, { input, sessionStart });
@@ -72,7 +73,7 @@ export const RECEIVE = harnessDoor({
     const effects = { ...given, serving: () => { served = true; return given.serving(); } };
     const asking = new Set();
     try {
-      return leftAskingIf(asking, await received(asking, { member, harness, session, runStart, atTurnEnd, timeout, effects }, io));
+      return leftAskingIf(asking, await received(asking, { member, harness, session, runStart, atTurnEnd, timeLeft, effects }, io));
     } catch (error) {
       await toldIfUnheard({ harness, session, error, effects, served });
       if (asking.size === 0) throw error;
@@ -85,15 +86,15 @@ export const RECEIVE = harnessDoor({
  * Runs the receiver, as `RECEIVE` says, answering what it did; its asks are held in `asking` while they wait on the board, so the door knows
  * on every way it ends, a thrown error included, whether one is left waiting.
  */
-async function received(asking, { member, harness, session, runStart, atTurnEnd, timeout, effects }, io) {
+async function received(asking, { member, harness, session, runStart, atTurnEnd, timeLeft, effects }, io) {
   const kept = await io.keptReads(member);
   if (!runsInBackground(harness, io.env)) return new Answer(NOT_ARMED);
-  const { port, wakeInterval, timing } = await io.board({ timeout });
-  const outcome = await receive({ port, member, harness, session, runStart, atTurnEnd, timeout, interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
+  const { port, wakeInterval, timing } = await io.board({ timeout: timeLeft() });
+  const outcome = await receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeLeft(), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
   return answerFor(outcome);
 }
 
-/** A door's answer, saying it gave up where an ask it made still waits on the board, so its process ends once its output is written (`ended`). */
+/** A door's answer, saying it gave up where an ask it made still waits on the board, so its process ends without closing the board (`ended`). */
 function leftAskingIf(asking, result) {
   if (asking.size === 0) return result;
   const answer = result instanceof Answer ? result : new Answer(result);
@@ -117,7 +118,7 @@ async function toldIfUnheard({ harness, session, error, effects, served }) {
  * no read. Whatever the step left undone, a read and the turn's event, is told to its user in one
  * sentence (`stepTells`). A refusal of the board's, rather than of one message, is the door's
  * refusal, in its harness's shape (`inHarnessShape`), the reads it concerned kept all the same; and
- * where the step gave up on an ask at the deadline the process ends once its output is written (`ended`).
+ * where the step gave up on an ask at the deadline the process ends without closing the board (`ended`).
  */
 export const READ = harnessDoor({
   name: 'board-read',

@@ -13,8 +13,8 @@ import { ASKS, RECEIVER_WALK, receiverWalk } from './receiver-walk.mjs';
  * @param {SessionId} input.session the harness's session, whose run each wake hands messages to
  * @param {{ keptForItsHolder?: boolean } | undefined} [input.runStart] how this receiver starts its session's run, as `receiverWalk` takes it
  * @param {boolean} [input.atTurnEnd] whether it is started for its session's turn end, as `receiverWalk` takes it
- * @param {number} [input.timeout] milliseconds after which the receiver, once armed, ends, where that
- *   comes before its row's `longestWait`
+ * @param {number} [input.timeout] milliseconds from now after which the receiver ends, what its arming
+ *   takes among them, where that comes before its row's `longestWait`
  * @param {number} input.harnessEnd the board's harness-end lease: how long a receiver asked to stop
  *   watches its harness process before taking it as living
  * @param {number} input.presence the board's presence lease: the milliseconds each arming and renewal

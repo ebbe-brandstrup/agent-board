@@ -5717,6 +5717,10 @@ function shownText(message) {
 // src/receiver/step-wait.mjs
 var STEP_WAIT_MS = 5e3;
 var GIVEN_UP = "the board did not answer by the deadline";
+function timeLeftOf(clock, timeout2) {
+  const end = clock.now() + (timeout2 ?? Infinity);
+  return () => timeout2 === void 0 ? void 0 : Math.max(0, end - clock.now());
+}
 function stepDeadline(clock, timeout2) {
   return clock.now() + Math.min(timeout2 ?? Infinity, STEP_WAIT_MS);
 }
@@ -6383,13 +6387,14 @@ function* waiterEndedQuietly(waiter, harnessEnd) {
 // src/receiver/receiver-walk.mjs
 var WAIT_SLICE_MS = 500;
 var NOW2 = Object.freeze({ ask: ASKS2.time });
-var keptReadsUntil = (until) => ({ ask: ASKS2.keptReads, until });
+var keptReadsUntil = (renewalDue, { deadline: deadline2 }) => ({ ask: ASKS2.keptReads, until: Math.min(renewalDue, deadline2) });
 function* receiverWalk({ member, harness, session, runStart, atTurnEnd = false, timeout: timeout2 = Infinity, interval, presence, harnessEnd, receiver }) {
   requireSessionId(session);
   const startedAt = yield NOW2;
   const outcome2 = { handedOver: [], failed: [] };
   const endedFirst = endedInItsProcess(yield { ask: ASKS2.process });
   if (endedFirst !== void 0) return { ...outcome2, ended: endedFirst };
+  const end = endOf({ longestWait: harness.longestWait, startedAt, timeout: timeout2 });
   if (timeout2 <= 0) return { ...outcome2, ended: "timeout" };
   const harnessProcess = yield { ask: ASKS2.harnessProcess };
   if (runStart?.keptForItsHolder && harnessProcess === void 0) return { ...outcome2, ended: "harness-process-unknown" };
@@ -6398,10 +6403,10 @@ function* receiverWalk({ member, harness, session, runStart, atTurnEnd = false, 
   if (arming === void 0) return { ...outcome2, ended: "not-needed" };
   const { waiter, renewalDue } = arming;
   yield { ask: ASKS2.serving };
-  yield keptReadsUntil(renewalDue);
+  yield keptReadsUntil(renewalDue, end);
   let ended2;
   try {
-    ended2 = yield* served({ member, harness, session, runStart, harnessProcess, startedAt, timeout: timeout2, interval, receiver, waiter, renewalDue, outcome: outcome2 });
+    ended2 = yield* served({ member, harness, session, runStart, harnessProcess, startedAt, end, interval, receiver, waiter, renewalDue, outcome: outcome2 });
   } catch (error) {
     yield* waiterEndedQuietly(waiter, harnessEnd);
     throw error;
@@ -6409,10 +6414,10 @@ function* receiverWalk({ member, harness, session, runStart, atTurnEnd = false, 
   yield* waiterEnded(waiter, harnessEnd);
   return ended2;
 }
-function* served({ member, harness, session, runStart, harnessProcess, startedAt, timeout: timeout2, interval, receiver, waiter, renewalDue: firstRenewalDue, outcome: outcome2 }) {
+function* served({ member, harness, session, runStart, harnessProcess, startedAt, end, interval, receiver, waiter, renewalDue: firstRenewalDue, outcome: outcome2 }) {
   const holder = yield* startedRun(session, runStart, harnessProcess);
   const handOver = HAND_OVERS[harness.handOver.by];
-  const { deadline: deadline2, renews } = endOf({ longestWait: harness.longestWait, startedAt, now: yield NOW2, timeout: timeout2 });
+  const { deadline: deadline2, renews } = end;
   let lastWake2 = yield { ask: ASKS2.lastWake };
   let wakeFrom = Math.max(startedAt + harness.earliestWake, nextWakeFrom(lastWake2, interval, yield NOW2));
   let renewalDue = firstRenewalDue;
@@ -6423,7 +6428,7 @@ function* served({ member, harness, session, runStart, harnessProcess, startedAt
     if (now >= deadline2) return { ...outcome2, ...renews ? yield* handOver.atLongestWait({ harness, session, holder, lastWake: lastWake2 }) : { ended: "timeout" } };
     if (now >= renewalDue) {
       renewalDue = yield* leased(waiter, "renewed");
-      yield keptReadsUntil(renewalDue);
+      yield keptReadsUntil(renewalDue, end);
       now = yield NOW2;
     }
     const { sleep, look } = pauseBefore({ now, deadline: deadline2, renewalDue, wakeFrom });
@@ -6460,11 +6465,8 @@ function* afterRefusedCommit({ followed, at, interval }) {
   const wokenAt = lastWake2 === followed ? at : lastWake2;
   return { lastWake: lastWake2, wakeFrom: nextWakeFrom(wokenAt, interval, yield NOW2) };
 }
-function endOf({ longestWait, startedAt, now, timeout: timeout2 }) {
-  const renewsAt = startedAt + longestWait;
-  const endsAt = now + timeout2;
-  if (renewsAt <= endsAt) return { deadline: renewsAt, renews: true };
-  return { deadline: endsAt, renews: false };
+function endOf({ longestWait, startedAt, timeout: timeout2 }) {
+  return { deadline: startedAt + Math.min(longestWait, timeout2), renews: longestWait <= timeout2 };
 }
 function nextWakeFrom(lastWake2, interval, now) {
   return lastWake2 === void 0 ? -Infinity : Math.min(lastWake2, now) + interval;
@@ -6597,7 +6599,7 @@ var RECEIVE = harnessDoor({
     "Hands the member's messages to its session as they come: the unread ones this run of the session was not handed yet, oldest first, no oftener than the board's wake interval.",
     `On ${harnessesWhere(({ handOver }) => handOver.by === "exit")} it ends once it has handed some over, and its harness has the next receiver started; on ${harnessesWhere(({ handOver }) => handOver.by === "command")} it goes on.`,
     `On ${harnessesWhere(({ earliestWake }) => earliestWake > 0)} it hands nothing over in its first second, as the harness would show its agent the message twice.`,
-    "It also ends when the session ends or a newer receiver replaces it, and, waking nobody, after --timeout milliseconds.",
+    "It also ends when the session ends or a newer receiver replaces it, and, waking nobody, --timeout milliseconds after the command started.",
     "It records no turn and marks nothing read that a session was shown: the harness's other doors do. As it serves, it asks the board again for each read the member keeps on this machine.",
     `On ${harnessesWhere(receiverReadsEvent)} the event comes on standard input. On ${harnessesWhere(({ session }) => session.from === "argument")} --session names the session; on ${harnessesWhere(({ session }) => session.from === "environment")} the session comes from the environment; on ${harnessesWhere(({ eventName }) => eventName.from === "argument")} --event names the event; on ${harnessesWhere(({ run: run2 }) => run2.from === "argument")} --session-start gives the reason a session started.`,
     `On ${harnessesWhere(({ hook }) => hook.waits)}, which waits for its hooks to end, the hook starts the receiver apart from itself, giving it --harness-process, and ends once that one listens.`
@@ -6608,6 +6610,7 @@ var RECEIVE = harnessDoor({
   ].join(" "),
   refuses: { "no-harness-process": "the hook would start a receiver apart from itself and cannot read the harness process to have it watch, so none was started" },
   run: async ({ member, harness, session: argument, sessionStart, event, timeout: timeout2, harnessProcess: watching }, io2) => {
+    const timeLeft = timeLeftOf(io2.clock, timeout2);
     const input = receiverReadsEvent(harness) ? await io2.readStdin() : "";
     const session = sessionOf(harness, { input, argument, env: io2.env });
     const runStart = runStartOf(harness, { input, sessionStart });
@@ -6621,7 +6624,7 @@ var RECEIVE = harnessDoor({
     } };
     const asking = /* @__PURE__ */ new Set();
     try {
-      return leftAskingIf(asking, await received(asking, { member, harness, session, runStart, atTurnEnd, timeout: timeout2, effects }, io2));
+      return leftAskingIf(asking, await received(asking, { member, harness, session, runStart, atTurnEnd, timeLeft, effects }, io2));
     } catch (error) {
       await toldIfUnheard({ harness, session, error, effects, served: served2 });
       if (asking.size === 0) throw error;
@@ -6629,11 +6632,11 @@ var RECEIVE = harnessDoor({
     }
   }
 });
-async function received(asking, { member, harness, session, runStart, atTurnEnd, timeout: timeout2, effects }, io2) {
+async function received(asking, { member, harness, session, runStart, atTurnEnd, timeLeft, effects }, io2) {
   const kept = await io2.keptReads(member);
   if (!runsInBackground(harness, io2.env)) return new Answer(NOT_ARMED);
-  const { port, wakeInterval, timing } = await io2.board({ timeout: timeout2 });
-  const outcome2 = await receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeout2, interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
+  const { port, wakeInterval, timing } = await io2.board({ timeout: timeLeft() });
+  const outcome2 = await receive({ port, member, harness, session, runStart, atTurnEnd, timeout: timeLeft(), interval: wakeInterval, presence: timing.leases.presence, harnessEnd: timing.leases.harnessEnd, receiver: BoardId.fresh(timing.clock), kept, effects, asking });
   return answerFor(outcome2);
 }
 function leftAskingIf(asking, result) {

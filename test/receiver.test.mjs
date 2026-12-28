@@ -331,6 +331,16 @@ test("a receiver with nothing unread renews its waiter lease while it waits, for
   assert.ok(leases.length >= 3 * RENEWALS_PER_LEASE && gaps.every((gap) => gap === presence / RENEWALS_PER_LEASE), JSON.stringify(written));
 });
 
+test("a receiver's timeout counts from its start, so what its arming takes is taken from its wait, and one whose arming takes it all looks for nothing", async () => {
+  const armingFor = async (ms) => {
+    const asks = [];
+    const outcome = await walked({ harness: HARNESS_ROWS.codex, timeout: 2000 }, { record: ({ event }, seen) => { if (event.kind === 'waiter-armed') seen.time += ms; } }, asks);
+    return [outcome.ended, asks.at(-1).time, asks.some(({ ask }) => ask === ASKS.next)];
+  };
+  assert.deepEqual(await armingFor(1500), ['timeout', 2000, true]);
+  assert.deepEqual(await armingFor(2500), ['timeout', 2500, false]);
+});
+
 test('a receiver with nothing unread waits out its whole timeout, and no longer, before it ends', async () => {
   const asks = [];
   const outcome = await walked({ harness: HARNESS_ROWS.codex, timeout: 45_250 }, {}, asks);
@@ -369,6 +379,16 @@ test("a receiver asks for its member's kept reads once armed and after each rene
   assert.ok(renewals > 0);
   const askedUntilTheRenewal = { until: presence / RENEWALS_PER_LEASE };
   assert.deepEqual(writesAndAsks, ['waiter-armed', askedUntilTheRenewal, ...Array(renewals).fill(['renewed', askedUntilTheRenewal]).flat(), 'waiter-ended']);
+});
+
+test("a receiver's ask for its member's kept reads ends by the receiver's own end, where that comes before the lease's next renewal", async () => {
+  const untilOf = async (input) => {
+    const asks = [];
+    await walked(input, {}, asks);
+    return asks.filter(({ ask }) => ask === ASKS.keptReads).map(({ until }) => until);
+  };
+  assert.deepEqual(await untilOf({ harness: HARNESS_ROWS.codex, timeout: 3000 }), [3000]);
+  assert.deepEqual(await untilOf({ harness: { ...HARNESS_ROWS.claude, longestWait: 4000 } }), [4000]);
 });
 
 test('A17c a receiver whose run is kept for its harness process ends as superseded when a newer conversation starts under the same process, with no message arriving, and stays when not superseded', async () => {

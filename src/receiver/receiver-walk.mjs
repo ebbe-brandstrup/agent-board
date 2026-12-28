@@ -18,8 +18,8 @@ export const WAIT_SLICE_MS = 500;
 
 const NOW = Object.freeze({ ask: ASKS.time });
 
-/** Asks for the member's kept reads, asking no longer than `until`, when the waiter lease's next renewal is due. */
-const keptReadsUntil = (until) => ({ ask: ASKS.keptReads, until });
+/** Asks for the member's kept reads, asking no longer than the waiter lease's next renewal, nor than the receiver's own end. */
+const keptReadsUntil = (renewalDue, { deadline }) => ({ ask: ASKS.keptReads, until: Math.min(renewalDue, deadline) });
 
 /**
  * The rule of one receiver of a member's session, as the asks it makes of the board, its process
@@ -66,9 +66,10 @@ const keptReadsUntil = (until) => ({ ask: ASKS.keptReads, until });
  * the session's next receiver, so an idle session stays reachable however long it is idle. The interval does not hold a renewal
  * back, since the session would hear nothing after it. A renewal the board refuses, because another
  * receiver woke the session since this one's last known wake, ends the receiver as displaced by a
- * newer one, waking nothing. A row with no longest wait never renews. A `timeout`, counted from the
- * arming, before the row's longest wait ends the receiver quietly, waking nothing, so no setting wakes the session more often
- * than the interval allows.
+ * newer one, waking nothing. A row with no longest wait never renews. A `timeout`, counted as the longest
+ * wait is, before the row's longest wait ends the receiver quietly, waking nothing, so no setting wakes the session more often
+ * than the interval allows. What the arming takes, the opening of the board at its first use among it, is
+ * taken from both.
  *
  * The receiver does not arm where its session has already ended, it is asked to stop, it is
  * given no time left (a `timeout` of 0 or less), which ends it at its timeout, or its row keeps its
@@ -94,7 +95,7 @@ const keptReadsUntil = (until) => ({ ask: ASKS.keptReads, until });
  * **A receiver asks again for its member's kept reads** (`askedForKept`): once it is armed and after
  * each renewal of its waiter lease, so a read the board did not answer when the session's model was
  * shown it is asked for while the receiver serves. Each ask ends by the lease's next renewal, so
- * asking never costs the member its lease; a receiver that is ending does not ask, as the time a
+ * asking never costs the member its lease, and by the receiver's own end, so none keeps it past that; a receiver that is ending does not ask, as the time a
  * stopped receiver has is for recording its end, and the member's next read step asks.
  *
  * Each ask is of the walk's member, and is answered by the value passed back to `next`, as
@@ -137,7 +138,7 @@ const keptReadsUntil = (until) => ({ ask: ASKS.keptReads, until });
  *   as its row says (`runStartOf`); undefined where the session's run goes on
  * @param {boolean} [input.atTurnEnd] whether it is started for its session's turn end, so it arms only
  *   where the session needs a receiver of its own (`armingGrounds`)
- * @param {number} [input.timeout] milliseconds after which the receiver ends, where that comes before its row's `longestWait`
+ * @param {number} [input.timeout] milliseconds from the walk's first ask of the time after which the receiver ends, where that comes before its row's `longestWait`
  * @param {number} input.harnessEnd the board's harness-end lease, as `harnessEnded` watches for it
  * @param {number} input.presence the board's presence lease: the milliseconds each arming and renewal
  *   of the receiver's waiter lease keeps the member present
@@ -160,6 +161,7 @@ export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = 
   const outcome = { handedOver: [], failed: [] };
   const endedFirst = endedInItsProcess(yield { ask: ASKS.process });
   if (endedFirst !== undefined) return { ...outcome, ended: endedFirst };
+  const end = endOf({ longestWait: harness.longestWait, startedAt, timeout });
   if (timeout <= 0) return { ...outcome, ended: 'timeout' };
   const harnessProcess = yield { ask: ASKS.harnessProcess };
   if (runStart?.keptForItsHolder && harnessProcess === undefined) return { ...outcome, ended: 'harness-process-unknown' };
@@ -168,10 +170,10 @@ export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = 
   if (arming === undefined) return { ...outcome, ended: 'not-needed' };
   const { waiter, renewalDue } = arming;
   yield { ask: ASKS.serving };
-  yield keptReadsUntil(renewalDue);
+  yield keptReadsUntil(renewalDue, end);
   let ended;
   try {
-    ended = yield* served({ member, harness, session, runStart, harnessProcess, startedAt, timeout, interval, receiver, waiter, renewalDue, outcome });
+    ended = yield* served({ member, harness, session, runStart, harnessProcess, startedAt, end, interval, receiver, waiter, renewalDue, outcome });
   } catch (error) {
     yield* waiterEndedQuietly(waiter, harnessEnd);
     throw error;
@@ -181,10 +183,10 @@ export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = 
 }
 
 /** Serves the session as the member's armed receiver until the receiver must end; `receiverWalk` says how. */
-function* served({ member, harness, session, runStart, harnessProcess, startedAt, timeout, interval, receiver, waiter, renewalDue: firstRenewalDue, outcome }) {
+function* served({ member, harness, session, runStart, harnessProcess, startedAt, end, interval, receiver, waiter, renewalDue: firstRenewalDue, outcome }) {
   const holder = yield* startedRun(session, runStart, harnessProcess);
   const handOver = HAND_OVERS[harness.handOver.by];
-  const { deadline, renews } = endOf({ longestWait: harness.longestWait, startedAt, now: yield NOW, timeout });
+  const { deadline, renews } = end;
   let lastWake = yield { ask: ASKS.lastWake };
   let wakeFrom = Math.max(startedAt + harness.earliestWake, nextWakeFrom(lastWake, interval, yield NOW));
   let renewalDue = firstRenewalDue;
@@ -195,7 +197,7 @@ function* served({ member, harness, session, runStart, harnessProcess, startedAt
     if (now >= deadline) return { ...outcome, ...(renews ? yield* handOver.atLongestWait({ harness, session, holder, lastWake }) : { ended: 'timeout' }) };
     if (now >= renewalDue) {
       renewalDue = yield* leased(waiter, 'renewed');
-      yield keptReadsUntil(renewalDue);
+      yield keptReadsUntil(renewalDue, end);
       now = yield NOW;
     }
     const { sleep, look } = pauseBefore({ now, deadline, renewalDue, wakeFrom });
@@ -249,14 +251,11 @@ function* afterRefusedCommit({ followed, at, interval }) {
 }
 
 /**
- * When the receiver stops waiting, and whether it renews then: at its row's longest wait from
- * `startedAt` it renews, as its row does; at a `timeout` from `now` before that it ends quietly.
+ * When the receiver stops waiting, and whether it renews then, both counted from `startedAt`: at its
+ * row's longest wait it renews, as its row does; at a `timeout` before that it ends quietly.
  */
-function endOf({ longestWait, startedAt, now, timeout }) {
-  const renewsAt = startedAt + longestWait;
-  const endsAt = now + timeout;
-  if (renewsAt <= endsAt) return { deadline: renewsAt, renews: true };
-  return { deadline: endsAt, renews: false };
+function endOf({ longestWait, startedAt, timeout }) {
+  return { deadline: startedAt + Math.min(longestWait, timeout), renews: longestWait <= timeout };
 }
 
 /**

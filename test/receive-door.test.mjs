@@ -149,6 +149,15 @@ test('a receiver asked to stop, or whose session has ended, before it arms ends 
   }
 });
 
+test("a receiver's --timeout counts from the command's start, so what comes before it reaches the board is taken from it, for the board and for the receiver alike", async () => {
+  const { io, records } = ioWhoseReadsFail([], { prompt: '' });
+  const clock = virtualClock();
+  const limits = [];
+  const slow = { ...io, clock, keptReads: async (member) => { clock.advance(400); return io.keptReads(member); }, board: async (limit) => { limits.push(limit); return io.board(limit); } };
+  const { value } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude', '--timeout', '1000'], slow);
+  assert.deepEqual([value.ended, limits, records.at(-1).kind, records.at(-1).at], ['timeout', [{ timeout: 600 }], 'waiter-ended', 600]);
+});
+
 test("a receiver records its arming with a waiter lease of the board's presence lease before it looks, and its waiter ended as it ends", async () => {
   const { io, records } = ioWhoseReadsFail([messageSaying('waiting')], { prompt: '' });
   const { exitCode } = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
@@ -359,7 +368,7 @@ test("a codex hook passes on what its receiver showed, and its exit status and s
   assert.deepEqual([exitCode, stdout, stderr], [0, shown, 'why\n']);
 });
 
-test('a receiver that leaves the ask of a kept read waiting on the board says it gave up, so its process ends once it has handed over', async () => {
+test('a receiver that leaves the ask of a kept read waiting on the board says it gave up, so its process does not close the board, which would wait for that ask', async () => {
   const waiting = messageSaying('waiting');
   const { io } = ioWhoseReadsFail([waiting], { prompt: 'no frame here', kept: ['01JF0000000000000000000KPT'], markRead: () => new Promise(() => {}) });
   const outcome = await runSingleCommand('board-receive', RECEIVE, ['--as', 'run/critic', '--harness', 'claude'], io);
