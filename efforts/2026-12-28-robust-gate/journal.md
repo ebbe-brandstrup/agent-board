@@ -223,3 +223,16 @@ The reviewer broke the source behind each case that this branch had deleted or n
 only guard, each a wiring whose rule a unit case holds: that a forwarder reads the grants anew before it calls a message undeliverable, that a
 local read keeps to its command's deadline while a forwarder starts, that `provision` refuses text that is no credential, and that a long text
 is read whole from standard input. They are being restored. The other behaviours went red, but for a few breaks that proved nothing.
+
+## 2026-12-28: agy's conversations, second round
+
+- **Built as ruled and merged.** The stored form is `8-prompted`. Whether a conversation has left is one rule that the place and the messages
+  both read, in place of four cases on two clocks.
+- **The waits now:** about 2 s after a dismissed `/btw` or a deletion, where it was 30 s and 10 minutes for its message; 30 to 40 s after Escape in a
+  turn that a message began, where it was 10.5 minutes.
+- **Added by the builder:** as the serving conversation leaves, a receiver first gives way to each conversation prompted after its own. Without
+  it the wrong one served first after 5 of 6 dismissals on real agy; with it the right one served 12 times of 12.
+- **Standing by costs less:** 0.15 CPU-seconds a minute for 0.8, and 3 requests a second on NATS for 12.
+- **For the captain to accept,** in KNOWN_LIMITATIONS: after Escape the message goes to another conversation and the first may still show it at its
+  next prompt; and each open conversation keeps a receiver process of 80 to 110 MB.
+- Trial run of the full gate on `db1b0c5`: passed in 498 s, load average 14 to 34 on 16 cores.
