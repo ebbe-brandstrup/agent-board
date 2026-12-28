@@ -45,3 +45,8 @@ understood, and so is every other case that depends on timing or on the order in
 
 `--id` takes a ULID in capitals, and the help says only `--id <msg>`. A program that posts under an id of its own, to
 make a repeat the same post, cannot learn the form from the command.
+
+## The board's answers carry no version
+
+A program that reads the answers cannot tell whether it understands their form, so it can only compare field names and
+refuse what it does not know. The next release carries the version.
