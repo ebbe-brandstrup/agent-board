@@ -17,7 +17,7 @@ import { listsGiven } from './member-lists.mjs';
 import { publishedKeys } from './published-keys.mjs';
 import { retirementsGiven } from './retirements.mjs';
 import { BUCKETS, REQUEST_NAME_HEADER, REQUESTS } from './layout.mjs';
-import { lettingGoBy } from './letting-go.mjs';
+import { patienceOf } from './letting-go.mjs';
 import { forwarderPermissions, postFiltersUnder } from './permissions.mjs';
 import { isOfTheBoard } from './failures.mjs';
 import { append, recordFor } from './record.mjs';
@@ -66,7 +66,7 @@ const MOST_RETURNED = 20;
  * serves, nothing the board holds ends it or holds up another member's request: what it cannot read is
  * said (`sayingOnce`), and refuses at most the request whose decision needs it. It removes its record
  * when it stops, making a connection for that where it has none, so the next forwarder serves at once; where
- * the server does not answer in time (`lettingGoBy`), the record lapses by itself.
+ * the server does not answer in time (`patienceOf`), the record lapses by itself.
  *
  * @param {{ server: string, issuer: string, ca?: string }} config
  * @param {{ grants: string, input: string, watch?: number, emit: (value: unknown) => void,
@@ -83,7 +83,8 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
   const { clock } = timing;
   const { credential } = await mintUser({ account: config.issuer, signingSeed: input.trim(), name: 'forwarder', permissions: forwarderPermissions() });
   const holder = randomBytes(8).toString('hex');
-  const connection = reconnecting(() => connectWith(config, credential, { ...timing, signal }), config.server, { signal });
+  const patience = patienceOf({ ...timing, signal });
+  const connection = reconnecting(() => patience.asking(() => connectWith(config, credential, { ...timing, signal }, { patience })), config.server, { signal });
   const issued = issuedMembers();
   const settled = settledRetirements();
   const awaited = awaitedMessages(settled);
@@ -91,7 +92,7 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
   const retirements = publishedKeys(BUCKETS.retired);
   const mostReturned = watch === undefined ? Infinity : MOST_RETURNED;
   const sayFault = sayingOnce(emit);
-  const record = heldRecordOf(connection, holder, { ...timing, signal });
+  const record = heldRecordOf(connection, holder, timing, patience);
   const isAnotherRunning = () => connection.whileOpen((client) => hasForwarder(client, clock.now()));
   return runForwarding({
     where: config.server,
@@ -116,10 +117,10 @@ export async function runNatsForwarder(config, { grants, input, watch, emit, sig
  *
  * @param {ReturnType<typeof reconnecting>} connection
  * @param {string} holder the key of the record
- * @param {import('../timing.mjs').Timing} timing the clock, the lease and the run's stop, which bounds `letGo()`
+ * @param {import('../timing.mjs').Timing} timing the clock and the lease
+ * @param {import('./letting-go.mjs').Patience} patience the run's, which bounds `letGo()`
  */
-export function heldRecordOf(connection, holder, timing) {
-  const within = lettingGoBy(timing);
+export function heldRecordOf(connection, holder, timing, patience) {
   let mayBeHeld = false;
   return {
     put: () => connection.whileOpen(async (client) => {
@@ -129,7 +130,7 @@ export function heldRecordOf(connection, holder, timing) {
     }),
     letGo: async () => {
       if (!mayBeHeld) return;
-      await within(connection.lettingGo(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder))).catch(() => {});
+      await patience.within(connection.lettingGo(async (client) => (await client.bucket(BUCKETS.forwarders)).delete(holder))).catch(() => {});
     },
   };
 }

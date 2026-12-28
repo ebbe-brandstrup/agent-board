@@ -30,7 +30,7 @@ import { stopOfTheRun } from './failures.mjs';
  * begun after it, so other work the run still does as it ends is done where a connection is open, and fails
  * with that reason where none is. `lettingGo(work)` is for what the run holds on the board: it does `work` as
  * `whileOpen` does, but over the connection being made, or one made for it, after the stop too, and
- * its caller bounds it (`lettingGoBy`). The client library offers no way to end a connect under way, so it is left to
+ * its caller bounds it (`patienceOf`). The client library offers no way to end a connect under way, so it is left to
  * end by its own limit, holding the process unless that exits (`ended` in `process-io.mjs`), and what it makes is closed.
  *
  * @param {() => Promise<{ isClosed: () => boolean, close: () => Promise<void>, whileOpen: (work: Promise<unknown>) => Promise<unknown> }>} connect
@@ -67,7 +67,7 @@ export function reconnecting(connect, where, { signal, untilReached = { deadline
   const firstReached = async (deadline) => {
     if (untilReached.signal?.aborted) throw stopOfTheRun(untilReached.signal.reason);
     const client = isOver(deadline) ? undefined : await untilSettledOrDeadline(unlessStopped(connected, untilReached.signal), deadline, untilReached.clock);
-    if (client === undefined) throw new BoardRefusal('no-board', `the NATS board at ${where} cannot be reached: it had not answered by the command's time limit`);
+    if (client === undefined) throw new BoardRefusal('no-board', `the NATS board at ${where} cannot be reached: the command's time limit came before it was`);
     return client;
   };
   const open = async ({ reachedBy = untilReached.deadline } = {}) => {

@@ -11,7 +11,7 @@ export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
  *   configured board, opened at the first call; a command with a time limit gives it as `timeout`, in
  *   milliseconds, at that call, and the board ends every wait it makes for the command by then; one that asks the
  *   board through its port until it is stopped gives its `signal`, which ends a wait on a NATS server, and one that records its end there
- *   once it is stopped gives it as `finishingStop`, past which, or past its time limit, it has one request wait there (`Timing`)
+ *   once it is stopped gives it as `finishingStop`, past which, or past its time limit, it waits there until the server has been silent for one request wait (`Timing`)
  * @property {(limit?: { timeout?: number }) => Promise<object>} port the configured board's port, as `board` opens it
  * @property {() => Promise<string>} readStdin all of standard input
  * @property {(path: string) => Promise<string>} readFile the text of the file at `path`, as UTF-8
@@ -26,7 +26,7 @@ export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 /**
  * @typedef {{ exitCode: number, value: unknown, stderr?: string, stdout?: string, gaveUp?: true }} Outcome the exit status, the one
  *   JSON value to print, and any text for standard error or, in place of the value, for standard output alone; and
- *   whether the run gave up on the board while it had not answered, so its process ends without closing it (`ended`)
+ *   whether the run gave up on the board while it had not answered, so its process ends without waiting for it (`ended`)
  */
 
 /**

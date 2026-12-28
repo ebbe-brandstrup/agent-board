@@ -1,10 +1,11 @@
 import { eventually, settles, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
+import { TimeoutError } from '@nats-io/nats-core';
 import { clientOver } from '../src/nats/board-client.mjs';
 import { openNatsBoard } from '../src/nats/adapter.mjs';
 import { heldRecordOf } from '../src/nats/forwarding.mjs';
-import { lettingGoBy } from '../src/nats/letting-go.mjs';
+import { patienceOf } from '../src/nats/letting-go.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { REQUEST_WAIT_MS, timingOf } from '../src/timing.mjs';
 import { otherWorkFirst, steppedClock } from './support/values/clock.mjs';
@@ -96,11 +97,11 @@ test('a stopped connection to a server that answers nothing more closes one requ
 function recordHeld({ putting = async () => {}, removing = async () => {} } = {}) {
   const clock = steppedClock();
   const run = new AbortController();
+  const patience = patienceOf(timingOf(undefined, clock, { signal: run.signal }));
   const asked = [];
-  const bucket = { put: (key) => { asked.push(`put ${key}`); return putting(); }, delete: (key) => { asked.push(`delete ${key}`); return removing(); } };
+  const bucket = { put: (key) => { asked.push(`put ${key}`); return patience.asking(putting); }, delete: (key) => { asked.push(`delete ${key}`); return patience.asking(removing); } };
   const on = (work) => work({ bucket: async () => bucket });
-  const timing = timingOf(undefined, clock, { signal: run.signal });
-  const record = heldRecordOf({ whileOpen: on, lettingGo: on }, 'holder', timing);
+  const record = heldRecordOf({ whileOpen: on, lettingGo: on }, 'holder', timingOf(undefined, clock), patience);
   return { record, asked, clock, stop: () => run.abort() };
 }
 
@@ -114,53 +115,119 @@ test("a forwarder's record that was put, or whose putting was cut off, is let go
   assert.deepEqual(unasked.asked, []);
 });
 
-test('letting a stopped forwarder\'s record go is given up one request wait after the stop, where the server answers nothing', async (t) => {
+test('letting a stopped forwarder\'s record go is given up once the server has left it unanswered for one request wait, however long after the stop it is asked', async (t) => {
   const { record, clock, stop } = recordHeld({ removing: never });
   await record.put();
   stop();
-  const letting = record.letGo();
-  await eventually(t.signal, clock.sleeping, (sleeping) => sleeping > 0, 'the letting go is bounded');
-  clock.advance(REQUEST_WAIT_MS);
-  await settles(t.signal, letting, 'the letting go is given up');
-});
-
-test('a connection that has closed leaves nothing registered on the stop of its run', async () => {
-  const run = new AbortController();
-  const closing = new AbortController();
-  lettingGoBy(timingOf(undefined, steppedClock(), { signal: run.signal }), closing.signal);
-  assert.equal(getEventListeners(run.signal, 'abort').length, 1);
-  closing.abort();
-  assert.equal(getEventListeners(run.signal, 'abort').length, 0);
-});
-
-test('one request wait from the stop is shared by all a run lets go of, and work of a run not stopped has none', async () => {
-  const clock = steppedClock();
-  const run = new AbortController();
-  const within = lettingGoBy(timingOf(undefined, clock, { signal: run.signal }));
-  assert.equal(await within(Promise.resolve('done')), 'done');
-  run.abort();
-  clock.advance(REQUEST_WAIT_MS);
-  const late = within(never());
-  clock.advance(0);
-  assert.equal(await late, undefined);
-  assert.equal(await lettingGoBy(timingOf(undefined, clock))(Promise.resolve('done')), 'done');
-});
-
-test('work under way as its run is stopped has one request wait from the stop, and nothing stays registered on the stop once it settled', async (t) => {
-  const clock = steppedClock();
-  const run = new AbortController();
-  const within = lettingGoBy(timingOf(undefined, clock, { signal: run.signal }));
-  await within(Promise.resolve('done'));
-  assert.equal(getEventListeners(run.signal, 'abort').length, 1);
-  let isOver = false;
-  const letting = within(never()).then(() => { isOver = true; });
   clock.advance(60_000);
-  run.abort();
+  let isOver = false;
+  const letting = record.letGo().then(() => { isOver = true; });
+  await eventually(t.signal, clock.sleeping, (sleeping) => sleeping > 0, 'the letting go is bounded');
   clock.advance(REQUEST_WAIT_MS - 1);
   await otherWorkFirst();
   assert.equal(isOver, false);
   clock.advance(1);
-  await settles(t.signal, letting, 'the work is given up');
+  await settles(t.signal, letting, 'the letting go is given up');
+});
+
+/** A stopped run's patience, and what asks a server that leaves an ask unanswered for `ms`, or answers it after `ms`. */
+function stoppedRun() {
+  const clock = steppedClock();
+  const run = new AbortController();
+  const patience = patienceOf(timingOf(undefined, clock, { signal: run.signal }));
+  run.abort();
+  const unansweredFor = (ms) => patience.asking(async () => { await clock.sleep(ms); throw new TimeoutError(); });
+  const answeredAfter = (ms) => patience.asking(async () => { await clock.sleep(ms); return 'answered'; });
+  /** Moves the clock on by `ms`, and lets what then runs run. */
+  const passes = async (ms) => { clock.advance(ms); await otherWorkFirst(); };
+  return { clock, patience, unansweredFor, answeredAfter, passes };
+}
+
+/** What `work` given a run's patience came to so far: `under way`, `given up` or what it settled as. */
+function outcomeOf({ within }, work) {
+  const outcome = { is: 'under way' };
+  within(work).then((value) => { outcome.is = value ?? 'given up'; }, (error) => { outcome.is = error; });
+  return outcome;
+}
+
+test('time in which a stopped run asks the server nothing is no silence of the server\'s, and what it then leaves unanswered is', async () => {
+  const { clock, patience, passes } = stoppedRun();
+  const outcome = outcomeOf(patience, clock.sleep(60_000).then(() => patience.asking(never)));
+  await passes(60_000);
+  assert.equal(outcome.is, 'under way');
+  await passes(REQUEST_WAIT_MS - 1);
+  assert.equal(outcome.is, 'under way');
+  await passes(1);
+  assert.equal(outcome.is, 'given up');
+});
+
+test('a server that answers each request of a stopped run in time is waited for however many it is asked, and one silent after an answer for one request wait from it', async () => {
+  const { patience, answeredAfter, passes } = stoppedRun();
+  const outcome = outcomeOf(patience, (async () => {
+    for (let asks = 0; asks < 3; asks += 1) await answeredAfter(REQUEST_WAIT_MS - 1);
+    return patience.asking(never);
+  })());
+  for (let asks = 0; asks < 3; asks += 1) await passes(REQUEST_WAIT_MS - 1);
+  await passes(REQUEST_WAIT_MS - 1);
+  assert.equal(outcome.is, 'under way');
+  await passes(1);
+  assert.equal(outcome.is, 'given up');
+});
+
+test('requests a server leaves unanswered one after another share one request wait, and work that asks it again later has none', async () => {
+  const { clock, patience, unansweredFor, passes } = stoppedRun();
+  const outcome = outcomeOf(patience, unansweredFor(3000).catch(() => clock.sleep(1000)).then(() => patience.asking(never)));
+  await passes(3000);
+  await passes(1000);
+  await passes(REQUEST_WAIT_MS - 3000 - 1);
+  assert.equal(outcome.is, 'under way');
+  await passes(1);
+  assert.equal(outcome.is, 'given up');
+  const later = outcomeOf(patience, patience.asking(never));
+  await otherWorkFirst();
+  assert.equal(later.is, 'given up');
+});
+
+test('a request a server left unanswered starts anew its time once another is answered, and a server heard again is waited for again', async () => {
+  const { patience, answeredAfter, passes } = stoppedRun();
+  const outcome = outcomeOf(patience, patience.asking(never));
+  answeredAfter(3000);
+  await passes(3000);
+  await passes(REQUEST_WAIT_MS - 1);
+  assert.equal(outcome.is, 'under way');
+  await passes(1);
+  assert.equal(outcome.is, 'given up');
+  const heardAgain = outcomeOf(patience, patience.asking(async () => 'answered'));
+  await otherWorkFirst();
+  const later = outcomeOf(patience, patience.asking(never));
+  await passes(REQUEST_WAIT_MS - 1);
+  assert.deepEqual([heardAgain.is, later.is], ['given up', 'under way']);
+});
+
+test('a request under way as its run is stopped is waited for one request wait from the stop, and a run that has not ended has no bound', async () => {
+  const clock = steppedClock();
+  const run = new AbortController();
+  const patience = patienceOf(timingOf(undefined, clock, { signal: run.signal }));
+  const outcome = outcomeOf(patience, patience.asking(never));
+  clock.advance(60_000);
+  await otherWorkFirst();
+  assert.equal(clock.sleeping(), 0);
+  run.abort();
+  clock.advance(REQUEST_WAIT_MS - 1);
+  await otherWorkFirst();
+  assert.equal(outcome.is, 'under way');
+  clock.advance(1);
+  await otherWorkFirst();
+  assert.equal(outcome.is, 'given up');
+});
+
+test('the connections a run makes leave nothing of their own registered on its stop', async () => {
+  const run = new AbortController();
+  const timing = timingOf(undefined, steppedClock(), { signal: run.signal });
+  const patience = patienceOf(timing);
+  const registered = getEventListeners(run.signal, 'abort').length;
+  for (let made = 0; made < 3; made += 1) await clientOver(connectionToUnreadBucket({ entries: [] }), { server: 'nats://stub', inboxPrefix: '_INBOX' }, timing, patience);
+  assert.equal(getEventListeners(run.signal, 'abort').length, registered);
 });
 
 const critic = MemberId.parse('run/critic');
@@ -168,31 +235,44 @@ const LIMIT_MS = 60_000;
 
 /**
  * The port of a command that records its end, its limit `LIMIT_MS` off, over a connection that was reached and
- * answers nothing more. `lose()` closes the connection, and one made after it is never answered.
+ * answers each request after `answersAfter` milliseconds, or none where that is undefined. `lose()` closes the
+ * connection, and one made after it is never answered.
  */
-function reachedThenSilent() {
+function reachedAnswering(answersAfter) {
   const clock = steppedClock();
   const command = new AbortController();
+  const wire = connectionToUnreadBucket({ entries: [] });
   let isLost = false;
   let connects = 0;
-  const made = { member: critic, clock, isClosed: () => isLost, close: never, whileOpen: (work) => { work.catch(() => {}); return never(); } };
+  let requests = 0;
+  const request = async (subject, data) => {
+    requests += 1;
+    await (answersAfter === undefined ? never() : clock.sleep(answersAfter));
+    return wire.request(subject, data);
+  };
+  const nc = { ...wire, request, isClosed: () => isLost, close: () => (answersAfter === undefined ? never() : wire.close()) };
+  const connect = async (config, keeper, timing, patience) => {
+    connects += 1;
+    if (connects > 1) return never();
+    return { ...(await clientOver(nc, { server: 'nats://stub', inboxPrefix: '_INBOX' }, timing, patience)), member: critic };
+  };
   const timing = timingOf(undefined, clock, { deadline: clock.now() + LIMIT_MS, finishingStop: command.signal });
-  const opened = openNatsBoard({ server: 'nats://stub' }, {}, timing, { connect: async () => { connects += 1; return connects === 1 ? made : never(); } });
-  return { ...opened, clock, stop: () => command.abort(), lose: () => { isLost = true; }, connects: () => connects };
+  const opened = openNatsBoard({ server: 'nats://stub' }, {}, timing, { connect });
+  return { ...opened, clock, stop: () => command.abort(), lose: () => { isLost = true; }, requests: () => requests };
 }
 
-const isUnanswered = (error) => error.code === 'no-board' && /past its stop or its time limit/.test(error.message);
+const isUnanswered = (error) => error?.code === 'no-board' && /past its stop or its time limit/.test(error.message);
 
-/** What a command that was reached waits on: a silent server, and a connection it lost being made again. */
+/** What ends a command that records its end, and what it waits on then: a silent server, and a connection it lost being made again. */
+const ENDS = { stop: ({ stop }) => stop(), limit: ({ clock }) => clock.advance(LIMIT_MS) };
 const WAITS_ON = { 'a server gone silent': () => {}, 'a lost connection being made again': ({ lose }) => lose() };
 for (const [what, before] of Object.entries(WAITS_ON)) {
-  for (const [end, endedBy] of Object.entries({ stop: ({ stop }) => stop(), limit: ({ clock }) => clock.advance(LIMIT_MS) })) {
+  for (const [end, endedBy] of Object.entries(ENDS)) {
     test(`past its ${end} a command that records its end has one request wait in all for ${what}, its closing included`, async (t) => {
-      const reached = reachedThenSilent();
+      const reached = reachedAnswering(undefined);
       const { port, clock, close } = reached;
-      const first = port.nextUnread(critic, { session: 's' }).catch((error) => error);
-      await eventually(t.signal, reached.connects, (connects) => connects === 1, 'the board is reached');
-      await otherWorkFirst();
+      const first = port.memberState(critic).catch((error) => error);
+      await eventually(t.signal, reached.requests, (requests) => requests === 1, 'the board is reached');
       before(reached);
       let refusal;
       const recording = port.memberState(critic).catch((error) => { refusal = error; });
@@ -205,11 +285,40 @@ for (const [what, before] of Object.entries(WAITS_ON)) {
       await settles(t.signal, recording, 'the recording is given up');
       assert.ok(isUnanswered(refusal), String(refusal));
       assert.ok(isUnanswered(await settles(t.signal, first, 'the look is given up')));
-      const later = port.memberState(critic).catch((error) => error);
-      const closing = close().catch((error) => error);
-      clock.advance(0);
-      assert.ok(isUnanswered(await settles(t.signal, later, 'work begun after it is given no more')));
-      await settles(t.signal, closing, 'the closing is given no more');
+      assert.ok(isUnanswered(await settles(t.signal, port.memberState(critic).catch((error) => error), 'work begun after it is given no more')));
+      await settles(t.signal, close().catch((error) => error), 'the closing is given no more');
     });
   }
 }
+
+for (const [end, endedBy] of Object.entries(ENDS)) {
+  test(`past its ${end} a command that records its end does so on a server that answers slowly, however long it was busy with work of its own before it asked`, async (t) => {
+    const reached = reachedAnswering(REQUEST_WAIT_MS - 1);
+    const { port, clock, close } = reached;
+    const recorded = async () => {
+      const recording = port.memberState(critic);
+      let isOver = false;
+      recording.finally(() => { isOver = true; }).catch(() => {});
+      for (let answers = 0; !isOver; answers += 1) {
+        assert.ok(answers < 10, 'the server is asked again without end');
+        await eventually(t.signal, () => clock.sleeping() > 0 || isOver, (isWaiting) => isWaiting, 'the server is asked');
+        clock.advance(REQUEST_WAIT_MS - 1);
+        await otherWorkFirst();
+      }
+      return recording;
+    };
+    const before = await recorded();
+    endedBy(reached);
+    clock.advance(60_000);
+    assert.deepEqual(await recorded(), before);
+    assert.deepEqual(await recorded(), before);
+    await settles(t.signal, close(), 'the connection closes');
+  });
+}
+
+test('a command that gave up on the board lets go of it without waiting for the server', async (t) => {
+  const { port, close, requests } = reachedAnswering(undefined);
+  port.memberState(critic).catch(() => {});
+  await eventually(t.signal, requests, (count) => count === 1, 'the board is reached');
+  await settles(t.signal, close({ gaveUp: true }), 'letting go of it waits for nothing');
+});

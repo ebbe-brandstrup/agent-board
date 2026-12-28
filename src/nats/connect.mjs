@@ -21,16 +21,17 @@ const PINGS_PER_LEASE = 3;
  * @param {string | undefined} keeper the keeper's socket, from `BOARD_KEEPER`
  * @param {import('../timing.mjs').Timing} timing the clock the client waits on, the connection lease,
  *   and how long a request waits for its answer before it is asked again
+ * @param {import('./letting-go.mjs').Patience} [patience] as `clientOver` takes it
  * @returns {Promise<object>} the client, as `openClient` makes it, with `member` and `permissions`
  *   its credential names
  * @throws {BoardRefusal} `no-credential` with no keeper; `no-board` where the server cannot be reached
  */
-export async function connectBoard(config, keeper, timing) {
+export async function connectBoard(config, keeper, timing, patience) {
   if (keeper === undefined || keeper === '') throw new BoardRefusal('no-credential', 'the NATS board takes a member\'s credential from its keeper; start one with `board keep` and name its socket in BOARD_KEEPER');
   const claims = claimsOf((await askKeeper(keeper)).jwt);
   const member = MemberId.parse(claims.name);
   const authenticator = async (nonce) => askKeeper(keeper, { nonce });
-  const client = await openClient(config, { authenticator, inboxPrefix: SUBJECTS.inboxPrefix(member), views: () => SUBJECTS.views(member) }, timing, transportFor(config.server));
+  const client = await openClient(config, { authenticator, inboxPrefix: SUBJECTS.inboxPrefix(member), views: () => SUBJECTS.views(member) }, timing, { patience });
   return Object.freeze({ ...client, member, permissions: { pub: claims.nats.pub ?? { allow: [] } } });
 }
 
@@ -45,13 +46,14 @@ export async function connectBoard(config, keeper, timing) {
  * @param {import('../timing.mjs').Timing} timing the clock the client waits on, the connection lease,
  *   how long a request waits for its answer before it is asked again, and the signal that stops the
  *   run the connection is for, where it has one
- * @param {(options: object) => Promise<object>} [transport] what makes the connection, as `transportFor` gives it unless the caller makes more of it
+ * @param {{ patience?: import('./letting-go.mjs').Patience, transport?: (options: object) => Promise<object> }} [how] the run's patience, as
+ *   `clientOver` takes it, and what makes the connection, as `transportFor` gives it unless the caller makes more of it
  * @returns {Promise<object>} the client, as `openClient` makes it
  * @throws {BoardRefusal} `no-board` where the server cannot be reached; `not-granted` where it refuses the credential;
  *   `bad-credential` for text that is not a credentials file's
  */
-export async function connectWith(config, credential, timing, transport = transportFor(config.server)) {
-  return openClient(config, { authenticator: authenticatorOf(credential), inboxPrefix: '_INBOX' }, timing, transport);
+export async function connectWith(config, credential, timing, how) {
+  return openClient(config, { authenticator: authenticatorOf(credential), inboxPrefix: '_INBOX' }, timing, how);
 }
 
 /**
@@ -72,9 +74,9 @@ export function authenticatorOf(credential) {
 }
 
 /** A connection to the server under the identity its `authenticator` answers for, and the client over it (`clientOver`). */
-async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, timing, transport) {
+async function openClient({ server, ca }, { authenticator, inboxPrefix, views }, timing, { patience, transport = transportFor(server) } = {}) {
   const nc = await connecting(server, () => transport({ servers: server, authenticator, inboxPrefix, ...connectionLimits(timing.leases.connection), reconnect: false, ...tlsFor(server, ca) }));
-  return clientOver(nc, { server, inboxPrefix, views }, timing);
+  return clientOver(nc, { server, inboxPrefix, views }, timing, patience);
 }
 
 /**

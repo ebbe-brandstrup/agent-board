@@ -55,7 +55,7 @@ const REFUSAL = { code: 'bad-config', what: "the board's leases" };
  *   ends each wait on a NATS server; or, for a command that goes on after its stop to record its end on
  *   the board, `finishingStop`: a wait to reach a NATS server the first time ends with it, as the command has
  *   nothing there to end yet, and once it was reached every wait on that server, past the stop or the deadline,
- *   whichever comes first, is given one `requestWait` in all
+ *   whichever comes first, goes on until the server has been silent for one `requestWait` (`patienceOf`)
  */
 
 /**

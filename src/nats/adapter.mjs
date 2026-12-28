@@ -9,7 +9,7 @@ import { requireSessionId } from '../session-id.mjs';
 import { unlessStopped } from './asking-again.mjs';
 import { connectBoard } from './connect.mjs';
 import { stopOfTheRun } from './failures.mjs';
-import { finishingBy } from './letting-go.mjs';
+import { finishingBy, patienceOf } from './letting-go.mjs';
 import { reconnecting } from './reconnecting.mjs';
 import { grantedToPost, readRecords } from './history.mjs';
 import { inbox } from './inbox.mjs';
@@ -78,16 +78,19 @@ const LOOK_PACE_MS = 500;
  * @param {Record<string, string | undefined>} env the environment, for `BOARD_KEEPER`
  * @param {import('../timing.mjs').Timing} timing the clock the port reads, and the stop of the command, where
  *   it gives one, which ends every operation of the port's but a submission with its reason, wherever that waits, and
- *   refuses one begun after it so; `close` then lets go of what they held on the server (`lettingGoBy`). Its
+ *   refuses one begun after it so; `close` then lets go of what they held on the server (`patienceOf`). Its
  *   deadline and its `finishingStop` end the wait for the first connection (`reconnecting`), and for a command that
  *   gives a `finishingStop` they bound every operation once the board was reached, and `close` (`finishingBy`)
  * @param {{ harnessLives?: (recorded: object | undefined) => Promise<'alive' | 'gone' | 'unknown'>, connect?: typeof connectBoard }} [reaches]
  *   how a recorded harness process is checked, on this host by default; and how the server is connected to
- * @returns {{ port: import('../adapter.mjs').BoardPort, close: () => Promise<void> }}
+ * @returns {{ port: import('../adapter.mjs').BoardPort, close: (how?: { gaveUp?: boolean }) => Promise<void> }} `close` waits for
+ *   nothing where the command gave up on the board before it answered, as a connect under way may never be answered
  */
 export function openNatsBoard(config, env, timing, { harnessLives = harnessLivesHere, connect = connectBoard } = {}) {
-  const connection = reconnecting(() => connect(config, env.BOARD_KEEPER, timing).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.finishingStop, deadline: timing.deadline, clock: timing.clock } });
-  const finishing = timing.finishingStop === undefined ? (work) => work : finishingBy({ ...timing, signal: timing.finishingStop }, config.server);
+  const recordsItsEnd = timing.finishingStop !== undefined;
+  const patience = patienceOf({ ...timing, signal: timing.signal ?? timing.finishingStop, deadline: recordsItsEnd ? timing.deadline : Infinity });
+  const connection = reconnecting(() => patience.asking(() => connect(config, env.BOARD_KEEPER, timing, patience)).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.finishingStop, deadline: timing.deadline, clock: timing.clock } });
+  const finishing = recordsItsEnd ? finishingBy(patience, config.server, timing.requestWait) : (work) => work;
   /** An operation that settles as a whole once the connection closes. `reachedBy(...args)` is how long it waits for the first connection, where that is not until the command's deadline. */
   const as = (operation, reachedBy = () => undefined) => async (...args) => {
     if (timing.signal?.aborted) throw stopOfTheRun(timing.signal.reason);
@@ -137,7 +140,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     records: asCaller((client, _reader, { after } = {}) => readRecords(client, after)),
     mayPost: asCaller((client) => grantedToPost(client)),
   });
-  return { port, close: () => finishing(connection.close()) };
+  return { port, close: async ({ gaveUp = false } = {}) => { if (!gaveUp) await finishing(connection.close()); } };
 }
 
 /** A connection's client, with the member's unread messages, wake record and turn record kept over it. */

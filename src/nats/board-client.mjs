@@ -5,7 +5,7 @@ import { askedAgain, reasking } from './asking-again.mjs';
 import { clockWhileOpen, closingOf, whileOpenOn } from './failures.mjs';
 import { bucketOptions, MARKER_TTL, STREAM } from './layout.mjs';
 import { publishedAndFlushed, pullOne, stateConsumer } from './listener-consumer.mjs';
-import { lettingGoBy } from './letting-go.mjs';
+import { askingWith, patienceOf } from './letting-go.mjs';
 import { firstFrom, lastMessages, lastOf, lastOn, pageFrom } from './stored-messages.mjs';
 import { following, listing } from './stream-views.mjs';
 import { atomicBatch, isWrittenOnce, isWrongLastSequence } from './stream-writes.mjs';
@@ -25,22 +25,23 @@ import { atomicBatch, isWrittenOnce, isWrongLastSequence } from './stream-writes
  * connection and as the run is stopped.
  *
  * A view holds one of a member's few names on the server, so the views of a stopped run are let go of before
- * `close()` closes the connection, for as long as `lettingGoBy` gives them.
+ * `close()` closes the connection, for as long as the run's `patience` lasts, which every request asked counts in.
  *
- * @param {object} nc one whose every request settles (`settlingEveryRequest`)
+ * @param {object} connection one whose every request settles (`settlingEveryRequest`)
  * @param {{ server: string, inboxPrefix: string, views?: () => string[] }} where
  * @param {{ clock: import('../system-clock.mjs').Clock, requestWait: number, leases: { connection: number }, signal?: AbortSignal }} timing
  *   the clock the client waits on; how long a request waits for its answer before it is asked again,
  *   and for how long it is; and the signal that stops the run the client is for, where it has one
+ * @param {import('./letting-go.mjs').Patience} [patience] the run's, where other connections or other work of the run share it
  */
-export async function clientOver(nc, { server, inboxPrefix, views = () => [`view_${nuid.next()}`] }, timing) {
+export async function clientOver(connection, { server, inboxPrefix, views = () => [`view_${nuid.next()}`] }, timing, patience = patienceOf({ ...timing, deadline: Infinity })) {
   const { clock: given, requestWait, leases, signal } = timing;
+  const nc = askingWith(patience, connection);
   const closing = closingOf(nc, server);
   const whileOpen = whileOpenOn(nc, closing, server);
   const clock = clockWhileOpen(closing, given, signal);
   /** The clock a request's own time is measured on, which a stop does not end, so one asked as the run ends still ends in time. */
   const requestClock = clockWhileOpen(closing, given);
-  const lettingGo = lettingGoBy(timing, closing);
   const viewsHeld = new Set();
   /** Notes a view as held until what this returns is called. */
   const hold = () => {
@@ -104,7 +105,7 @@ export async function clientOver(nc, { server, inboxPrefix, views = () => [`view
     removeKey: async (name, key) => (await bucket(name)).purge(key, { ttl: MARKER_TTL }),
     isClosed: () => nc.isClosed(),
     close: async () => {
-      if (signal?.aborted) await lettingGo(Promise.all(viewsHeld));
+      if (signal?.aborted) await patience.within(Promise.all(viewsHeld));
       await nc.close();
     },
   };

@@ -96,8 +96,8 @@ const keptReadsUntil = (renewalDue, { deadline }) => ({ ask: ASKS.keptReads, unt
  * harness process ended. A receiver retired by a newer arming changes nothing of the record, as the
  * record's rules decide. A receiver that ends by a thrown error records its end the same way where
  * the board can still be reached, and throws its error: a write that fails too does not replace it. On a NATS board
- * a receiver past its stop or its `timeout` has one request wait in all for what it still asks (`finishingBy`), so
- * where the server does not answer in that time its end is not recorded, and its waiter lapses with its lease, as a killed
+ * a receiver past its stop or its `timeout` goes on until the server has left what it asks unanswered for one
+ * request wait (`finishingBy`), and then its end is not recorded, and its waiter lapses with its lease, as a killed
  * receiver's does. Until then the member still reads as attached, so a receiver started at a turn's end is not needed.
  *
  * **A receiver asks again for its member's kept reads** (`askedForKept`): once it is armed and after

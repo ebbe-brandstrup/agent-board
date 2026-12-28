@@ -37,7 +37,7 @@ const refusalOf = (attempt) => attempt.then(
 );
 
 /** Connecting through a transport that fails with `error`. */
-const connectingFailedBy = (error) => connectWith({ server: SERVER }, 'a credential', timingOf(undefined, systemClock), async () => { throw error; });
+const connectingFailedBy = (error) => connectWith({ server: SERVER }, 'a credential', timingOf(undefined, systemClock), { transport: async () => { throw error; } });
 
 /** The client over a connection to a server, as the board makes it. */
 const clientOn = async (nc, timing = timingOf(undefined, systemClock), answering = answeringWhatIsPublished) => clientOver(await connecting(SERVER, async () => settlingEveryRequest(answering(nc), '_INBOX')), { server: SERVER, inboxPrefix: '_INBOX' }, timing);
@@ -267,7 +267,7 @@ describe('a fault that is not the board\'s', () => {
   });
 
   test('a credential that cannot be read is refused bad-credential, not as a server out of reach', async () => {
-    const connecting = connectWith({ server: SERVER }, 'not a credentials file', timingOf(undefined, systemClock), async ({ authenticator }) => authenticator('nonce'));
+    const connecting = connectWith({ server: SERVER }, 'not a credentials file', timingOf(undefined, systemClock), { transport: async ({ authenticator }) => authenticator('nonce') });
     assert.equal((await refusalOf(connecting)).code, 'bad-credential');
   });
 });
