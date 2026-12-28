@@ -861,7 +861,8 @@ that moved or renamed them would tell the board nothing. A conversation then cou
 receiver ended, so the member waits longer and loses nothing. A folder found missing counts only where the asking
 receiver's own conversation has one in the same place. Each look at the list copies the database, since agy was seen to crash
 while another process opened it: about 20 ms of processor time for a list of 5 MB and 140 ms for one of 50 MB, once per third of
-a presence lease and only while a conversation's turn outlasts that lease. Revisit when agy tells a program of its
+a presence lease and only while a conversation's turn outlasts that lease, and once per look while a receiver gives way after
+it. Revisit when agy tells a program of its
 own which conversations it holds.
 
 ## A sender can be told too early of a message in a long turn of an agy conversation its user has left

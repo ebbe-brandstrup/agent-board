@@ -6340,44 +6340,6 @@ var ASKS2 = Object.freeze({
 });
 var RECEIVER_WALK = "a receiver's walk";
 
-// src/receiver/place.mjs
-function placeOf({ serving, own, prompted = [], isNext = false, starting }) {
-  if (isAnotherConversation(serving, own)) return isNext || prompted.indexOf(own.session) > prompted.indexOf(serving.session) ? "takes" : "stands-by";
-  if (starting) return "takes";
-  return serving.receiver === void 0 ? "not-armed" : "newer-receiver";
-}
-function isAnotherConversation(serving, own) {
-  return serving.session !== void 0 && serving.session !== own.session && isSameProcess(serving.harness, own.harness);
-}
-function* placeNow({ own, leases, starting, seenLeft }) {
-  const serving = yield { ask: ASKS2.presence };
-  if (!isAnotherConversation(serving, own)) return { serving, left: false, place: placeOf({ serving, own, starting }) };
-  const { prompted } = yield { ask: ASKS2.conversations, holder: own.harness };
-  const left = yield* hasLeft(serving, leases);
-  const isNext = left && seenLeft >= (yield* promptedAfter(own, serving, prompted));
-  return { serving, left, place: placeOf({ serving, own, prompted, isNext, starting }) };
-}
-function* promptedAfter(own, serving, prompted) {
-  let there = 0;
-  for (const session of prompted.slice(prompted.indexOf(own.session) + 1)) {
-    if (session !== serving.session && (yield { ask: ASKS2.says, session, ofItsTurn: false }) !== "gone") there += 1;
-  }
-  return there;
-}
-function* hasLeft({ session, servedUntil: servedUntil2 = -Infinity }, { presence, turn: turn2 }) {
-  const unservedFor = (yield { ask: ASKS2.time }) - servedUntil2;
-  const said2 = yield { ask: ASKS2.says, session, ofItsTurn: unservedFor >= presence };
-  if (said2 === "gone") return true;
-  return said2 !== "running" && unservedFor >= (said2 === "idle" ? presence : turn2);
-}
-function* takenBack({ session, harness, leases }) {
-  const { holding: holding2 } = yield { ask: ASKS2.conversations, holder: harness };
-  for (const { session: other, since } of holding2) {
-    if (other === session.toString() || !(yield* hasLeft({ session: other, servedUntil: since }, leases))) continue;
-    yield { ask: ASKS2.startRun, session: SessionId.parse(other), holder: harness, keptForItsHolder: false };
-  }
-}
-
 // src/receiver/harness-end.mjs
 function harnessEndWatch({ stopped, sessionEnded: sessionEnded2 }, { watched, bound }) {
   if (sessionEnded2) return "ended";
@@ -6444,6 +6406,52 @@ function* waiterEndedQuietly(waiter, harnessEnd) {
   }
 }
 
+// src/receiver/place.mjs
+function placeOf({ serving, own, prompted = [], isNext = false, starting }) {
+  if (isAnotherConversation(serving, own)) return isNext || prompted.indexOf(own.session) > prompted.indexOf(serving.session) ? "takes" : "stands-by";
+  if (starting) return "takes";
+  return serving.receiver === void 0 ? "not-armed" : "newer-receiver";
+}
+function isAnotherConversation(serving, own) {
+  return serving.session !== void 0 && serving.session !== own.session && isSameProcess(serving.harness, own.harness);
+}
+var NOTHING_SEEN = Object.freeze({ left: 0, askAgainFrom: -Infinity });
+function* placeNow({ own, leases, starting, seen }) {
+  const serving = yield { ask: ASKS2.presence };
+  if (!isAnotherConversation(serving, own)) return { serving, seen: NOTHING_SEEN, place: placeOf({ serving, own, starting }) };
+  const { prompted } = yield { ask: ASKS2.conversations, holder: own.harness };
+  const { left, askAgainFrom } = yield* whetherLeft({ ...serving, askAgainFrom: seen.askAgainFrom }, leases);
+  const isNext = left && seen.left >= (yield* promptedAfter(own, serving, prompted));
+  return { serving, seen: { left: left ? seen.left + 1 : 0, askAgainFrom }, place: placeOf({ serving, own, prompted, isNext, starting }) };
+}
+function* promptedAfter(own, serving, prompted) {
+  let there = 0;
+  for (const session of prompted.slice(prompted.indexOf(own.session) + 1)) {
+    if (session !== serving.session && (yield { ask: ASKS2.says, session, ofItsTurn: false }) !== "gone") there += 1;
+  }
+  return there;
+}
+function* hasLeft(conversation, leases) {
+  return (yield* whetherLeft(conversation, leases)).left;
+}
+function* whetherLeft({ session, servedUntil: servedUntil2 = -Infinity, askAgainFrom = -Infinity }, { presence, turn: turn2 }) {
+  const now = yield { ask: ASKS2.time };
+  const unservedFor = now - servedUntil2;
+  const isHeld3 = now < askAgainFrom;
+  const said2 = yield { ask: ASKS2.says, session, ofItsTurn: unservedFor >= presence && !isHeld3 };
+  if (said2 === "gone") return { left: true, askAgainFrom: -Infinity };
+  if (isHeld3) return { left: false, askAgainFrom };
+  const left = said2 !== "running" && unservedFor >= (said2 === "idle" ? presence : turn2);
+  return { left, askAgainFrom: left || unservedFor < presence ? -Infinity : now + presence / RENEWALS_PER_LEASE2 };
+}
+function* takenBack({ session, harness, leases }) {
+  const { holding: holding2 } = yield { ask: ASKS2.conversations, holder: harness };
+  for (const { session: other, since } of holding2) {
+    if (other === session.toString() || !(yield* hasLeft({ session: other, servedUntil: since }, leases))) continue;
+    yield { ask: ASKS2.startRun, session: SessionId.parse(other), holder: harness, keptForItsHolder: false };
+  }
+}
+
 // src/receiver/receiver-walk.mjs
 var WAIT_SLICE_MS = 500;
 var STANDING_BY_MS = 2e3;
@@ -6471,12 +6479,13 @@ function* receiverWalk({ member, harness, session, runStart, atTurnEnd = false, 
 function* servedInItsPlace({ harnessEnd, ...input }) {
   const { session, receiver, harnessProcess: harness, startedAt, timeout: timeout2, leases, outcome: outcome2 } = input;
   const own = { session: session.toString(), harness };
-  let seenLeft = 0;
+  let seen = NOTHING_SEEN;
   for (let starting = true; ; starting = false) {
     const ended2 = endedInItsProcess(yield { ask: ASKS2.process });
     if (ended2 !== void 0) return { ...outcome2, ended: ended2 };
-    const { place, serving, left } = yield* starting ? placeNow({ own, leases, starting, seenLeft }) : placeOnceReached({ own, leases, seenLeft });
-    seenLeft = left ? seenLeft + 1 : 0;
+    const look = yield* starting ? placeNow({ own, leases, starting, seen }) : placeOnceReached({ own, leases, seen });
+    const { place, serving } = look;
+    seen = look.seen;
     const now = yield NOW2;
     if (now >= startedAt + timeout2) return { ...outcome2, ended: "timeout" };
     if (place === "takes") {
@@ -6484,8 +6493,7 @@ function* servedInItsPlace({ harnessEnd, ...input }) {
       const served2 = yield* servedUntilItEnds({ ...input, arming, harnessEnd });
       if (served2.ended !== "newer-receiver") return served2;
     } else if (place === "stands-by") {
-      const unservedForLong = now >= serving.servedUntil + leases.presence;
-      yield { ask: ASKS2.wait, ms: Math.min(unservedForLong ? leases.presence / RENEWALS_PER_LEASE2 : STANDING_BY_MS, startedAt + timeout2 - now) };
+      yield { ask: ASKS2.wait, ms: Math.min(STANDING_BY_MS, startedAt + timeout2 - now) };
     } else return { ...outcome2, ended: place };
   }
 }
@@ -6494,7 +6502,7 @@ function* placeOnceReached(look) {
     return yield* placeNow({ ...look, starting: false });
   } catch (error) {
     if (!(error instanceof BoardRefusal) || error.code !== "no-board") throw error;
-    return { place: "stands-by", serving: {}, left: false };
+    return { place: "stands-by", serving: {}, seen: NOTHING_SEEN };
   }
 }
 function* servedUntilItEnds({ arming, harnessEnd, ...input }) {
