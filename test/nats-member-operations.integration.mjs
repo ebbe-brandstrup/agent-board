@@ -1,6 +1,5 @@
 import { describe, test, before, after } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { PORT_OPERATIONS } from '../src/adapter.mjs';
 import { grantsFrom } from '../src/grants.mjs';
@@ -22,6 +21,7 @@ import { timingOf } from '../src/timing.mjs';
 import { timeText } from '../src/time-forms.mjs';
 import { GRANTS, MEMBERS, RECORDER, RECORDER_GRANTS } from './support/values/members.mjs';
 import { systemTiming } from './support/values/clock.mjs';
+import { asTheAccount } from './support/places/nats/administrator.mjs';
 import { memberRecordOf } from './support/places/nats/decided-records.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
 import { KEPT_WAITING_BYTES, largeMailbox } from './support/places/nats/large-mailbox.mjs';
@@ -162,16 +162,7 @@ describe("the NATS board's operations under each member's issued credential", ()
     assert.equal(handed.id.toString(), oldest.toString());
   });
 
-  const listenerOf = (member) => asAdmin((jsm) => jsm.consumers.info(STREAM, SUBJECTS.listener(member)));
-
-  async function asAdmin(work) {
-    const admin = await connect({ servers: board.server.url, authenticator: credsAuthenticator(new TextEncoder().encode(board.server.admin)) });
-    try {
-      return await work(await jetstreamManager(admin));
-    } finally {
-      await admin.close();
-    }
-  }
+  const listenerOf = (member) => asTheAccount(board.server, async (nc) => (await jetstreamManager(nc)).consumers.info(STREAM, SUBJECTS.listener(member)));
 });
 
 describe('an inbox on a NATS board, under a credential issued with its grant', () => {

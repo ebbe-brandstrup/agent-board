@@ -1,7 +1,8 @@
-import { connect, createInbox, credsAuthenticator } from '@nats-io/transport-node';
+import { createInbox } from '@nats-io/transport-node';
 import { jetstreamManager } from '@nats-io/jetstream';
 import { STREAM } from '../../../../src/nats/layout.mjs';
 import { NO_CASE, settles } from '../../values/watchdog.mjs';
+import { asTheAccount } from './administrator.mjs';
 
 const API = '$JS.API.STREAM';
 
@@ -19,15 +20,6 @@ export async function streamCopied(server) {
     await (await jetstreamManager(nc)).streams.delete(STREAM);
     await restored(nc, copy);
   });
-}
-
-async function asTheAccount({ url, admin }, work) {
-  const nc = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(admin)) });
-  try {
-    return await work(nc);
-  } finally {
-    await nc.close();
-  }
 }
 
 /** The stream's configuration and state as the server says them, and the snapshot's parts in their order, the last one empty. */

@@ -1,10 +1,10 @@
-import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { jetstream } from '@nats-io/jetstream';
 import { BoardId } from '../../../../src/ids.mjs';
 import { SUBJECTS } from '../../../../src/nats/subjects.mjs';
 import { newFact, newPost, serialiseRecord } from '../../../../src/records.mjs';
 import { systemClock } from '../../../../src/system-clock.mjs';
 import { STORED_TEXT } from '../damaged-records-suite.mjs';
+import { asTheAccount } from './administrator.mjs';
 
 /** A message's headers as a program other than the board's may write them, with a name the client library refuses to read. */
 export const UNREADABLE_HEADERS = { encode: () => new TextEncoder().encode('NATS/1.0\r\nno name(: at all\r\n\r\n') };
@@ -45,11 +45,6 @@ export function damageFact(server, address, fact) {
 }
 
 /** Does `work` on the server's streams as the account's own user, which may write what no member and no forwarder does. */
-export async function asAdministrator({ url, admin }, work) {
-  const connection = await connect({ servers: url, authenticator: credsAuthenticator(new TextEncoder().encode(admin)) });
-  try {
-    return await work(jetstream(connection));
-  } finally {
-    await connection.close();
-  }
+export function asAdministrator(server, work) {
+  return asTheAccount(server, (nc) => work(jetstream(nc)));
 }

@@ -1,13 +1,13 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { jetstream, jetstreamManager } from '@nats-io/jetstream';
-import { connect, credsAuthenticator } from '@nats-io/transport-node';
 import { runNatsForwarder } from '../src/nats/forwarding.mjs';
 import { streams, unreadSources } from '../src/nats/layout.mjs';
 import { provisionBoard } from '../src/nats/provision.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { systemTiming } from './support/values/clock.mjs';
+import { administratorOf } from './support/places/nats/administrator.mjs';
 import { natsInstallations } from './support/places/nats/installation.mjs';
 
 const installation = natsInstallations();
@@ -15,8 +15,7 @@ const installation = natsInstallations();
 /** An account with nothing of a board in it: a connection as its own user, its streams' configurations, and one pass of a forwarder on it, as `board forward` makes it. */
 async function bareAccount(t) {
   const { server, grants } = await installation(t, { provisioned: false });
-  const nc = await connect({ servers: server.url, authenticator: credsAuthenticator(new TextEncoder().encode(server.admin)) });
-  t.after(() => nc.close());
+  const nc = await administratorOf(t, server);
   const jsm = await jetstreamManager(nc);
   return {
     nc,

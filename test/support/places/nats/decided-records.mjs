@@ -5,7 +5,7 @@ import { memberRecordAsTheForwarderReadsIt } from '../../../../src/nats/member-r
 import { append } from '../../../../src/nats/record.mjs';
 import { natsReturnStore } from '../../../../src/nats/returning.mjs';
 import { appendUndeliverable, wakeRecordAsRead } from '../../../../src/nats/undeliverable.mjs';
-import { systemTiming } from '../../values/clock.mjs';
+import { patientTiming } from './administrator.mjs';
 
 /**
  * Records `records`, facts about one message, on a NATS board as one decision of its forwarder's,
@@ -36,7 +36,7 @@ export function appendedAsDecided(client, records, between) {
 /** Runs `work` with a client of a user minted with a forwarder's permissions on the board's server, closing it after. */
 export async function asAForwarder(server, work) {
   const { credential } = await mintUser({ account: server.account, signingSeed: server.signingSeed, name: 'forwarder', permissions: forwarderPermissions() });
-  const client = await connectWith({ server: server.url, ca: server.ca }, credential, systemTiming);
+  const client = await connectWith({ server: server.url, ca: server.ca }, credential, patientTiming);
   try {
     return await work(client);
   } finally {
