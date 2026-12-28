@@ -575,15 +575,6 @@ every gate green, and the probe fails only when someone next runs it. The releas
 by its path. Likely to matter at a release, not before. Revisit if a probe is found broken that way: `check:docs` or
 a lint rule could resolve every path a probe names.
 
-## The test-file watchdog case has a start budget that heavy load can exhaust
-
-One case in the watchdog's door file tests the watchdog with an inner test file. That inner file must start and record
-its child within its own start budget, 5 s, before the watchdog it tests ends it. At a machine load around 120 on 16
-cores, setup has run past that budget, and the case then fails on its precondition message ("the file's case ran to its
-end … and only its cleanup failed"), not on its claim. The bound can't be removed, because the inner file's setup is
-timed by the watchdog the case tests. Revisit if the case fails below that load, or if the suites move to a machine
-reserved for them.
-
 ## A watching forwarder repeats its line where one cause is worded two ways
 
 A forwarder with `--watch` says why it cannot reach its board whenever the reason changes, and compares reasons by their
@@ -764,10 +755,9 @@ code its help does not name.
 
 `forwarder-run.mjs`'s `doorOf` and `submission-door.mjs`'s `doorAnswering` answer as the board's store does, so the
 units of a forwarder's run and of a request's submission can be driven on a virtual clock. `receiver/kept-reads.mjs`'s
-`keptHeld` answers as the folder of kept reads does, for the units of the receive door and of agy's hooks, and
+`keptHeld` answers as the folder of kept reads does, for the units of the read door, the receive door and agy's hooks, and
 `undeliverable-pass.test.mjs`'s `boardOfMessages` as the store an undeliverable pass reads.
-`read-door.integration.mjs`'s `boardRefusing` answers or refuses each read in a board's place, beside the real folder of
-kept reads. `TESTING.md` allows no
+`read-door.test.mjs`'s `boardRefusing` answers or refuses each read in a board's place. `TESTING.md` allows no
 stand-in for a part the package owns, since one can agree with a wrong idea of the store. The port suite and the door
 files run the same paths on each real board and folder, which bounds that. It is unlikely to matter. Revisit when a
 fixture is found answering as no board does: the unit would then be steps that ask for values, as the receiver's walk
