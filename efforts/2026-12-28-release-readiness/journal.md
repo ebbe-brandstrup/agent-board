@@ -59,3 +59,6 @@ Each of its findings held, and each changed the design.
 - `board keep` keeps the rules the design sets for every reader, an answer with no version refused included.
 - **A message that lands while the hook runs** is shown with no request beside it. Seen in one measured run (a hook that ended at
   26.65 s asked nothing, and the call it was for answered a message). The design says why this cannot add up to ten.
+
+**The revised table, run against the real agy:** 13 and 9 messages without a pause, no send-back, each shown once; and the message that
+came during a failed call was read.
