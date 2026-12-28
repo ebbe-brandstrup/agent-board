@@ -46,8 +46,12 @@ A receiver that is attached needs no successor. Where none is attached for the c
 what its agent's last receiver is doing:
 
 - **agy's transcript** says whether the receiver the agent started last still runs, as far as agy has told the agent.
-- **The member's record** says whether a receiver that attached since the agent was last told to start one has ended. An end is
-  recorded as such, so a receiver that is only late to renew its lease is not taken for one that ended.
+- **The member's record** says whether the receiver that attached last has ended. An end is recorded as such, so a receiver that is
+  only late to renew its lease is not taken for one that ended.
+
+The first names the receiver the agent *started* last, the second the one that *attached* last, and those differ while a new one is about to
+attach. So the hooks keep, in the conversation's own folder, which receiver they saw attached while an earlier one was the last started. The
+record's receiver is the one the agent started last where it is not that one. What the agent was asked, and when, plays no part in it.
 
 | No receiver is attached, and the last one | As a session starts, or before a model call | At a turn's end | At the end of a turn that failed |
 | --- | --- | --- | --- |

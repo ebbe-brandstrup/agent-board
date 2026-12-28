@@ -78,3 +78,15 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   the same twice, in the two boards' reads, where the held forms could only be reached through a port written for the test.
 - **Baselines seen:** `board post --help` names no ULID and carries no version, and `board keep` refuses a field `version`
   (`an issued credential does not take version`).
+
+## 2026-12-28: a first reader of the plan
+
+- **The rule guessed whose end the record held.** It took an end for the last started receiver's where another receiver had been attached at the
+  last request. Two sequences broke it: a call asked before agy had told of the end, which then failed, left the session deaf; and a receiver started without
+  being asked, not attached yet, was asked for again, which would end it. Another condition would have handled one of them. The hooks now
+  keep which receiver was attached while an earlier one was the last started, so the two sources are compared by identity and no request plays a part.
+- **That form, run against the real agy:** 15 and 12 messages without a pause, no send-back, each shown once, by the two agents that do as they are asked;
+  the message that came during a failed call was read. An agent that ignores the requests beside its messages took a send-back a message, 11 for 11, as the
+  design says it does.
+- Corrected in the plan: the flow imports nothing under `src/`; the baseline of the simulated run is a break that keeps the new
+  triggers; two integration checks that proved again what another case proves are gone.

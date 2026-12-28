@@ -49,7 +49,7 @@ A reviewer of the whole branch reads each of these flows against the change, not
 | `ownPresence` answers more | agy's hooks, pi's turn-end receiver (`armingGrounds`), a receiver's place among conversations (`placeOf`), on both boards |
 | `needsItsOwnReceiver` by attachment | pi's turn end while its next turn has begun, or where the last end was not recorded; agy at every trigger |
 | agy is asked before any model call, and its turn is recorded before the hook reads | several conversations in one process, a resumed conversation, a `/btw`, a turn begun by another background command, the filing of a turn that holds several messages |
-| every answer gains a field | `board keep`, which reads `board issue`; every test that compares an answer whole; documents that show an answer |
+| every answer gains a field | `board keep`, which reads `board issue`, by hand and in `probes/release.mjs`; every test that compares an answer whole; documents that show an answer |
 | `board keep` refuses an answer of another version | a credential kept in a file from an earlier build; an onboarding script that pipes `issue` into `keep` |
 
 ## Review focus
@@ -69,7 +69,8 @@ Inputs most likely to bite a user, each with the task whose case holds it.
 | `src/answer-version.mjs` (new) | the version, the sentences that state it, adding it to an answer, and reading an answer by it |
 | `src/member-records.mjs`, `src/adapter.mjs` | `ownPresence` says whether a receiver is attached and whether it ended |
 | `src/receiver/own-receiver.mjs` | the shared rule |
-| `src/agy/reach-decision.mjs` | what the last receiver does, and the table |
+| `src/agy/receiver-task.mjs` | which receiver the agent started last, as the transcript tells it |
+| `src/agy/reach-decision.mjs` | whose end the record holds, what the last receiver does, and the table |
 | `src/agy/receiver-command.mjs`, `src/agy/member-brief.mjs` | the two requests, and the brief's wording |
 | `src/agy/hooks.mjs` | facts in, request out |
 | `src/command.mjs`, `src/subcommands.mjs` | the version added; the contracts; `--id`'s form |
@@ -134,21 +135,26 @@ test('a session in a turn needs its own receiver where none is attached for it, 
 ### Task 2: agy's agent is asked at the model call that shows a message
 
 **Files:**
-- Modify: `src/agy/reach-decision.mjs`, `src/agy/hooks.mjs`, `src/agy/receiver-command.mjs`, `src/agy/member-brief.mjs`
+- Modify: `src/agy/reach-decision.mjs`, `src/agy/receiver-task.mjs`, `src/agy/hooks.mjs`, `src/agy/receiver-command.mjs`, `src/agy/member-brief.mjs`
 - Modify: `test/support/values/agy-process.mjs` (passes the new facts, records the turn before it asks)
 - Modify: `HARNESSES.md` (agy's `PreInvocation` and `Stop` rows, what agy allows of send-backs, and what it holds after a failed turn)
-- Test: `test/reach-decision.test.mjs`, `test/agy-hooks.test.mjs`, `test/agy-receiver-command.test.mjs`, `test/event-answer.test.mjs`
+- Test: `test/reach-decision.test.mjs`, `test/agy-receiver-task.test.mjs`, `test/agy-hooks.test.mjs`, `test/agy-receiver-command.test.mjs`, `test/event-answer.test.mjs`
 
 **Interfaces:**
 - Consumes: Task 1's `receiverAttached`, `receiverEnded`, `needsItsOwnReceiver`.
+- Produces, in `receiver-task.mjs`: `lastStarted(steps) → { task: string, runs: boolean } | undefined`, in place of `receiverRuns`: the task of the receiver
+  the agent started last, and whether agy has yet to say that it ended.
 - Produces, in `reach-decision.mjs`:
   - `REACH_TRIGGERS = ['session-start', 'first-model-call', 'later-model-call', 'turn-end', 'failed-turn-end']`.
-  - `lastReceiver({ presence, here, now, told, startedRuns }) → 'runs' | 'ended-untold' | 'none'`. `startedRuns` is what the
-    transcript says (`receiverRuns`, of this process's run). `told` is what stood at the latest telling of either kind.
+  - `seenNow(kept, { task, armed }) → { task, armed, before }`: what a hook has seen, from what the hook before it kept and what it reads now. `task` is the
+    receiver task started last and `armed` the record's receiver, each `null` where there is none. `before` is the receiver last seen attached while an earlier task was the last
+    started: `kept.before` where the task is the same, `kept.armed` where it is another, `null` with nothing kept.
+  - `lastReceiver({ presence, here, seen, startedRuns }) → 'runs' | 'ended-untold' | 'none'`. `startedRuns` is `lastStarted`'s `runs`, false where this agy process never told the
+    agent to start one (`wasTold`, as today).
     - `'none'` where `startedRuns` is false.
-    - `'ended-untold'` where the record is about this conversation, `receiverEnded`, and `told` is known with `told.armed !== now.armed`.
+    - `'ended-untold'` where the record is about this conversation, `receiverEnded`, and `seen.armed !== seen.before`, so that the one that ended is the one started last.
     - `'runs'` otherwise.
-  - `reachDecision({ presence, here, trigger, now, last, told, startedRuns }) → 'start' | 'nothing'`: `'nothing'` where
+  - `reachDecision({ presence, here, trigger, now, last, seen, startedRuns }) → 'start' | 'nothing'`: `'nothing'` where
     `needsItsOwnReceiver` is false or the table does not ask, then once for one cause against `last`, as today. The table is data:
 
 ```js
@@ -163,18 +169,20 @@ const ASKED_AT = Object.freeze({
 - Produces, in `receiver-command.mjs`: `startInstruction(command)` for a session's start and a model call, and `stopInstruction(command)` for a turn's
   end. Both open with the text of today up to the command line; the first closes `Then go on with what you were doing.`, the second
   `Then end your turn.`
-- The conversation's own record gains `latest: 'startTold' | 'stopTold'`, naming the telling made last. A record without it gives `told` undefined.
+- The conversation's own record gains `seen`. Each hook that asks `reachDecision` computes it, and writes the record where it changed, whether or not it asks for a receiver.
 
 | Criterion | What holds | Case | Baseline |
 | --- | --- | --- | --- |
 | A1 | each cell of the table: every last receiver at every trigger | `reach-decision` | red first: `later-model-call` is no trigger |
-| A2 | a receiver whose lease lapsed and has no end recorded counts as running | `reach-decision` | red first: today it is asked for |
+| A2 | a receiver whose lease lapsed and has no end recorded counts as running, its member present or not | `reach-decision` | red first with a member that is not present: today it is asked for |
 | A3 | one that ended before it attached counts as running until agy says so, then is asked for | `reach-decision` | red first |
 | A4 | a conversation that does not serve the member is asked for none while its own runs | `reach-decision`, `agy-hooks` A25 | green; broken in the pass |
 | A5 | asked again once a receiver attached, a prompt or an answered message came, or the process is another, and not otherwise | `reach-decision` | green for the old triggers; the pass covers the new |
 | A6 | a later model call asks, records nobody as prompted, and gives the request that lets the agent go on | `agy-hooks` | red first: it answers `{}` |
 | A7 | a turn's end with the notice still to come answers `{}`; the same at the end of a turn that failed sends back | `agy-hooks` | red first: the first is sent back |
-| A8 | the hook records the turn's start and then reads the member's record, and still asks where no receiver is attached | `agy-hooks` | red first: the order is the other |
+| A8 | a call asked while its receiver's end was still untold, which then fails before agy shows that end, is sent back | `reach-decision`, over `seenNow` | red first: there is no `seenNow` |
+| A9 | a receiver the agent has started and that has not attached yet is not asked for again, though the record holds the end of the one before it | `reach-decision`, over `seenNow` | red first, as A8 |
+| A10 | the hook records the turn's start and then reads the member's record, and still asks where no receiver is attached | `agy-hooks` | red first: the order is the other |
 
 - [ ] **Step 1: write the failing cases.** A1 is one table written by hand, not computed from `ASKED_AT`:
 
@@ -194,15 +202,24 @@ const LAST_RECEIVER = {
 
 test('agy is asked for a receiver by what its last one does and the moment its hook runs at', () => {
   for (const [does, facts] of Object.entries(LAST_RECEIVER)) {
-    const answered = TRIGGERS.map((trigger) => reachDecision({ ...facts, here, trigger, now: at('r2', 2, 'run-1'), last: at('r1', 1, 'run-1'), told: at('r1', 1, 'run-1') }));
+    const answered = TRIGGERS.map((trigger) => reachDecision({ ...facts, here, trigger, now: at('r2', 2, 'run-1'), last: at('r1', 1, 'run-1'), seen: { task: 't2', armed: 'r2', before: 'r1' } }));
     assert.deepEqual(answered, ASKED[does], does);
   }
+});
+
+test('whose end the record holds is told by which receiver was attached while an earlier one was the last started', () => {
+  const ended = (armed, seen) => lastReceiver({ presence: { ...own, receiverEnded: true, receiver: armed }, here, seen, startedRuns: true });
+  const first = seenNow(undefined, { task: 't1', armed: 'r1' });
+  const again = seenNow(first, { task: 't1', armed: 'r1' });
+  const next = seenNow(again, { task: 't2', armed: 'r1' });
+  const attached = seenNow(next, { task: 't2', armed: 'r2' });
+  assert.deepEqual([ended('r1', first), ended('r1', again), ended('r1', next), ended('r2', attached)], ['ended-untold', 'ended-untold', 'runs', 'ended-untold']);
 });
 ```
 
   The existing A25 case of `reach-decision` keeps the presences of another conversation, and moves its own absent conversation with a running receiver to
   `'nothing'`. The hook cases build a transcript with `receiverStarted()`, and give `Stop` an `error` field for a failed turn. The A11 case that a later call reads nothing, and the
-  case that presence is read before the turn is recorded, state rules that no longer hold: A6 and A8 take their places.
+  case that presence is read before the turn is recorded, state rules that no longer hold: A6 and A10 take their places.
 - [ ] **Step 2: see them fail.** `node --test test/reach-decision.test.mjs test/agy-hooks.test.mjs test/agy-receiver-command.test.mjs`
 - [ ] **Step 3: implement `reach-decision.mjs`,** then the two instructions, then the brief's last bullet: run the command in the background, do not wait
   for it, then do as the request says.
@@ -221,7 +238,7 @@ test('agy is asked for a receiver by what its last one does and the moment its h
 - Test: `test/scripted-model.test.mjs`
 
 **Interfaces:**
-- Consumes: Task 2's triggers and decision, `stopInstruction`.
+- Consumes: Task 2's triggers, `seenNow` and decision.
 - Produces, in `agyProcess`: a turn is a run of model calls.
   - Each call asks the hooks, then takes in every notice that came before it, then answers. A notice that comes while a turn runs joins it as the next call.
     A call whose agent starts a receiver is followed by another call.
@@ -234,7 +251,7 @@ test('agy is asked for a receiver by what its last one does and the moment its h
 
 | Criterion | What holds | Case | Baseline |
 | --- | --- | --- | --- |
-| S1 | twenty messages, each posted as the last is read, are all read, a receiver runs, and no turn was sent back | new unit file | red first, with Task 2's `src/agy` hunk put back for the run: ten in one turn, and no receiver |
+| S1 | twenty messages, each posted as the last is read, are all read, a receiver runs, and no turn was sent back | new unit file | red in the pass: `later-model-call` taken out of both rows of `ASKED_AT` and `turn-end` added to `ended-untold`, so only a turn's end asks as it did: ten in one turn, and no receiver |
 | S2 | over seeded runs of posts, prompts and single failed calls, no idle conversation is without a receiver, every message is read, and no turn is sent back ten times | new unit file | red in the pass: `failed-turn-end` taken out of the `ended-untold` row |
 | S3 | the same as S1 for an agent that leaves the request for the next call | new unit file | red in the pass: the later call not asked |
 | S4 | the model starts the receiver on a tool's result that carries the request | `scripted-model` | red first: `DONE` |
@@ -252,10 +269,11 @@ test('an agent that does as asked stays in reach through any run of posts, promp
 ```
 
   `leftWrongAfter` gives one line for each of: no receiver runs, a message unread, a turn sent back ten times or more.
-- [ ] **Step 3: see S1 and S4 fail as their baselines say, then pass.** `node --test test/agy-messages-without-a-pause.test.mjs test/scripted-model.test.mjs`
+- [ ] **Step 3: see S4 fail as its baseline says, then all pass.** `node --test test/agy-messages-without-a-pause.test.mjs test/scripted-model.test.mjs`
 - [ ] **Step 4: write S5** in the reachability group of `test/flows/agy.flow.mjs`, after the resume case. For each of twelve posts, wait for its `read` fact before the next. Then
-  assert that each was handed over once, that the member becomes `listening`, and that no turn the model was asked since the first post holds `stopInstruction(command)`, `command` being the line
-  the model ran when it first started its receiver.
+  assert that each was handed over once, that the member becomes `listening`, and that nothing the model was asked since the first post holds a line that is `Then end your turn.`, which
+  only a turn's end says. The case writes that line by hand, as a flow imports nothing under `src/`, and first sees the request a model call makes, `Then go on with what you were doing.`, in one of those turns, so
+  a change of wording fails it.
 - [ ] **Step 5: run it on the board of before and of now.** `BOARD_TEST_WATCHDOG_MS=120000 node --test --test-name-pattern='without a pause' test/flows/agy.flow.mjs`,
   first in a scratch worktree with `src/` and `plugins/` of the merge base, where it must fail on a post that is never read, then here, where it passes. Then the whole file here.
   It is a real-system case, as only agy shows when it ends a turn: name it in TESTING.md, with the simulation's new abilities in the fixture's row.
@@ -269,7 +287,7 @@ test('an agent that does as asked stays in reach through any run of posts, promp
 - Modify: `test/support/places/run-board.mjs`, `test/support/places/local/forwarder-output.mjs`, `test/support/places/nats/installation.mjs`, and the cases that compare an answer whole
 - Modify: `test/nats-doors.integration.mjs`, `test/flows/onboarding.flow.mjs` (hand `keep` the line `issue` printed, through `issued`)
 - Modify: `docs/cli-reference.md`, `docs/local-and-nats.md` (where a credential is kept)
-- Test: `test/self-explaining.test.mjs`, `test/board-command.test.mjs`, `test/board-command.integration.mjs`
+- Test: `test/self-explaining.test.mjs`, `test/board-command.test.mjs`
 
 **Interfaces:**
 - Produces, in `answer-version.mjs`:
@@ -299,11 +317,11 @@ test('an agent that does as asked stays in reach through any run of posts, promp
 | V3 | `board --help` states the rule, and every subcommand's `prints` ends with the note, one added to the table included | `self-explaining` | red first |
 | V4 | the held forms | `answer-version` | red in the pass: rename `lastFrom` in `threadFor`, then add a member state |
 | V5 | `isUnderstood` is false for another number, `"1"`, no version, a list and `null` | `answer-version` | red first |
-| V6 | the real command prints it | `board-command.integration`, in its existing sunshine case | red first |
+| V6 | the real command prints it | `valueOf`, in every integration case that runs `board`, as it throws for a value with none | red first: once `valueOf` asks for it, before `runCommand` adds it |
 | K1 | an issued credential of this version is taken, one with a field nobody knows included | `nats-keeping` | observed: `bad-credential`, `does not take version` |
 | K2 | another number and no version are each refused with the words that say to issue again | `nats-keeping` | red first |
 | K3 | a refusal of `board issue` piped in is refused `bad-credential` | `nats-keeping` | green; broken in the pass |
-| K4 | what `issue` prints, `keep` takes, through the real commands | `nats-doors.integration`, its existing cases | red once `issue` prints a version and `keep` does not read it |
+| K4 | what `issue` prints, `keep` takes, through the real commands | `nats-doors.integration`, its existing first case; elsewhere, the onboarding flow included, it is setup | red once `issue` prints a version and `keep` does not read it |
 
 - [ ] **Step 1: write the failing unit cases.** V4's held forms are written by hand and name no constant of the source but the number:
 
@@ -344,7 +362,7 @@ const HELD = {
 - [ ] **Step 2: see them fail.** `node --test test/answer-version.test.mjs test/self-explaining.test.mjs test/nats-keeping.test.mjs`
 - [ ] **Step 3: extract the composed answers,** with the unit and port suites green, as a commit of its own.
 - [ ] **Step 4: add the version** in `runCommand`, in `issuedCredential` in the same commit, in the contracts, `keep`'s `bad-credential` included, and in `facts`' help: `{ version } alone for a message the board does not hold or <id> may not read`.
-- [ ] **Step 5: bring the tests' readers over.** `valueOf` and `linesSaid` first; then the unit cases that compare what `runCommand` answers whole. V6 parses the printed line itself. No integration case is added.
+- [ ] **Step 5: bring the tests' readers over.** `valueOf` and `linesSaid` first; then the unit cases that compare what `runCommand` answers whole. No integration case is added.
 - [ ] **Step 6: the reference.** Its output contract says that every value carries the version and how to read it, and that an unknown message's facts are the version alone. The rows go on showing what is particular to each command.
   Upgrading says that a credential kept from a build whose answers carry another version, or none, is issued again.
 - [ ] **Step 7: run** the quick gate, `node --run check:docs`, and each integration file that imports a changed fixture, one at a time; then build,
