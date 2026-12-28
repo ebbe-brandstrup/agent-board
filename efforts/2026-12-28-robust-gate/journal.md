@@ -273,3 +273,28 @@ Five full gates on `184797b`, two of them beside 48 busy processes: three passed
   the connection lease. The answer was taken from a real server whose folder for listeners was closed to writes: status 500, code 10012. The
   views a listing makes are kept in memory, so they cannot meet it.
 - Each new case was seen red on a deliberate break, six breaks in all.
+
+## 2026-12-28: five of five, and the effort closes
+
+**What shipped.** The full gate passed five times in a row on `406d3ee`, on 16 cores, each time with no failure; what a run leaves out is
+named in it with its reason, such as a step a harness does not offer.
+
+| run | busy processes beside it | one-minute load, start → end | wall time |
+| --- | --- | --- | --- |
+| 1 | 0 | 14.7 → 24.5 | 728.27 s |
+| 2 | 48 | 24.5 → 130.7 | 821.72 s |
+| 3 | 0 | 130.7 → 40.2 | 560.77 s |
+| 4 | 48 | 40.2 → 151.6 | 676.76 s |
+| 5 | 0 | 151.6 → 33.7 | 580.88 s |
+
+The causes the findings shared are removed from the tests, and the faults of the board that they had shown are fixed.
+
+**What went wrong getting there.** Several first repairs were wrong, and were found by readers who ran them. Six behaviours lost their only guard
+as cases were deleted, and were found by breaking the code behind each. A simplification asked for late brought a fault in agy and was taken back.
+The first count failed twice in five, on two faults of the board's that no reader had taken for one: one was already in `TECH_DEBT.md` as unlikely
+to matter.
+
+**What is recorded for later.** In `KNOWN_LIMITATIONS.md` and `TECH_DEBT.md`, for the captain to accept: agy after Escape may show a message in two
+conversations; each open agy conversation keeps a receiver process of 80 to 110 MB; agy drops a message handed over while it ends a failed turn; an
+`Interrupt` hook of Codex's slower than about 3 s leaves the member `working`; and the cases of the hook commands rest on the product's fixed 5 s.
+The gate is far from its aim of 90 s, which this effort did not set out to change.
