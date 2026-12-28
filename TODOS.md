@@ -33,3 +33,8 @@ the hook answers. The board starts agy's next receiver by such a send-back, so a
 messages is left with none after the tenth, and reads `deaf` until its user's next prompt; senders get the undeliverable
 fact. Seen on agy 1.6.4 with messages posted one after another as each was read. Likely only for a member written to
 faster than it answers. The wake could ask for the next receiver itself, which spends no send-back.
+
+## `board post --help` does not say what form `--id` takes
+
+`--id` takes a ULID in capitals, and the help says only `--id <msg>`. A program that posts under an id of its own, to
+make a repeat the same post, cannot learn the form from the command.
