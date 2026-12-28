@@ -113,8 +113,12 @@ again, and makes any view that is lost or damaged equal to the record's. Where i
 so the next forwarder goes on from there: while forwarders run, every commit is checked within as many passes as the
 mark has commits, a pass every watch interval, however long each forwarder lives. Where the mark is lost or damaged, or
 names another history, as when an older copy of the record is put back, or where a folder of the views goes away while
-the forwarder writes in it, every view is set aside and published again from the first commit, at a cost that grows with
-the board's history, and members are refused while it runs. A member's read
+the forwarder writes in it, every view is set aside and published again from the first commit, in a folder that takes the
+views' place whole. That costs some 50 to 120 ms a commit, nearly all of it waiting for the disk to sync each view, and
+members are refused and no request is decided while it runs. A removal of the whole folder that fails part way, as `rm -rf`
+does where the forwarder adds a commit's views meanwhile, can leave the mark over views that are gone; the check then
+repairs them a commit a pass like any other lost view. Revisit the cost if boards of thousands of commits are seen to
+lose their views: the views being made could be synced once, before they are put in place. A member's read
 that meets a lost or damaged view where another view names it, or a lost mark or head where the board shows it had one,
 is refused `bad-record`, saying the forwarder publishes it again, or, in a wait such as `listen`, waits for it. A view
 no other view the member reads names cannot be told from one never written: a lost link of a message the member's head

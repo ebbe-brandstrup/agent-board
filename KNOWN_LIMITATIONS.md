@@ -35,13 +35,19 @@ disk. The board's own commands never remove one.
 
 **What to do.** Nothing, as long as a forwarder runs: the forwarder checks the views against the record a commit at
 a time, newest first, and writes back what is missing or damaged, so the answers come right by themselves. On a
-board with a long history that takes as many forwarder passes as it has commits. Where the whole `views` folder is
-removed, or part of it goes as the forwarder writes there, it writes every view again at once, and commands are refused
-or wait while it does. Something that removes the views again and again, each time before they are written, ends the
-forwarder: a post is then answered `queued: unreachable`, and the forwarder's output says that the views were taken
-away. Stop what removes them; the next forwarder writes the views again. The board's owner starts one with
-any board command; on a board whose members run as other users, a member's post or read starts one where the owner's
-supervisor or watcher runs it on a member's request.
+board with a long history that takes as many forwarder passes as it has commits, and removing the whole `views` folder
+is quicker. Where the whole folder is removed, or part of it goes as the forwarder writes there, the forwarder makes
+every view again in a folder of its own, `.views-being-made-` and a random name, and then puts it in place whole. Until
+then commands that read the board are refused `bad-record`, `listen` and `post` wait, and a `listen` with a short
+`--timeout` answers `none`. That takes longer the longer the board's history is: 500 commits took 25 to 60 seconds on a
+Mac, so a board of thousands of commits takes minutes. A commit is one round of the forwarder that recorded something.
+
+If `rm -rf` of the folder says "Directory not empty", the forwarder was writing there: run it again, so the views are
+made again whole. Something that removes the views again and again has them made again each time, and commands wait or
+are refused meanwhile; where it also removes the folder they are made in, the forwarder ends, a post is answered
+`queued: unreachable`, and the forwarder's output says that the views were taken away. Stop what removes them; the next
+forwarder writes the views again. The board's owner starts one with any board command; on a board whose members run as
+other users, a member's post or read starts one where the owner's supervisor or watcher runs it on a member's request.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#a-view-lost-below-the-mark-that-no-other-view-names-reads-as-absent-until-the-forwarder-checks-it).
 
