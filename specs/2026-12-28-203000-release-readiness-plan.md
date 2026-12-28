@@ -154,7 +154,7 @@ test('a session in a turn needs its own receiver where none is attached for it, 
     - With nothing kept, or kept by another run: `{ run, inherited: task, task, armed, before: null }`.
     - With the same task: as kept, with `armed` as it is now.
     - With another task: as kept, with `task` and `armed` as they are now, and `before: kept.armed`.
-    - Where the agy process cannot be read, `run` is given undefined, not `runKeyOf`'s bare conversation id, and the kept run stands. A kept record without a run takes the first one read. So one failed look at the process never makes a running receiver an earlier one's.
+    - Where the agy process cannot be read, `run` is given undefined, not `runKeyOf`'s bare conversation id, and the kept run stands. A kept record without a run takes the first one read. So one failed look at a process that was read before never makes a running receiver an earlier one's.
   - `lastReceiver({ presence, here, seen, runs }) → 'runs' | 'ended-untold' | 'none'`, `runs` being `lastStarted`'s, false where there is none.
     - `'none'` where `runs` is false, or `seen.task === seen.inherited`: an earlier process started it.
     - `'ended-untold'` where the record is about this conversation, `receiverEnded`, and `seen.armed !== seen.before`, so that the one that ended is the one started last.

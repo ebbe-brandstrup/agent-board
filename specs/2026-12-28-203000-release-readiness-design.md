@@ -105,6 +105,9 @@ An agent that ignores the request beside each message and heeds only a turn's en
 then left two requests unanswered for each of ten messages in one turn. No asking reaches an agent that does not do what it is asked, on any harness
 whose agent starts its receiver. The board promises what an agent that does as it is asked gets.
 
+A receiver that dies alone and records no end, as one killed by itself, counts as attached until its lease lapses. Where its session's turn is over by
+then, nobody asks for another until the next prompt, as today.
+
 ### What the change reaches
 
 - **A working agy agent hears of more than one message in a turn.** Today only the first arrives while it works, and the rest wait for

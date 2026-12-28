@@ -116,3 +116,12 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   starts and a slow board. It found no regression, no request too many and no receiver displaced.
 - Two texts that say when agy's agent is asked, the hook command's help and the harness guide, were in no task. They are now, with a search for any other.
 - A receiver that fails to start twice in a row is not asked for a third time until the next prompt, as today. The design now says so.
+
+## 2026-12-28: a fifth reader finds nothing meaningful, and planning ends
+
+- It ran the existing several-conversations simulation over the planned rule, and every case passed.
+- It asked whether a new conversation is asked twice in its first call. The logs of the real agy show it is asked at `SessionStart` and not again at
+  the first model call.
+- Two small limits it named are now worded in the design and the plan; neither differs from today's board.
+- **What let the holes in:** the rule was measured with sessions that go well, and each hole was in one that goes wrong (a failed call, a process that ends, a request
+  left undone). The simulated runs the plan asks for hold those.
