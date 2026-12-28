@@ -44,6 +44,8 @@ setInterval(() => {}, 60_000);`;
  */
 export async function startCodex({ env, cwd }) {
   const codex = await startWatched(process.execPath, ['-e', STAND_IN], { env, stdio: ['pipe', 'pipe', 'ignore'], cwd });
+  /* A stand-in that has ended hears nothing more. Its hook fails instead, as nothing tells the hook's end. */
+  codex.child.stdin.on('error', () => {});
   const ended = createInterface({ input: codex.child.stdout })[Symbol.asyncIterator]();
   const tell = (what) => codex.child.stdin.write(`${JSON.stringify(what)}\n`);
   const timeOut = () => tell({ timedOut: true });
