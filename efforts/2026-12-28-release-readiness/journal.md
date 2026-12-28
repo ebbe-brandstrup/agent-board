@@ -109,3 +109,10 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   that ran both would have its second receiver end its first. A model call now looks at the latest request, whichever hook made it. Lost: skipping the
   call after a send-back, which handles that one call and leaves the two memories.
 - The simulated agent starts a receiver for every request it is given, so a request too many shows as a receiver displaced.
+
+## 2026-12-28: a fourth reader of the plan
+
+- It drove the rule through random sequences beside today's board, over the repository's own record functions: posts, prompts, take-ups, Escape, lapsed leases, failed
+  starts and a slow board. It found no regression, no request too many and no receiver displaced.
+- Two texts that say when agy's agent is asked, the hook command's help and the harness guide, were in no task. They are now, with a search for any other.
+- A receiver that fails to start twice in a row is not asked for a third time until the next prompt, as today. The design now says so.

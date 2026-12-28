@@ -71,7 +71,8 @@ asked, and when, plays no part in any of this.
 - **A conversation that does not serve the member needs no rule of its own.** The record is then about another conversation and says nothing
   of this one's receiver, which so counts as running until agy says otherwise. That is today's behaviour, and today's special case for it goes.
 - **A receiver that ends before it attaches** leaves no end on the record, so it counts as running until agy has told the agent. The
-  next call, or the turn's end, then asks. After a turn that failed nothing does until the user types: that takes a failed model call and a
+  next call, or the turn's end, then asks, unless that receiver was itself the one last asked for there: a start that always fails is not asked for
+  over and over, and the next prompt asks again. After a turn that failed nothing does until the user types: that takes a failed model call and a
   failed start together.
 - **What the agent is told fits the moment.** At a turn's end: start the receiver, then end your turn. Before a model call: start it,
   then go on with what you were doing, since the turn may hold work that a request to end it would cut short. The member's

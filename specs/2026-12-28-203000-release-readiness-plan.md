@@ -139,6 +139,7 @@ test('a session in a turn needs its own receiver where none is attached for it, 
 **Files:**
 - Modify: `src/agy/reach-decision.mjs`, `src/agy/receiver-task.mjs`, `src/agy/hooks.mjs`, `src/agy/receiver-command.mjs`, `src/agy/member-brief.mjs`
 - Modify: `test/support/values/agy-process.mjs` (passes the new facts, records the turn before it asks)
+- Modify: `src/agy/commands.mjs` (what `board-agy-hook --help` says of `pre-invocation` and `stop`), `docs/harnesses.md` (when agy's agent is asked)
 - Modify: `HARNESSES.md` (agy's `PreInvocation` and `Stop` rows, what agy allows of send-backs, and what it holds after a failed turn)
 - Test: `test/reach-decision.test.mjs`, `test/agy-receiver-task.test.mjs`, `test/agy-hooks.test.mjs`, `test/agy-receiver-command.test.mjs`, `test/event-answer.test.mjs`
 
@@ -239,7 +240,9 @@ test('whose end the record holds is told by which receiver was attached while an
 - [ ] **Step 4: implement the hooks.** `preInvocationReach` gives `first-model-call` for `invocationNum` 0 and `later-model-call` above it.
   `sendBackToStartReceiver` gives `failed-turn-end` where the event carries a non-empty `error`. `recordsTurnAfterAnswer` and its comment go. The hooks hold no other condition.
 - [ ] **Step 5: see them pass,** with `test/agy-conversations.test.mjs`, whose every case must still hold.
-- [ ] **Step 6: update HARNESSES.md.** State what agy does: ten send-backs in one turn, and the turn then ends; a message that arrives in a turn joins it as a model call; the
+- [ ] **Step 6: update what says when the agent is asked:** the help of `board-agy-hook`, `docs/harnesses.md` and `HARNESSES.md`. Each says that any model call can ask, that a turn's end asks only
+  where agy has nothing more to tell, or the turn failed, and that the need is judged by the receiver attached for the conversation. Then search the repository for `send-back`, `sent back`, `sends the agent back` and `start its receiver`, and
+  set right each text the change makes false. In `HARNESSES.md`, state what agy does: ten send-backs in one turn, and the turn then ends; a message that arrives in a turn joins it as a model call; the
   end notice is added after the hooks are asked; after a failed turn it is held until its user types.
 - [ ] **Step 7: `node --test test/board-agy-hook-command.integration.mjs`, build, quick gate, `node --run check:docs`, commit, break pass.**
 
@@ -372,6 +375,7 @@ const HELD = {
   'heartbeat, retired': 'means:text present:boolean retiredTo:text until:text',
   'heartbeat, absent and retired': 'means:text present:boolean retiredTo:text',
   'a refusal': 'refused:text why:text',
+  'a post refused unconfirmed': 'id:text refused:text why:text',
   values: {
     kind: 'aside conversation unfiled',
     state: 'deaf listening offline working',
@@ -384,8 +388,8 @@ const HELD = {
 
   Each is what an answer with all it can carry prints, field by field, by name and type, as read back from its JSON, without `version`, which V1 holds. A post in a thread is `show`'s with `facts` beside it, held by comparing the
   two. An undeliverable fact's `state` is one of the member's. The `values` are what the cores give: a state from `stateOf` over a record of each, a kind from `threadFor`
-  over a thread of each, and the source's list of each set, so a value added there fails here. For `queued`, `src/records.mjs` exports `QUEUED_REASONS`, the keys of its
-  `QUEUED_MEANINGS`. The answers are made from posts and facts by `newPost`, `newFact`, `threadFor`, `threadShown`, `threadsShown`,
+  over a thread of each, and the source's list of each set, so a value added there fails here. `src/records.mjs` exports the two sets that have no list yet: `QUEUED_REASONS`, the keys of its
+  `QUEUED_MEANINGS`, and `MEMBER_STATES`, those of `STATE_MEANINGS`. The answers are made from posts and facts by `newPost`, `newFact`, `threadFor`, `threadShown`, `threadsShown`,
   `factAnswer`, `factsAnswered`, `memberListOf`, `withStates`, `answerOfPost`, `answerOfRead`, `answerOfPresence`, `withRetirement` and the functions above. No port is written for the case. Where the source shows a field this list lacks, the list is what is wrong: correct it from the source's contract, once, before the first green run.
   K1 to K3 are cases of `issuedCredential` over text written by hand.
 - [ ] **Step 2: see them fail.** `node --test test/answer-version.test.mjs test/self-explaining.test.mjs test/nats-keeping.test.mjs`
@@ -446,7 +450,7 @@ test('board post --help says what form --id takes, with an example the board tak
   "The board's answers carry no version". Narrow "An agy model call that fails as a message arrives can leave its session without a receiver" to what remains: one failed call is recovered from, and the session
   is left without a receiver only where the call its turn's end then sends it back to fails as well.
 - [ ] **Step 4: read again what users are told.** In `KNOWN_LIMITATIONS.md`: "An agy session whose turn failed can leave a message until you type", "A member can show as working after its turn has ended" and
-  "A new agy or Codex session is out of reach until its first prompt"; in `TECH_DEBT.md`, the entries they link. Each stays, reworded only where the new behaviour makes a sentence false. The gap this work closes gets no entry.
+  "A new agy or Codex session is out of reach until its first prompt"; in `TECH_DEBT.md`, the entries they link, and "One failed look at a live agy process leaves its session deaf until the next prompt". Each stays, reworded only where the new behaviour makes a sentence false. The gap this work closes gets no entry.
 - [ ] **Step 5: archive.** Move both spec files to `specs/done/` and set right each link that then breaks.
 - [ ] **Step 6: `EFFORTS.md`** gains `### release-readiness — <date>` under its month, in the shape its header gives: what it delivered, what it learned, and the line linking design, plan and journal.
 - [ ] **Step 7: `CHART.md`.** Rewrite what no longer holds, and set `reviewed_for` to `release-readiness`.
