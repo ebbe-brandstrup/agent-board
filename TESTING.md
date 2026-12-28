@@ -157,7 +157,7 @@ gives none longer than the line of a server set to a shorter one, while it gives
 **A post whose connection is reset as it writes its request** is a real-system case, in
 `nats-connection.integration.mjs`: only a real socket shows how the client library fails a write under way. One whose
 server is started again once its request is written is another, in `nats-adapter.integration.mjs`: the request outlasts
-the server, and the post is found waiting there again. How long a request is asked after while the board stays out of
+the server, and the post reaches the board again. How long a request is asked after while the board stays out of
 reach is a unit case.
 
 **A request a paused NATS server leaves unanswered** is a real-system case, in `nats-adapter.integration.mjs`: the
