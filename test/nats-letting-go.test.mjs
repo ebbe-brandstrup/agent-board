@@ -4,6 +4,7 @@ import { getEventListeners } from 'node:events';
 import { RequestError, TimeoutError } from '@nats-io/nats-core';
 import { clientOver } from '../src/nats/board-client.mjs';
 import { openNatsBoard } from '../src/nats/adapter.mjs';
+import { connectWith } from '../src/nats/connect.mjs';
 import { heldRecordOf } from '../src/nats/forwarding.mjs';
 import { patienceOf } from '../src/nats/letting-go.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -217,6 +218,21 @@ test('a request under way as its run is stopped is waited for one request wait f
   await otherWorkFirst();
   assert.equal(outcome.is, 'under way');
   clock.advance(1);
+  await otherWorkFirst();
+  assert.equal(outcome.is, 'given up');
+});
+
+test('a request over a connection made for a run counts in the patience of that run', async () => {
+  const clock = steppedClock();
+  const run = new AbortController();
+  const timing = timingOf(undefined, clock, { signal: run.signal });
+  const patience = patienceOf(timing);
+  const nc = { ...connectionToUnreadBucket({ entries: [] }), request: never };
+  const client = await connectWith({ server: 'nats://stub' }, 'a credential', timing, { patience, transport: async () => nc });
+  run.abort();
+  const outcome = outcomeOf(patience, client.get('BOARD', 'a.subject'));
+  await otherWorkFirst();
+  clock.advance(REQUEST_WAIT_MS);
   await otherWorkFirst();
   assert.equal(outcome.is, 'given up');
 });
