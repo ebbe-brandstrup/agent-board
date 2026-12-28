@@ -101,3 +101,14 @@ history showed the second had been right once.
 
 **Tried and dropped: a forwarder lease beyond the watchdog on every case board.** Five files of 45 failed, as a wait asks after
 its forwarder each quarter of the lease. A case about a stopped or started forwarder asks for such a lease instead.
+
+## 2026-12-28: the other two reviews
+
+- **NATS and the forwarder's pass:** five findings, all fixed. A stopped run now has one request wait, 5 s, for all it lets go of: a
+  server that answers costs a successor nothing, and a silent one cannot hold the stop longer. A forwarder refuses nothing for good
+  by a grants table that is not JSON; the request waits until the table is repaired. That also closes the half-written table
+  found by the readers, which was to be a question.
+- **The local views:** a whole republication can still write its mark over views taken away between two commits, so a member
+  can be told that nothing is unread. It was so before this effort, but the change had claimed to close it. Sent back, with building the
+  views aside and putting them in place in one step as a candidate.
+- One deleted case had guarded something nothing else does, the outbox's rewrite of a swept temporary. It gets a case again.
