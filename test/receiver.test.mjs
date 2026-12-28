@@ -463,7 +463,7 @@ test('a receiver standing by looks again each time a waiter lease is renewed whi
   await walked({ ...agyReceiver, timeout: 2 * PRESENCE_MS }, { presence: () => servedByAnother({ servedUntil: 0 }), conversations: () => promptedInOrder(session, OTHER), says: ({ ofItsTurn }) => (ofItsTurn ? 'running' : undefined) }, asks);
   const looks = asks.filter(({ ask }) => ask === ASKS.says);
   const ofItsTurn = looks.filter((look) => look.ofItsTurn);
-  assert.deepEqual([looks.length - ofItsTurn.length, ofItsTurn.map(({ time }) => time)], [PRESENCE_MS / STANDING_BY_MS, [1, 4 / 3, 5 / 3].map((leases) => leases * PRESENCE_MS)]);
+  assert.deepEqual([looks.length - ofItsTurn.length, ofItsTurn.map(({ time }) => time)], [PRESENCE_MS / STANDING_BY_MS, [1, 4 / 3, 5 / 3, 2].map((leases) => leases * PRESENCE_MS)]);
 });
 
 test('a receiver standing by waits out a board it cannot reach, where one that starts or serves then ends by its refusal', async () => {
