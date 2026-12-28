@@ -23106,11 +23106,9 @@ function processIo() {
     const harness = wrapped ? await harnessLives(await harnessProcess()) : "unknown";
     return processReading({ signalled, parentChanged: sessionEnded(), between: wrapped ? "wrappers" : "nothing", harness });
   };
-  const stops = [];
   const stopSignal = (signals = ["SIGTERM", "SIGINT"], stopping = STOPPING.forcible) => {
     const stop = new AbortController();
     for (const signal of signals) stopping(signal, () => stop.abort());
-    stops.push(stop.signal);
     return stop.signal;
   };
   return {
@@ -23136,7 +23134,6 @@ function processIo() {
     emit,
     env: process.env,
     stopSignal,
-    stopAsked: () => stops.some(({ aborted }) => aborted),
     harnessProcess,
     eventTime: () => started ??= harnessAboveThis().then((above2) => startOf(startedByTheHarness(above2, process.pid), systemClock.now)),
     detach: ({ input, harnessProcess: watching, command }) => startedApart([...commandApart(command), "--harness-process", JSON.stringify(watching)], input),
@@ -23184,7 +23181,6 @@ var THIS_PROCESS = {
 async function ended(outcome2, io2, to = THIS_PROCESS) {
   if (outcome2.gaveUp !== true) await io2.closeBoard();
   finish(outcome2, to);
-  if (outcome2.gaveUp !== true && !io2.stopAsked()) return;
   await Promise.all([to.stdout, to.stderr].map((stream) => new Promise((resolve2) => stream.write("", resolve2))));
   to.exit();
 }

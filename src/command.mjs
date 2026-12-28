@@ -25,7 +25,7 @@ export const EXIT = Object.freeze({ success: 0, refusal: 1, badInvocation: 2 });
 /**
  * @typedef {{ exitCode: number, value: unknown, stderr?: string, stdout?: string, gaveUp?: true }} Outcome the exit status, the one
  *   JSON value to print, and any text for standard error or, in place of the value, for standard output alone; and
- *   whether the run gave up on work still waiting, so its process ends once its outputs are written (`ended`)
+ *   whether the run gave up on the board while it had not answered, so its process ends without closing it (`ended`)
  */
 
 /**

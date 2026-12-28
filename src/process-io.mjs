@@ -52,11 +52,10 @@ const STOPPING = {
  * once it serves. The time of the event a door is run for is when the process its harness
  * started for it began (`startedByTheHarness`, `startOf`), read once.
  * The board is opened once, at its first use, with the command's time limit where it gives one, and
- * `closeBoard` lets it go. `stopAsked` says whether a signal has asked the command to stop, where it takes
- * one (`stopSignal`). The board is given this command's file and this process's environment, which a local
+ * `closeBoard` lets it go. The board is given this command's file and this process's environment, which a local
  * board starts its forwarder from (`forwarderStarter`), with the configuration's file named so that it is found from any folder.
  *
- * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, keptReads: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, begunTurns: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, clock: import('./system-clock.mjs').Clock, closeBoard: () => Promise<void>, stopAsked: () => boolean }}
+ * @returns {import('./command.mjs').CommandIo & { env: Record<string, string | undefined>, harnessProcess: () => Promise<object | undefined>, eventTime: () => Promise<number>, detach: (given: { input: string, harnessProcess: object }) => Promise<object>, receiverEffects: (how?: { watching?: object }) => object, keptReads: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, begunTurns: (member: import('./member-id.mjs').MemberId) => Promise<import('./receiver/read-door.mjs').KeptReads>, clock: import('./system-clock.mjs').Clock, closeBoard: () => Promise<void> }}
  */
 export function processIo() {
   makeTerminalOutputsNow();
@@ -76,11 +75,9 @@ export function processIo() {
     const harness = wrapped ? await harnessLives(await harnessProcess()) : 'unknown';
     return processReading({ signalled, parentChanged: sessionEnded(), between: wrapped ? 'wrappers' : 'nothing', harness });
   };
-  const stops = [];
   const stopSignal = (signals = ['SIGTERM', 'SIGINT'], stopping = STOPPING.forcible) => {
     const stop = new AbortController();
     for (const signal of signals) stopping(signal, () => stop.abort());
-    stops.push(stop.signal);
     return stop.signal;
   };
   return {
@@ -103,7 +100,6 @@ export function processIo() {
     emit,
     env: process.env,
     stopSignal,
-    stopAsked: () => stops.some(({ aborted }) => aborted),
     harnessProcess,
     eventTime: () => (started ??= harnessAboveThis().then((above) => startOf(startedByTheHarness(above, process.pid), systemClock.now))),
     detach: ({ input, harnessProcess: watching, command }) => startedApart([...commandApart(command), '--harness-process', JSON.stringify(watching)], input),
@@ -176,22 +172,20 @@ const THIS_PROCESS = {
 };
 
 /**
- * Ends a command run as its outcome says. Where the run gave up on work still waiting (`gaveUp`),
- * as a read step whose deadline came while the board had not answered, the process ends once both
- * standard outputs are written, with the same exit status and outputs it would have ended with by
- * itself, so a harness waiting for it is not held by a request nobody waits on. The board is not
- * closed then: closing waits for a connection still being made. Every other run closes the board,
- * then finishes; where it was asked to stop, its process then ends once both outputs are written too, as
- * nothing it leaves, such as a connect the server has not answered, is waited for by then.
+ * Ends a command run as its outcome says: closes the board, finishes, and ends the process once both
+ * standard outputs are written. Whatever the run left under way by then is work nobody waits on, such as
+ * the start of a forwarder a wait gave up on or a connect the server has not answered, so it never holds
+ * the process, or a harness waiting for the process to end. A run that says it gave up on the board
+ * (`gaveUp`), as a read step whose deadline came while the board had not answered, does not close it:
+ * closing waits for a connection still being made.
  *
  * @param {import('./command.mjs').Outcome} outcome
- * @param {{ closeBoard: () => Promise<void>, stopAsked: () => boolean }} io
+ * @param {{ closeBoard: () => Promise<void> }} io
  * @param {typeof THIS_PROCESS} [to] where the command finishes, this process unless given
  */
 export async function ended(outcome, io, to = THIS_PROCESS) {
   if (outcome.gaveUp !== true) await io.closeBoard();
   finish(outcome, to);
-  if (outcome.gaveUp !== true && !io.stopAsked()) return;
   await Promise.all([to.stdout, to.stderr].map((stream) => new Promise((resolve) => stream.write('', resolve))));
   to.exit();
 }
@@ -199,7 +193,7 @@ export async function ended(outcome, io, to = THIS_PROCESS) {
 /**
  * Prints a command's outcome on `to`'s standard output as one JSON value on its own line, or the
  * text an outcome carries for standard output alone, writes the outcome's standard error text, and
- * sets `to`'s exit status, leaving the process to end once its output is written.
+ * sets `to`'s exit status.
  *
  * @param {import('./command.mjs').Outcome} outcome
  * @param {{ stdout: { write: (text: string) => unknown }, stderr: { write: (text: string) => unknown }, exitCode?: number }} [to]

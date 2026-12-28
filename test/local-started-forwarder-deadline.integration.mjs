@@ -20,7 +20,7 @@ const TIMED_COMMANDS = {
 
 describe('a command with a time limit on a board whose forwarder start is held', () => {
   for (const [what, { command, args, env = {}, endedQuietly }] of Object.entries(TIMED_COMMANDS)) {
-    test(`${what} answers by its time limit, its first operation not waiting out the start`, async ({ signal }) => {
+    test(`${what} answers by its time limit and exits, neither waiting out the start its first operation asked for`, async ({ signal }) => {
       const board = await newLocalBoard({ leases: LAPSES_ONLY_WHEN_TOLD });
       const held = await heldForwarderEnv(await newScratch());
       let run;
@@ -30,6 +30,8 @@ describe('a command with a time limit on a board whose forwarder start is held',
         run = await startWatched(process.execPath, [commandPath(command), ...args], { env: envOver(board.envOf(), { ...held.env, ...env }), stdio: ['ignore', 'pipe', 'ignore'] });
         const answer = await settles(signal, firstLine(run.child.stdout), 'it answers, though the start it asked for ends only with the case');
         assert.ok(endedQuietly(JSON.parse(answer)), answer);
+        const [status] = await settles(signal, run.exited, 'it exits, though the start it asked for ends only with the case');
+        assert.equal(status, 0);
       } finally {
         await allInTurn([() => run?.kill('SIGKILL'), held.close, board.close]);
       }
