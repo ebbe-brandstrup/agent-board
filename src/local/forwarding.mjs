@@ -263,7 +263,8 @@ async function recordOnceAvailable(folder, watch, openRecord, { progressed, cloc
 }
 
 /**
- * One pass: decides the undecided requests and publishes the record's views where a commit is not yet
+ * One pass: removes, in a run's first, what an earlier forwarder left of the views it was making
+ * (`viewsLeftByOthersRemoved`), decides the undecided requests and publishes the record's views where a commit is not yet
  * published (`publish`). It then returns the unread messages of the members retired since
  * (`returnedToSenders`), before it writes the undeliverable facts that are due (`undeliverableDecided`),
  * as a message returned waits for none. What either writes is counted among what the pass recorded, and
@@ -287,10 +288,10 @@ async function forwardOnce(folder, run, { progressed, stopped }) {
   const grantsNow = async () => (await tablesNow()).grants;
   const lookedBy = await tablesNow();
   try {
-    const taken = await decideRequests(folder, run, { lookedBy, tablesNow }, pass, progressed);
-    await progressed();
     if (!run.leftRemoved) await viewsLeftByOthersRemoved(folder, record, { progressed });
     run.leftRemoved = true;
+    const taken = await decideRequests(folder, run, { lookedBy, tablesNow }, pass, progressed);
+    await progressed();
     await publish(folder, record, { now: run.clock.now, progressed });
     const outcomes = localUndeliverableStore({ folder, record, sayFault });
     const appendsOutcomes = [

@@ -143,7 +143,8 @@ async function viewsLeftRemoved(folder, progressed) {
 
 /**
  * Removes what `viewsLeftRemoved` does, for a forwarder that has just taken the board over from one
- * that may have ended part way through a publication.
+ * that may have ended part way through a publication. It comes before the first decision, which needs
+ * room on the disk these may be filling.
  *
  * @param {object} folder the board folder, as `boardFolder` gives it
  * @param {import('./record-reads.mjs').RecordStore} record the record, open for writing
@@ -159,6 +160,12 @@ export async function viewsLeftByOthersRemoved(folder, record, { progressed }) {
  * `publishAgain` gives, tried again where they are taken away under it too. Each is given the views
  * folder a publication from the first commit is made in.
  *
+ * Where the system refused the work, as on a full disk, the views being made and those set aside are
+ * removed first, so they do not hold the space the board needs to go on, and the failure is thrown whether
+ * or not they could be. No progress is reported meanwhile, as renewing the lease can fail for the same
+ * want of space. A forwarder asked to stop, or killed, leaves them to the next one
+ * (`viewsLeftByOthersRemoved`), so that its stop does not wait for them.
+ *
  * @throws {BoardRefusal} `bad-record` where the views were taken away under each of `MAX_COMMIT_TRIES` writes in a row
  */
 async function publishedAgainWhereLost(folder, write, publishAgain) {
@@ -169,6 +176,7 @@ async function publishedAgainWhereLost(folder, write, publishAgain) {
       return await (tries === 1 ? write(being) : publishAgain(being));
     } catch (error) {
       const comesTo = failedWriteComesTo(error, { roots: [root, being.root], tries, most: MAX_COMMIT_TRIES });
+      if (comesTo !== 'publish-again' && error?.syscall !== undefined) await viewsLeftRemoved(folder, async () => {}).catch(() => {});
       if (comesTo === 'not-a-loss') throw error;
       if (comesTo === 'kept-away') throw new BoardRefusal('bad-record', `the board's views in ${root} were taken away under each of ${tries} tries to write them, so something outside the board keeps removing or replacing them; the board's record still holds every message, and a forwarder publishes the views again once they are left alone. The last try failed with: ${error.message}`);
     }

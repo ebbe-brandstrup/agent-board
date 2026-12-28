@@ -152,6 +152,29 @@ test('a read that began and ended with no views in place gives nothing it read o
   }
 });
 
+for (const [what, { code, attemptedTo }] of Object.entries({
+  'the disk is full': { code: 'ENOSPC', attemptedTo: 'fsync' },
+  'the disk fails': { code: 'EIO', attemptedTo: 'fsync' },
+})) {
+  test(`a publication from the first commit that fails as ${what} leaves none of the views it was making, so they hold no space`, async () => {
+    const { folder, record } = await boardToPublishAgain();
+    try {
+      let commitFiles = 0;
+      const failing = async (synced) => {
+        if (path.basename(synced) === 'commits') commitFiles += 1;
+        if (commitFiles === 2) throw Object.assign(new Error(`${code}: ${attemptedTo}`), { code, syscall: attemptedTo, path: synced });
+        await syncFolder(synced);
+      };
+      await assert.rejects(publish(folder, record, { now: publicationStamp, syncFolder: failing }), (error) => error.code === code);
+      assert.deepEqual((await readdir(folder.root)).filter((name) => /^\.?views/.test(name)), []);
+      await publish(folder, record, { now: publicationStamp });
+      assert.deepEqual((await readByAMember(folder)).received, ALL_THREE);
+    } finally {
+      record.close();
+    }
+  });
+}
+
 for (const [moment, isTheMoment] of Object.entries({
   'as the folder its commit file goes in is made': (folder) => ({ synced }) => synced === folder.views.root,
   "as the folders its members' pages go in are made": (folder) => ({ synced }) => synced === path.dirname(folder.views.source(CRITICS_POSTS)),
