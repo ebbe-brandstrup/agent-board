@@ -300,7 +300,7 @@ async function forwardOnce(folder, run, { progressed, stopped }) {
     await progressed();
     if (pass.recorded > recordedForRequests) await publish(folder, record, { now: run.clock.now, progressed });
     run.lease.checked = await checkNext(folder, record, run.lease.checked, { now: run.clock.now, progressed });
-    return { pass, faults: tables.grants.faults, quiet:isQuietPass({ taken, followed: await run.awaited.followedNow(outcomes, progressed) }) };
+    return { pass, faults: tables.grants.faults, quiet: isQuietPass({ taken, followed: await run.awaited.followedNow(outcomes, progressed) }) };
   } catch (error) {
     if (stopped(error)) return { pass, faults: tables.grants.faults, stopped: true };
     if (!(error instanceof RecordUnavailable)) throw error;
