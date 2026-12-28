@@ -125,7 +125,7 @@ export const HARNESS_SETUPS = Object.freeze({
     summarises: null,
     taskEnded: Object.freeze({
       records: ({ home }) => path.join(home, '.codex', 'sessions'),
-      says: (record) => [...record.matchAll(/"type":"event_msg","payload":\{"type":"(task_started|task_complete|turn_aborted)"/g)].at(-1)?.[1] !== 'task_started',
+      says: (record) => ['task_complete', 'turn_aborted'].includes([...record.matchAll(/"type":"event_msg","payload":\{"type":"(task_started|task_complete|turn_aborted)"/g)].at(-1)?.[1]),
       running: 'esc to interrupt',
     }),
     toolAborted: null,
