@@ -1,6 +1,6 @@
 # Ready for the next release: design
 
-**Journal:** [`journal.md`](../efforts/2026-12-28-release-readiness/journal.md), which holds the measurements this design
+**Journal:** [`journal.md`](../../efforts/2026-12-28-release-readiness/journal.md), which holds the measurements this design
 rests on and the reasons for its choices.
 
 ## 1. What this is for

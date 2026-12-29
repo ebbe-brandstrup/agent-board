@@ -28,7 +28,7 @@ plan names files, contracts and checks, and doesn't repeat its reasons.
   | what the last receiver does, and when the agent is asked | `src/agy/reach-decision.mjs` |
   | the version, what it means, and whether a reader understands an answer | `src/answer-version.mjs` |
 
-- **Tests follow [`TESTING.md`](../TESTING.md)** and its fixtures. A subagent that writes or reviews a test is given that file. An
+- **Tests follow [`TESTING.md`](../../TESTING.md)** and its fixtures. A subagent that writes or reviews a test is given that file. An
   integration or flow case is added only where this plan names one.
 - **Comments and documents say what holds,** never what changed. No line numbers and no counts of things found.
 - **`dist/` is committed.** A task that changes `bin/`, `src/` or `plugins/` runs `node --run build` and commits `dist/` with it.
