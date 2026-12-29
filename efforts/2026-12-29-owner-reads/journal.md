@@ -46,3 +46,14 @@ Fresh Reviewer R1 surfaced 9 findings; all 9 were verified and incorporated:
 7. **Retirements in `revision` & NATS tombstone check:** Include `grants.retired` in local `readerGrantsDigest` and retirements in NATS `thread.=.meta-rev`; validate `publishedListFor(client)` (rejecting `not-granted` tombstones) before comparing `ifChanged`.
 8. **Local `afterOpening` per-stage state:** Track `checked`, `formed`, and `started` independently; `launched()` awaits `starter.launched()` only when `started` was invoked.
 9. **Wiring details:** Include `src/nats/pass-plan.mjs` for passing `grants` to `publishThreads`; use `break` (not `return`) on empty facts in `threadsPublished` so grants reconciliation always runs; have `answerOfListing` pass `{ unchanged: true, revision }` through without adding `means`.
+
+## 2026-12-29 — Review R2 incorporated
+
+Fresh Reviewer R2 surfaced 7 concrete findings; all 7 were verified and incorporated:
+1. **NATS `post --timeout` scoping:** Cap per-request waits, `reasking`, `writeOnce`, and `lastMessages` (`requestStored`) only when `timing.deadline < Infinity && !recordsItsEnd`, leaving `askingOnce`/`stateConsumer`/`pullOne` (used by `take`) and `finishingStop` (`board-read`) untouched.
+2. **Local `needs-compute` record ordering:** Expose each fact's `place` (`seq`) from `publishedMessage` in `src/local/view-answers.mjs` so `local/threads.mjs` sorts all posts and facts by `place` before calling `threadFor`.
+3. **Local/NATS `finished` parity after moving own post out:** `threadFor` returns `finished: false` whenever `!posts.some((post) => isPartyTo(reader, post))`, making A72 unconditionally true on both boards.
+4. **NATS `thread(client, id)` `maySee` & `StandIn` fallback:** Extract pure `mayShowUnder(permissions, address)` and `threadIndexFilters(permissions, thread, participants?)` into `src/nats/permissions.mjs`; pass `mayShowUnder` to `threadShown` and treat `isStandIn(entry)` the same as `entry === undefined`.
+5. **NATS grants reconciliation paging & early return:** Page directional single-subject filters (`fromMemberInThread('*', target)` for `read` diffs, `toMemberInThread('*', target)` for `inbox` diffs) with `client.page`, and return without updating `thread.=.grants` / `thread.=.meta-rev` if `threadPublished` returns `false`.
+6. **NATS `--of` pagination lookahead:** Scan until `limit + 1` matching entries are found (when `!asked.counted`) so `next` is emitted if and only if another matching thread follows.
+7. **Codebase alignment:** Guard `queued === undefined && pending === undefined` in `answerAboutPost` (`src/turn-door.mjs`), update `postMessage` JSDoc in `src/adapter.mjs`, and reference the repo's exact existing test filenames in the plan.
