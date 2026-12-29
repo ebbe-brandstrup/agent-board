@@ -1,8 +1,10 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { notingTheVersion, VERSION_NOTED } from '../src/answer-version.mjs';
 import { runCommand, runSingleCommand } from '../src/command.mjs';
 import { Command, commandTable } from '../src/contract.mjs';
 import { formOf, requiresSomething } from '../src/forms.mjs';
+import { BoardId } from '../src/ids.mjs';
 import { READ, RECEIVE, STATE } from '../src/receiver/commands.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SUBCOMMANDS } from '../src/subcommands.mjs';
@@ -33,6 +35,12 @@ function argumentsWithout(form, left) {
 
 const requirementsOf = (form) => form.options.filter(({ required }) => required).length + form.positionals.length;
 
+/** What `board` prints for `args`, which ask for a contract: its exit status, and the contract without the version it carries as every value does. */
+async function contractPrinted(args) {
+  const { exitCode, value: { version: _, ...contract } } = await runCommand(args, REACHES_NOTHING);
+  return { exitCode, contract };
+}
+
 function assertWholeContract(contract, usage, message) {
   assert.deepEqual(Object.keys(contract), ['usage', 'does', 'prints', 'refuses'], message);
   assert.equal(contract.usage, usage, message);
@@ -42,9 +50,9 @@ function assertWholeContract(contract, usage, message) {
 
 for (const [name, command] of Object.entries(SUBCOMMANDS)) {
   test(`A33 board ${name} --help prints its usage, what it does, prints and refuses, exit 0`, async () => {
-    const { exitCode, value } = await runCommand([name, '--help'], REACHES_NOTHING);
+    const { exitCode, contract } = await contractPrinted([name, '--help']);
     assert.equal(exitCode, 0);
-    assertWholeContract(value, ['board', name, command.arguments].filter(Boolean).join(' '), name);
+    assertWholeContract(contract, ['board', name, command.arguments].filter(Boolean).join(' '), name);
   });
 
   if (requiresSomething(command.form)) {
@@ -56,7 +64,7 @@ for (const [name, command] of Object.entries(SUBCOMMANDS)) {
 
   if (requirementsOf(command.form) > 1) {
     test(`A33 board ${name} missing any one argument it requires is refused bad-invocation, exit 2, with its contract beside why`, async () => {
-      const { value: contract } = await runCommand([name, '--help'], REACHES_NOTHING);
+      const { contract } = await contractPrinted([name, '--help']);
       for (let left = 0; left < requirementsOf(command.form); left += 1) {
         const { exitCode, value } = await runCommand([name, ...argumentsWithout(command.form, left)], REACHES_NOTHING);
         assert.deepEqual([exitCode, value.refused, value.contract], [2, 'bad-invocation', contract], `without requirement ${left}`);
@@ -67,18 +75,48 @@ for (const [name, command] of Object.entries(SUBCOMMANDS)) {
 }
 
 test('A33 board --help prints its own contract and names every subcommand with its arguments and what it does; with no arguments board prints the same and exits 2', async () => {
-  const { exitCode, value } = await runCommand(['--help'], REACHES_NOTHING);
-  const { subcommands, ...own } = value;
+  const { exitCode, contract } = await contractPrinted(['--help']);
+  const { subcommands, ...own } = contract;
   assert.equal(exitCode, 0);
   assertWholeContract(own, 'board <subcommand> [arguments]');
   assert.deepEqual(subcommands, Object.fromEntries(Object.entries(SUBCOMMANDS).map(([name, command]) => [name, { arguments: command.arguments, does: command.does }])));
-  assert.deepEqual(await runCommand([], REACHES_NOTHING), { exitCode: 2, value });
+  assert.deepEqual(await contractPrinted([]), { exitCode: 2, contract });
+});
+
+test('V3: board --help says what the version of its answers is, when it rises and how a program reads it, and every subcommand says that its answers carry it, one added to the table included', async () => {
+  const { contract } = await contractPrinted(['--help']);
+  for (const part of [
+    /carries "version", a whole number/,
+    /rises when [^.]*a field is taken away, renamed, left out at times where it was always given, or changes type or meaning/,
+    /rises when [^.]*a field with a closed set of values \(a thread's `kind`, a member's `state`, `queued`, `verifiedBy`, `filedBy`\) gets a new one/,
+    /rises when [^.]*a subcommand, an option or a refusal's code is renamed or taken away/,
+    /stays when something is only added\./,
+    /compares it for equality with the number it was written for/,
+    /ignores a field it does not know/,
+    /takes a refusal's code it does not know as a refusal\.$/,
+  ]) assert.match(contract.prints, part);
+  for (const name of Object.keys(SUBCOMMANDS)) {
+    const { contract: { prints } } = await contractPrinted([name, '--help']);
+    assert.ok(prints.endsWith(` ${VERSION_NOTED}`), `${name}: ${prints}`);
+  }
+  assert.match(VERSION_NOTED, /carries `version`, which `board --help` explains/);
+  assert.equal(commandTable(notingTheVersion({ stood: STAND_IN })).stood.contract('board stood').prints, '{ "stood": true } Each value carries `version`, which `board --help` explains.');
+});
+
+test('I1, I2: board post --help says what form --id takes, with an example the board takes', async () => {
+  const { value: { does } } = await runCommand(['post', '--help'], REACHES_NOTHING);
+  const [, example] = /for example ([0-9A-Z]+)/.exec(does) ?? [];
+  assert.equal(BoardId.parse(example).toString(), example);
+  assert.match(does, /a ULID in capitals: 26 characters, the digits and the letters A to Z without I, L, O and U, the first no higher than 7/);
+  for (const wrong of [...'ILOU'].map((letter) => example.slice(0, -1) + letter).concat(`8${example.slice(1)}`, example.slice(1), example.toLowerCase())) {
+    assert.throws(() => BoardId.parse(wrong), (error) => error.code === 'bad-record', wrong);
+  }
 });
 
 test('A33 an unknown subcommand is refused bad-invocation with what board --help prints beside why', async () => {
-  const { value: contract } = await runCommand(['--help'], REACHES_NOTHING);
+  const { contract } = await contractPrinted(['--help']);
   for (const name of ['shout', 'constructor']) {
-    assert.deepEqual(await runCommand([name, 'run/critic'], REACHES_NOTHING), { exitCode: 2, value: { refused: 'bad-invocation', why: `board has no subcommand "${name}"`, contract } });
+    assert.deepEqual(await runCommand([name, 'run/critic'], REACHES_NOTHING), { exitCode: 2, value: { version: 1, refused: 'bad-invocation', why: `board has no subcommand "${name}"`, contract } });
   }
 });
 

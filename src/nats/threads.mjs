@@ -1,5 +1,5 @@
-import { parseThread, listingAsked, pageOf, totalOf } from '../thread-listing.mjs';
-import { threadShown, threadsShown, threadStandIn } from '../thread-answers.mjs';
+import { parseThread, listingAsked, pageOf } from '../thread-listing.mjs';
+import { listingGiven, threadShown, threadsShown, threadStandIn } from '../thread-answers.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { STREAM, THREADS } from './layout.mjs';
 import { publishedListFor } from './member-lists.mjs';
@@ -27,7 +27,7 @@ export async function threads(client, given, lookUps) {
   const labels = await labelsListed(client, asked);
   const { given: page, next } = pageOf(labels, asked);
   const entries = (await Promise.all(page.map(({ id }) => entryOf(client, id)))).filter((entry) => entry !== undefined);
-  return { threads: await threadsShown(client.member, entries, { listed, lookUps }), ...(next === undefined ? {} : { next }), ...(asked.counted ? { total: totalOf(labels, asked) } : {}) };
+  return listingGiven({ threads: await threadsShown(client.member, entries, { listed, lookUps }), next, labels, asked });
 }
 
 /** The label of each thread whose entry a listing may give. */

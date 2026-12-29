@@ -476,10 +476,14 @@ var STATE_MEANINGS = Object.freeze({
   deaf: "The member has no receiver attached and its session is not in a turn, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again.",
   offline: "The member's harness has ended, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again."
 });
+var MEMBER_STATES = Object.freeze(Object.keys(STATE_MEANINGS));
+var NO_FORWARDER = "no-forwarder";
+var UNREACHABLE = "unreachable";
 var QUEUED_MEANINGS = Object.freeze({
-  "no-forwarder": "The request is on the board, and no forwarder was found to take it.",
-  unreachable: "The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives."
+  [NO_FORWARDER]: "The request is on the board, and no forwarder was found to take it.",
+  [UNREACHABLE]: "The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives."
 });
+var QUEUED_REASONS = Object.freeze(Object.keys(QUEUED_MEANINGS));
 var QUEUED_REQUESTS = Object.freeze({
   fact: "The fact is recorded once a forwarder takes the request, unless it refuses it, and need not be asked for again; where it stays unrecorded, tell whoever runs the board.",
   post: "The post is delivered once a forwarder takes it, unless it refuses it, and need not be posted again: posting it again makes a second message, unless --id gives its id. `board facts` shows it `delivered` once it is; where it stays undelivered, tell whoever runs the board.",

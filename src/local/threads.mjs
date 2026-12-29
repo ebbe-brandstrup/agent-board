@@ -1,5 +1,5 @@
-import { listingAsked, pageOf, totalOf } from '../thread-listing.mjs';
-import { threadShown, threadsShown, threadStandIn } from '../thread-answers.mjs';
+import { listingAsked, pageOf } from '../thread-listing.mjs';
+import { listingGiven, threadShown, threadsShown, threadStandIn } from '../thread-answers.mjs';
 import { membersShownTo } from './members-shown.mjs';
 import { readViews, unlessTheViewsCannotBeRead } from './view-reads.mjs';
 
@@ -23,7 +23,7 @@ export async function threadsGiven(folder, reader, asked, options) {
     const { given, next } = pageOf(labels, asked);
     const nameOf = new Map(entries.map(({ name, label }) => [label.id, name]));
     const threads = await Promise.all(given.map(({ id }) => unlessTheViewsCannotBeRead(() => views.thread(reader, nameOf.get(id)), threadStandIn(id))));
-    return { threads, ...(next === undefined ? {} : { next }), ...(asked.counted ? { total: totalOf(labels, asked) } : {}) };
+    return listingGiven({ threads, next, labels, asked });
   }, options);
 }
 

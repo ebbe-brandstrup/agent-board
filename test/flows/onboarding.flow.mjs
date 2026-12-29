@@ -8,13 +8,12 @@ const installation = natsInstallations();
 
 describe('onboarding, on a NATS board', () => {
   test('an operator provisions a bare account and runs its forwarder, issues each member a credential its keeper holds, and the members post, listen and read through their keepers', async (t) => {
-    const { server, run, grants, forward, keep } = await installation(t, { provisioned: false });
+    const { server, run, forward, issued, keep } = await installation(t, { provisioned: false });
     assert.deepEqual(await run(['provision'], server.admin), { status: 0, value: { provisioned: server.url } });
     await forward();
     const keeperOf = async (member) => {
-      const issued = await run(['issue', '--as', member, '--grants', grants], server.signingSeed);
-      assert.deepEqual([issued.status, issued.value.member], [0, member], JSON.stringify(issued.value));
-      const kept = await keep(JSON.stringify(issued.value));
+      const kept = await keep(await issued(member, server.signingSeed));
+      assert.equal(kept.first.keeping, member);
       return { BOARD_KEEPER: kept.first.keeper };
     };
     const [asBuilder, asCritic] = [await keeperOf(builder), await keeperOf(critic)];

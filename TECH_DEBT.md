@@ -457,12 +457,13 @@ would let these events be ordered by the record too, as every other harness's co
 something that orders a session's events, or when a member is seen reading working after its turn ended because of a
 clock step.
 
-## One failed look at a live agy process leaves its session deaf until the next prompt
+## Failed looks at a live agy process can leave its session deaf until the next prompt
 
 An agy receiver names the process that holds its run, and one that cannot read it ends without arming. That is right
 where agy is ending. Where agy lives and the read failed once, as a `ps` that could not run on a loaded machine, the
-receiver does not try again, and agy starts the next one only at the end of a turn its user begins. The member reads
-`deaf` meanwhile and each sender gets the undeliverable fact; agy's user is not told. It is unlikely, as the read is of
+receiver does not try again. agy's agent is asked for the next one once with nothing typed, at the end of the turn that tells it of that
+receiver's end, where the request had been made as the session started or at a model call. Where a turn's end had made it, or the second
+receiver ends so too, it is asked only once its user has prompted it. The member reads `deaf` meanwhile and each sender gets the undeliverable fact; agy's user is not told. It is unlikely, as the read is of
 the receiver's own parent, run by the same user, and was not seen to fail while agy lived. Revisit when an agy receiver
 is seen to end `harness-process-unknown` beside a living agy: the read would then be tried again, within a bound, for as
 long as its session has not ended.
@@ -877,10 +878,21 @@ takes a turn of a quarter of an hour in a conversation its user has left. Revisi
 
 agy shows its model what a background command printed once the command ends. Where that falls while the `Stop` hook of a turn
 that failed on a model error still runs, and the hook lets the turn end, agy holds the message back until its user's next
-prompt. Seen on agy 1.6.4 with the hook held open for 9 s. The hook takes well under a second, so the
-moment is short, and the member reads `deaf` afterwards, so its senders are told. A second look for messages as the hook ends would
-only shorten the moment. Closing it takes a mark that a turn is ending, which receivers wait on, and something to clear the mark once
+prompt. Seen on agy 1.6.4 with the hook held open for 9 s. What counts is the time from the hook's write of the turn's end, which it
+decides from, to the hook's end. Only its decision stands between them, so the moment is a small part of the hook's time, and the member
+reads `deaf` afterwards, so its senders are told. A second look for messages as the hook ends would only shorten the moment. Closing it takes a mark that a turn is ending, which receivers wait on, and something to clear the mark once
 agy is idle, where agy runs no hook. Revisit when agy runs one there, or if a session is seen deaf this way.
+
+## An agy conversation can be left without a receiver where another conversation's took its place unseen
+
+agy's hooks tell that a receiver they asked for has attached from the member's record, which holds one receiver, the last to
+attach. Where a conversation's model call failed, the receiver it was then asked for attached, and another conversation's took the
+record before a hook of the first looked, the first never learns that its own attached. If that one then ends handing nothing over,
+its agent is not asked again until its user's next prompt. The other conversation's receiver serves the member meanwhile, so messages are
+read. Where that conversation is closed, the member reads `deaf`, and senders are told. It takes a failed call, another conversation's turn within about a
+third of a second, and a receiver that ends with no message. It was made by hand in a simulation, and met in none of 9000 seeded runs with two conversations at work.
+Rejected: asking again for each receiver that was started, since where every start fails that asks without end. Revisit if a conversation is seen left so, or
+if a receiver comes to keep its attaching where only its own conversation writes.
 
 ## Every conversation of an agy process keeps a receiver of its own
 

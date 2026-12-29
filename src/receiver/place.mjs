@@ -41,7 +41,7 @@ export function placeOf({ serving, own, prompted = [], isNext = false, starting 
 }
 
 /** Whether `serving` is of another conversation than `own`, held by the same harness process. */
-export function isAnotherConversation(serving, own) {
+function isAnotherConversation(serving, own) {
   return serving.session !== undefined && serving.session !== own.session && isSameProcess(serving.harness, own.harness);
 }
 

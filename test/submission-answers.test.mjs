@@ -1,6 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { NO_FORWARDER, UNREACHABLE, answerOfPost, answerOfRead } from '../src/forwarder/submission.mjs';
+import { answerOfPost, answerOfRead } from '../src/forwarder/submission.mjs';
+import { NO_FORWARDER, UNREACHABLE } from '../src/records.mjs';
 
 test("a post's answer is its id and thread once the board holds it, and otherwise its id and why it waits, with the board's own reason where there is one", () => {
   assert.deepEqual(answerOfPost('M', { held: { thread: 'T' } }), { id: 'M', thread: 'T' });

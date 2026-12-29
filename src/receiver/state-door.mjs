@@ -57,13 +57,14 @@ export function turnOfNamed(harness, name, { input, session, env }) {
  *   board's clock: for a door run once per event, when the process its harness started for it began
  * @param {object | undefined} input.process the harness process that made the event, whose turn it
  *   claims or ends; undefined where the door cannot read it
- * @returns {Promise<void>}
+ * @returns {Promise<import('../member-record.mjs').MemberRecord | undefined>} the record as written, undefined where
+ *   there was no turn event to record
  * @throws {BoardRefusal} as the port's `recordLayer` refuses, and as opening the board does
  */
 export async function recordTurn({ board, member, turn, at, process }) {
-  if (turn === undefined) return;
+  if (turn === undefined) return undefined;
   const { port, timing } = await board();
-  await port.recordLayer(member, { ...turn, at, turnLease: timing.leases.turn, ...(process === undefined ? {} : { harness: process }) });
+  return port.recordLayer(member, { ...turn, at, turnLease: timing.leases.turn, ...(process === undefined ? {} : { harness: process }) });
 }
 
 /**
@@ -80,14 +81,15 @@ export async function recordTurn({ board, member, turn, at, process }) {
  * @param {ReturnType<typeof turnOf> | (() => ReturnType<typeof turnOf>)} [input.turn] a pre-resolved turn or thunk returning one
  * @param {number} input.at when the harness made the event, as `recordTurn` takes it
  * @param {object | undefined} input.process the harness process that made the event, as `recordTurn` takes it
- * @returns {Promise<{ turnFailed?: string }>} why the turn event was not recorded, where it was not
+ * @returns {Promise<{ written?: import('../member-record.mjs').MemberRecord, turnFailed?: string }>} the record as
+ *   written, where a turn event was recorded; why it was not recorded, where that failed
  */
 export async function recordTurnBeside(input) {
   const { board, member, harness, given, turn, at, process } = input;
   try {
     const resolved = Object.hasOwn(input, 'turn') ? (typeof turn === 'function' ? turn() : turn) : turnOf(harness, given);
-    await recordTurn({ board, member, turn: resolved, at, process });
-    return {};
+    const written = await recordTurn({ board, member, turn: resolved, at, process });
+    return written === undefined ? {} : { written };
   } catch (error) {
     return { turnFailed: error.message };
   }

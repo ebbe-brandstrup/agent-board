@@ -1,5 +1,5 @@
 import { BoardRefusal, isOfOneMessage } from '../refusal.mjs';
-import { meaningOfQueued } from '../records.mjs';
+import { meaningOfQueued, NO_FORWARDER, UNREACHABLE } from '../records.mjs';
 import { requestFileName } from './requests.mjs';
 import { givenPost, idReused, samePost } from './same-post.mjs';
 import { forwarderAskDue, leaseSlice } from './liveness.mjs';
@@ -8,15 +8,8 @@ const POLL_MS = 20;
 /** How long a submission waits before it tries to reach the board again after a failure. */
 const REACH_RETRY_MS = 500;
 
-/** Why a request waits queued: the board has no forwarder to decide it. */
-export const NO_FORWARDER = 'no-forwarder';
-/** Why a request waits queued: the command's deadline came before the forwarder decided it. */
+/** Why a request waits queued for a door that gives a deadline, besides `QUEUED_REASONS`: the deadline came before the forwarder decided it. */
 export const TIME_LIMIT = 'time-limit';
-/**
- * Why a request waits queued where its outcome could not be checked once it was written: the board was
- * lost, or it answered and refused every check. The last failure's reason goes beside it, as `why`.
- */
-export const UNREACHABLE = 'unreachable';
 
 /**
  * How a member's request reaches the board's forwarder and is answered, the same on every board.
@@ -140,6 +133,16 @@ export function answerOfRead(id, marked) {
  */
 export function answerOfFact(named, marked) {
   return answerOfMark(named, marked, 'fact');
+}
+
+/** What a member's word that a thread is finished prints, `marked` as `answerOfFact` takes it. */
+export function answerOfFinish(thread, marked) {
+  return answerOfFact({ finished: thread }, marked);
+}
+
+/** What a member's word that a thread no longer is finished prints, `marked` as `answerOfFact` takes it. */
+export function answerOfReopen(thread, marked) {
+  return answerOfFact({ reopened: thread }, marked);
 }
 
 function answerOfMark(named, { recorded, ...waiting }, asked) {

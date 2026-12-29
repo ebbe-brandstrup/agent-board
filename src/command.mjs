@@ -1,3 +1,4 @@
+import { versioned } from './answer-version.mjs';
 import { argumentsFor, asksForHelp } from './forms.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { BOARD, SUBCOMMANDS } from './subcommands.mjs';
@@ -58,7 +59,8 @@ export class Answer {
 }
 
 /**
- * Answers one invocation of the `board` command, whose own contract also names its subcommands.
+ * Answers one invocation of the `board` command, whose own contract also names its subcommands. Every value it
+ * prints carries the version of `board`'s answers, whatever the subcommand gave (`versioned`).
  *
  * @param {string[]} args the arguments after the command's name
  * @param {CommandIo} io
@@ -67,6 +69,17 @@ export class Answer {
  *   subcommand it does not have
  */
 export async function runCommand(args, io) {
+  const outcome = await outcomeOf(args, emittingVersioned(io));
+  return { ...outcome, value: versioned(outcome.value) };
+}
+
+/** `io` as a subcommand is given it: nothing is read from it here, and each value it is given to print goes out versioned. */
+function emittingVersioned(io) {
+  return Object.create(io, { emit: { value: (value) => io.emit(versioned(value)) } });
+}
+
+/** @returns {Promise<Outcome>} what `runCommand` answers, its value without the version */
+async function outcomeOf(args, io) {
   const [name, ...rest] = args;
   if (name === undefined) return { exitCode: EXIT.badInvocation, value: boardContract() };
   if (name === '--help') return { exitCode: EXIT.success, value: boardContract() };

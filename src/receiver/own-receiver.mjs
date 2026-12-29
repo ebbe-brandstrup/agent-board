@@ -2,26 +2,31 @@ import { isSameProcess } from '../process-identity.mjs';
 import { ASKS } from './receiver-asks.mjs';
 
 /**
- * Whether a session whose turn is over needs a receiver of its own to stay reachable: where its
- * member is not present, or is present for another session of this same harness process.
+ * Whether a session needs a receiver of its own to stay reachable: where the member has no record;
+ * where its record is about this session and no receiver is attached; and where its record is about
+ * another session and the member is not present, or present for a session of this same harness process.
  *
- * A harness process that starts a new session in place of its old one, as a fork or a clear does,
- * leaves the old session's receiver attached, waking a session nobody watches, so the new session
- * needs its own. A member present for a session of another harness process, or of a process this one
- * cannot tell from its own, is that session's, misconfigured with the same member, which this one
- * does not take over: two sessions taking one receiver from each other would each wake the other in
- * turn.
+ * A session's own record is judged by its receiver, since a session in a turn is present
+ * even with no receiver attached, and nothing would then reach it once the turn is over.
  *
- * @param {{ present: boolean, session?: string, harness?: import('../process-identity.mjs').HarnessProcess }} presence
- *   whether the member is present, and the session and harness process its record names, as the
- *   board's `ownPresence` reads them from the member's own record
+ * Another session's is judged by presence, so nothing is taken from a session of another harness
+ * process that is in a turn. A harness process that starts a new session in place of its old one, as a
+ * fork or a clear does, leaves the old session's receiver attached, waking a session nobody watches, so
+ * the new session needs its own. A member present for a session of another harness process, or of a
+ * process this one cannot tell from its own, is that session's, misconfigured with the same member,
+ * which this one does not take over: two sessions taking one receiver from each other would each wake
+ * the other in turn.
+ *
+ * @param {{ present: boolean, receiverAttached: boolean, session?: string, harness?: import('../process-identity.mjs').HarnessProcess }} presence
+ *   whether the member is present and a receiver attached, and the session and harness process its
+ *   record names, as the board's `ownPresence` reads them from the member's own record
  * @param {{ session: string, harness?: import('../process-identity.mjs').HarnessProcess }} here the
  *   session, and the harness process it runs in, undefined where it cannot be read
  * @returns {boolean}
  */
-export function needsItsOwnReceiver({ present, session, harness }, here) {
-  if (!present) return true;
-  return session !== here.session && isSameProcess(harness, here.harness);
+export function needsItsOwnReceiver({ present, receiverAttached, session, harness }, here) {
+  if (session === here.session) return !receiverAttached;
+  return !present || isSameProcess(harness, here.harness);
 }
 
 /**

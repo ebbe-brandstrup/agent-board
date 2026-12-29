@@ -12,7 +12,7 @@ export const RECEIVER_FILE = 'board-receive.mjs';
 export const RECEIVER_WAIT_MS = 500;
 
 /**
- * The one command line `Stop` asks the agent to run: the plugin's own
+ * The one command line the hooks ask the agent to run: the plugin's own
  * receiver, as the member, for the agy harness. The receiver reads its conversation from
  * `ANTIGRAVITY_SOURCE_METADATA` in the command's environment, so the command line is identical
  * across conversations and an exact permission rule can name it before any conversation exists.
@@ -30,13 +30,28 @@ export function receiverCommand({ pluginRoot, member }) {
 }
 
 /**
- * What `Stop` tells the agent, which agy gives it as a system message.
+ * What a session's start or a model call tells the agent, which agy gives it as a system message. The turn may hold work
+ * of its own, which a request to end it would cut short.
+ *
+ * @param {string} command the receiver's command line
+ * @returns {string}
+ */
+export function startInstruction(command) {
+  return `${toStart(command)}\n\nThen go on with what you were doing.`;
+}
+
+/**
+ * What a turn's end tells the agent it sends back, which agy gives it as a system message.
  *
  * @param {string} command the receiver's command line
  * @returns {string}
  */
 export function stopInstruction(command) {
-  return `Start the agent board's receiver now: use run_command to run exactly this command line, in the background, with WaitMsBeforeAsync ${RECEIVER_WAIT_MS}, and do not wait for it, so that a message posted to you wakes you. Run it nowhere else and change nothing in it:\n\n${command}\n\nThen end your turn.`;
+  return `${toStart(command)}\n\nThen end your turn.`;
+}
+
+function toStart(command) {
+  return `Start the agent board's receiver now: use run_command to run exactly this command line, in the background, with WaitMsBeforeAsync ${RECEIVER_WAIT_MS}, and do not wait for it, so that a message posted to you wakes you. Run it nowhere else and change nothing in it:\n\n${command}`;
 }
 
 const SAFE_WORD = /^[\w@%+=:,./-]+$/;

@@ -124,8 +124,8 @@ const keptReadsUntil = (renewalDue, { deadline }) => ({ ask: ASKS.keptReads, unt
  * - `{ ask: ASKS.time }`: the time, in milliseconds.
  * - `{ ask: ASKS.harnessProcess }`: the harness process the session runs in, undefined where it cannot be read.
  * - `{ ask: ASKS.armed }`: the member's armed receiver, undefined where none is armed.
- * - `{ ask: ASKS.presence }`: the member's presence, `{ present, receiver?, session?, harness?, servedUntil? }`, from its own record as
- *   its last write left it, as the board's `ownPresence` reads it.
+ * - `{ ask: ASKS.presence }`: the member's presence from its own record as its last write left it, as the board's `ownPresence`
+ *   answers it (`ownPresenceOf`).
  * - `{ ask: ASKS.record, event }`: anything, once `event` (`member-events.mjs`) is recorded on the member's record.
  * - `{ ask: ASKS.startRun, session, holder, keptForItsHolder }`: nothing, once a run of `session` is
  *   started, or kept where `keptForItsHolder` and the harness process `holder` holds it.

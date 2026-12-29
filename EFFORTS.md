@@ -6,6 +6,26 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### release-readiness — 2026-12-29
+
+**An agy session stays in reach however many messages come without a pause, and every answer of `board` says which form it has.**
+agy lets a hook send its agent back ten times in one turn, and the board started each next receiver that way, so a member
+written to faster than it answered went deaf until its user typed. Its agent is now asked at the model call that shows it a
+message, which spends no send-back. On the real agy a session reads twelve messages, each posted as the last is read, and
+goes on listening, and a message handed over while a model call fails is read with nothing typed.
+
+Every value `board` prints begins with a version, one whole number that rises only where a program written for the number
+before could be wrong, and `board keep` reads `board issue` by it. `board post --help` says what form `--id` takes, with an
+example the board takes.
+
+It learned that each hole in the asking had one shape: something remembered stood for a fact it was not. A request that had been made stood for a
+receiver that ran, the member's record for the conversation's own receiver, and a process that could not be read for
+another one. Each went away once the fact itself was kept, and none by adding a condition. Most were found by simulated
+runs drawn at random, with calls that fail and processes that end, before any was seen in a session. And it learned to break a new
+test on the real program: the case that no turn's end asks was green while one did, as agy puts words of its own before what a hook says.
+
+[design](specs/done/2026-12-28-203000-release-readiness-design.md) · [plan](specs/done/2026-12-28-203000-release-readiness-plan.md) · [journal](efforts/2026-12-28-release-readiness/journal.md)
+
 ### robust-gate — 2026-12-28
 
 **A failing full gate now means a fault.** The gate had failed on branches that touched nothing the failing tests cover, so

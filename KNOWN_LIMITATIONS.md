@@ -135,6 +135,19 @@ the moment that agy runs its hooks for that end.
 
 See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#agy-drops-a-message-handed-over-while-it-ends-a-failed-turn).
 
+## With several agy conversations open, one can stop hearing the board until you type
+
+**What happens.** One of the conversations is left with nothing listening for it. While another one is open it takes the member's
+messages, so you notice nothing. If you close that other one, the board shows the member as `deaf`, and senders are told that their messages could
+not be delivered.
+
+**When.** Only in agy, with two or more conversations at work in one agy process, where a model error ends a turn of one and the other begins
+a turn within the same third of a second. It has not been seen in a real session.
+
+**What to do.** Type any prompt in the conversation that is left: it listens again and is given what waited.
+
+See [the entry in `TECH_DEBT.md`](TECH_DEBT.md#an-agy-conversation-can-be-left-without-a-receiver-where-another-conversations-took-its-place-unseen).
+
 ## Each open agy conversation keeps a small program running until agy exits
 
 **What happens.** Every conversation you open in one agy process with `/new`, `/clear` or `/fork` keeps a board receiver of its

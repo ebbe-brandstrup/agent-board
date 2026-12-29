@@ -342,6 +342,15 @@ export function boardPortSuite(openBoard, { capabilities, verifiesSenders }) {
       assert.deepEqual([present, receiver?.toString(), of?.toString()], [true, newer.toString(), session.toString()]);
     });
 
+    test("a member's own presence given the record its turn event left is what a look at the board then gives", async () => {
+      const port = portAs();
+      await armedOn(port, BoardId.fresh(systemClock), LEASE_PAST_EVERY_RUN);
+      const written = await port.recordLayer(critic, { kind: 'turn-started', session, at: first, turnLease: LONG_TTL_MS });
+      const given = await port.ownPresence(critic, { written });
+      assert.deepEqual([given.present, given.receiverAttached], [true, true]);
+      assert.deepEqual(given, await port.ownPresence(critic));
+    });
+
     test('of receivers armed at once in place of the same one, exactly one is answered that it is the armed one, and it stays so', async () => {
       const replaces = BoardId.fresh(systemClock);
       await armedOn(portAs(), replaces);

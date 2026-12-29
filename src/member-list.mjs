@@ -81,4 +81,14 @@ export function statesSaid(listed) {
   return { ...Object.fromEntries(others.map(({ state }) => [state, meaningOfState(state)])), ...(retired.length === 0 ? {} : { retired: MEANING_OF_THE_RETIRED }) };
 }
 
+/**
+ * What a listing of members prints.
+ *
+ * @param {{ state: string, retiredTo?: MemberId }[]} members as `withStates` gives them
+ * @returns {{ members: object[], means: Record<string, string> }} the members, with what each state among them means (`statesSaid`)
+ */
+export function answerOfMembers(members) {
+  return { members, means: statesSaid(members) };
+}
+
 const isRetired = ({ retiredTo }) => retiredTo !== undefined;

@@ -21,7 +21,7 @@ import { readForwarderLease } from '../src/local/forwarder-record.mjs';
 import { FORWARDER_LOG } from '../src/local/forwarder-starter.mjs';
 import { linesSaid } from './support/places/local/forwarder-output.mjs';
 import { commandPath, doorPath } from './support/places/commands.mjs';
-import { allInTurn, endProcessTree, isRunning, isStopped, runProcess, startWatched, valueOf } from './support/places/run-board.mjs';
+import { allInTurn, endProcessTree, isRunning, isStopped, runProcess, saidIn, startWatched, valueOf } from './support/places/run-board.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
 const newScratch = scratchFolders('board-started-');
@@ -162,7 +162,7 @@ describe('a command stopped while the forwarder it started claims the board', ()
       await eventually(signal, () => startOutputsLeft(board), (left) => left.length === 0, 'the forwarder has claimed the board, and its output is no longer under the name it started with');
       run.kill('SIGCONT');
       const [answer, status] = await Promise.all([firstLine(run.child.stdout), run.exited]);
-      assert.deepEqual([status, JSON.parse(answer || '{}')], [[0, null], { present: false, means: MEANING_OF_ABSENCE }], answer);
+      assert.deepEqual([status, saidIn(answer)], [[0, null], { present: false, means: MEANING_OF_ABSENCE }], answer);
       const said = await eventually(signal, () => linesSaid(path.join(board.folder, FORWARDER_LOG)), (lines) => lines.length > 0, "the forwarder's first line in the board's output file");
       assert.deepEqual(said[0], { forwarding: board.folder });
     } finally {
@@ -256,7 +256,7 @@ describe('the command the board is run from', () => {
     const linked = path.join(await newScratch(), 'board-link');
     await symlink(commandPath('board'), linked);
     const { status, stdout } = await runProcess(process.execPath, [linked, 'post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'by link'], { env: board.envOf() });
-    assert.deepEqual([status, JSON.parse(stdout).queued], [0, undefined]);
+    assert.deepEqual([status, saidIn(stdout).queued], [0, undefined]);
     await theOneForwarder(signal, board);
   });
 

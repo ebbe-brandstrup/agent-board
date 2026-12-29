@@ -2,8 +2,8 @@ import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { armedReceiverOf } from '../src/member-record.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { answerOfPresence, presenceOf, servedUntil, stateOf, withRetirement } from '../src/member-state.mjs';
-import { waiter, harness, text, at, record, attached, alive } from './support/values/member-records.mjs';
+import { answerOfPresence, ownPresenceOf, presenceOf, servedUntil, stateOf, withRetirement } from '../src/member-state.mjs';
+import { session, waiter, harness, text, at, record, attached, alive } from './support/values/member-records.mjs';
 
 test('a harness that ended is offline from its end', () => {
   const ended = attached({ ended: text(5) });
@@ -100,6 +100,31 @@ test("a member is present until the later of its live waiter lease and its live 
   assert.deepEqual(presenceOf(attached({ until: text(5) }), alive(10)), { present: false });
   assert.deepEqual(presenceOf(attached(), { now: at(10), harnessLives: 'gone' }), { present: false });
   assert.deepEqual(presenceOf(undefined, alive(10)), { present: false });
+});
+
+test("a member's own presence says whether its receiver is attached and whether it ended, in a turn or not", () => {
+  const inATurn = { turn: 'in', turnSince: text(2), turnUntil: text(40) };
+  const lapsed = { until: text(5) };
+  const ended = { until: undefined, waiterSince: undefined, waiterEnded: text(5) };
+  const gone = { now: at(10), harnessLives: 'gone' };
+  const facts = (held, reading = alive(10)) => {
+    const { present, receiverAttached, receiverEnded } = ownPresenceOf(held, reading);
+    return { present, receiverAttached, receiverEnded };
+  };
+  assert.deepEqual(facts(attached()), { present: true, receiverAttached: true, receiverEnded: false }, 'attached between turns');
+  assert.deepEqual(facts(attached(inATurn)), { present: true, receiverAttached: true, receiverEnded: false }, 'attached in a turn');
+  assert.deepEqual(facts(attached(lapsed)), { present: false, receiverAttached: false, receiverEnded: false }, 'lapsed between turns');
+  assert.deepEqual(facts(attached({ ...lapsed, ...inATurn })), { present: true, receiverAttached: false, receiverEnded: false }, 'lapsed in a turn');
+  assert.deepEqual(facts(attached(ended)), { present: false, receiverAttached: false, receiverEnded: true }, 'ended between turns');
+  assert.deepEqual(facts(attached({ ...ended, ...inATurn })), { present: true, receiverAttached: false, receiverEnded: true }, 'ended in a turn');
+  assert.deepEqual(facts(attached(), gone), { present: false, receiverAttached: false, receiverEnded: false }, 'its lease live and its harness process gone, between turns');
+  assert.deepEqual(facts(attached(inATurn), gone), { present: false, receiverAttached: false, receiverEnded: false }, 'its lease live and its harness process gone, in a turn');
+  assert.deepEqual(facts(record({ until: text(30) })), { present: true, receiverAttached: true, receiverEnded: false }, "a heartbeat's lease, which names no receiver");
+});
+
+test("a member's own presence names what its record holds and until when its receiver serves, and leaves out what the record does not hold", () => {
+  assert.deepEqual(ownPresenceOf(attached(), alive(10)), { present: true, receiver: waiter, session: session.toString(), harness, receiverAttached: true, receiverEnded: false, servedUntil: at(30) });
+  assert.deepEqual(ownPresenceOf(undefined, alive(10)), { present: false, receiverAttached: false, receiverEnded: false });
 });
 
 test('a presence is answered as it is, and an absence with what it means for a message posted to the member and how the member becomes present', () => {

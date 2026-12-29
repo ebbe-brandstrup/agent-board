@@ -1,16 +1,18 @@
 import { listenOnce, postMessage, saidOfMember } from './adapter.mjs';
+import { notingTheVersion, VERSION_SAID } from './answer-version.mjs';
 import { attachmentsTaken } from './attachments.mjs';
 import { memberBrief } from './agy/member-brief.mjs';
 import { agyLaunchRecipe, agyPermissionRules, agySettings } from './agy/permissions.mjs';
 import { commandTable, contractStated } from './contract.mjs';
 import { fileRequest, finishRequest, placeRequest, reopenRequest } from './forwarder/requests.mjs';
-import { answerOfFact, answerOfRead } from './forwarder/submission.mjs';
+import { answerOfFact, answerOfFinish, answerOfRead, answerOfReopen } from './forwarder/submission.mjs';
 import { A_GRANT_TAKES_A_NEW_CREDENTIAL } from './listing.mjs';
-import { statesSaid } from './member-list.mjs';
+import { answerOfMembers } from './member-list.mjs';
 import { answerOfPresence } from './member-state.mjs';
 import { fieldsGiven } from './post-fields.mjs';
 import { BoardId } from './ids.mjs';
 import { BoardRefusal } from './refusal.mjs';
+import { answerOfListing, answerOfThread } from './thread-answers.mjs';
 import { isAThreadOfTheBoard, withDeclared, withSaid } from './turn-record.mjs';
 import { DEFAULT_THREADS, MAX_THREADS } from './thread-listing.mjs';
 
@@ -50,7 +52,7 @@ const INSTALLATION_REFUSALS = Object.freeze({
 /** What `board` itself says beside its subcommands. */
 export const BOARD = contractStated({
   does: 'Posts messages to other agents, listens for and reads those sent to you, and shows what became of each. Run `board <subcommand> --help` for the whole contract of one subcommand.',
-  prints: 'One JSON value on standard output, exit 0; `forward` and `keep` print one a line while they run. A refusal prints { "refused": "<code>", "why" }, exit 1. A bad invocation prints { "refused": "bad-invocation", "why", "contract" }, exit 2. A subcommand that needs arguments, run with none, prints its contract, exit 2.',
+  prints: `One JSON value on standard output, exit 0; \`forward\` and \`keep\` print one a line while they run. A refusal prints { "refused": "<code>", "why" }, exit 1. A bad invocation prints { "refused": "bad-invocation", "why", "contract" }, exit 2. A subcommand that needs arguments, run with none, prints its contract, exit 2. ${VERSION_SAID}`,
   refuses: { 'bad-invocation': 'no subcommand, or one it does not have', 'board-failed': 'a fault no other code names; `why` says what' },
 });
 
@@ -75,10 +77,10 @@ async function attached(port, { from, to, id, files }, io) {
  * values read from that form. Each `run` takes those values and the command's `io`, and returns the
  * one JSON value to print.
  */
-export const SUBCOMMANDS = commandTable({
+export const SUBCOMMANDS = commandTable(notingTheVersion({
   post: {
     form: '--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... <text>',
-    does: 'Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --attach <file>, as often as needed, sends a file with it: the file is first copied into the folder the recipient has for files, under the id of the message, where the recipient reads it by the path the message names; the copy stays there whatever becomes of the post. --id is the id to post under: posting again under it with the same sender, recipient, parent, thread, fields, attachments and text is the same post, never a second one.',
+    does: 'Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --attach <file>, as often as needed, sends a file with it: the file is first copied into the folder the recipient has for files, under the id of the message, where the recipient reads it by the path the message names; the copy stays there whatever becomes of the post. --id is the id to post under, a ULID in capitals: 26 characters, the digits and the letters A to Z without I, L, O and U, the first no higher than 7, for example 01ARYZ6S41TSV4RRFFQ69G5FAV; without it the board makes one. Posting again under it with the same sender, recipient, parent, thread, fields, attachments and text is the same post, never a second one.',
     prints: "{ id, thread } once delivered. { id, queued, means } where the request waits on the board: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.",
     refuses: { ...REQUEST_REFUSALS, 'too-large': "the text is over the board's limit; `why` gives it", retired: "the recipient is retired and takes no new posts; `why` names its successor, to write to instead, and not under an --id this refusal was given for", 'unknown-parent': '--reply-to names a message the board does not hold or the sender may not read', 'unknown-thread': "--thread names a thread the board does not hold, or whose first message is neither to nor from the post's sender or recipient", 'bad-field': 'a field is malformed, given twice, or `project` or `effort`, which the grants give; `why` says which', 'no-attachments': "--attach: the recipient's grants entry names no folder for files, or the folder is not there on this machine or cannot be written, so the recipient could not read them; nothing is posted", 'id-reused': 'the board holds a different post under --id, or another file was sent under it by the same name', unconfirmed: 'the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries' },
     run: async ({ from, to, id, replyTo, thread, field, question, attach, text }, io) => {
@@ -108,7 +110,7 @@ export const SUBCOMMANDS = commandTable({
     refuses: { ...REQUEST_REFUSALS, 'unknown-message': 'the board holds no such message, or <id> may not read it', 'not-granted': "<id> may read the message and not move it, or this operating-system user or the credential is not the member's", 'unknown-thread': "the board holds no such thread, or its first message is neither to nor from the message's sender or recipient" },
     run: async ({ msg, into, as }, io) => {
       const thread = into === 'new' ? msg : into;
-      return logged(io, as, msg, fileRequest({ thread }), { filed: msg, thread });
+      return answerOfFact({ filed: msg, thread }, await logged(io, as, msg, fileRequest({ thread })));
     },
   },
   place: {
@@ -118,7 +120,7 @@ export const SUBCOMMANDS = commandTable({
     refuses: { ...REQUEST_REFUSALS, 'unknown-thread': NOT_ITS_THREAD },
     run: async ({ thread, as, project, effort }, io) => {
       if (project === undefined && effort === undefined) throw new BoardRefusal('bad-invocation', 'needs --project or --effort, or both');
-      return logged(io, as, thread, placeRequest({ project, effort }), { placed: thread, project, effort });
+      return answerOfFact({ placed: thread, project, effort }, await logged(io, as, thread, placeRequest({ project, effort })));
     },
   },
   finish: {
@@ -126,14 +128,14 @@ export const SUBCOMMANDS = commandTable({
     does: 'Records that the thread <thread> is finished for the member <id>, and for no other. `board reopen` takes it back.',
     prints: `{ finished }, the thread, once recorded. ${WAITS}`,
     refuses: { ...REQUEST_REFUSALS, 'unknown-thread': NOT_ITS_THREAD },
-    run: async ({ thread, as }, io) => logged(io, as, thread, finishRequest(), { finished: thread }),
+    run: async ({ thread, as }, io) => answerOfFinish(thread, await logged(io, as, thread, finishRequest())),
   },
   reopen: {
     form: '<thread> --as <id>',
     does: 'Records that the thread <thread>, finished for the member <id>, no longer is.',
     prints: `{ reopened }, the thread, once recorded. ${WAITS}`,
     refuses: { ...REQUEST_REFUSALS, 'unknown-thread': NOT_ITS_THREAD },
-    run: async ({ thread, as }, io) => logged(io, as, thread, reopenRequest(), { reopened: thread }),
+    run: async ({ thread, as }, io) => answerOfReopen(thread, await logged(io, as, thread, reopenRequest())),
   },
   ask: {
     form: '<ask> --as <id> [--message <msg>]',
@@ -167,17 +169,14 @@ export const SUBCOMMANDS = commandTable({
     does: `Lists the threads the member <id> has a message in, sent or received, the one with the latest message first. Every limit given applies together: --open, those not finished for <id>; --kind, as often as needed, those of a kind, \`conversation\`, \`unfiled\` (replies nobody has filed yet) or \`aside\` (replies an agent marked as no part of a conversation), the first two without it; --project and --effort, those of the project and effort they were placed in, or started from. --limit is how many to give, ${DEFAULT_THREADS} without it and ${MAX_THREADS} at most; 0 with --open gives the total alone. --after takes the \`next\` of the page before.`,
     prints: '{ threads, next, total, means }: each thread { id, project, effort, first, last, lastFrom, unread, finished, filings, kind, participants }, `unread` being how many of its messages to <id> are unread, neither read nor returned to their sender, `finished` whether it is for <id>, `filings` how many of its messages were filed which way, and `participants` the others in it, each as `board members` lists one, with { id, unreadable } in the place of a thread the listing cannot be read of; `next` where more follow; `total`, { threads, unread }, on the first page with --open: how many threads match, and how many hold a message to <id> that is unread; `means` as `board members` gives it. On a NATS board what was just recorded shows a moment later.',
     refuses: { ...BOARD_REFUSALS, 'not-granted': 'the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential', 'bad-position': '--after is not the `next` of a page' },
-    run: async ({ as, open, kind: kinds, project, effort, after, limit }, io) => {
-      const page = await (await io.port()).threads(as, { open, kinds, project, effort, after, limit });
-      return { ...page, means: statesSaid(page.threads.flatMap(({ participants = [] }) => participants)) };
-    },
+    run: async ({ as, open, kind: kinds, project, effort, after, limit }, io) => answerOfListing(await (await io.port()).threads(as, { open, kinds, project, effort, after, limit })),
   },
   thread: {
     form: '<thread> --as <id>',
     does: 'Shows the messages to and from the member <id> that are in the thread <thread> now, whole.',
     prints: '{ posts }, oldest first, each as `board show` gives it with its `facts` as `board facts` gives them, and { id, unreadable } in the place of one the board holds and cannot read.',
     refuses: { ...BOARD_REFUSALS, 'unknown-thread': 'the board holds no such thread, or no message to or from <id> is in it now' },
-    run: async ({ thread, as }, io) => ({ posts: await (await io.port()).thread(as, thread) }),
+    run: async ({ thread, as }, io) => answerOfThread(await (await io.port()).thread(as, thread)),
   },
   heartbeat: {
     form: '--as <id> [--ttl <ms>]',
@@ -192,7 +191,7 @@ export const SUBCOMMANDS = commandTable({
   facts: {
     form: '<msg> --as <id>',
     does: "Shows what became of the message <msg>, to its sender or its recipient, or to a member that may read its sender's posts or its recipient's inbox.",
-    prints: 'Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do. It is given with `returned`, or with `undeliverable` where the message is not returned, and with neither once the message is read. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.',
+    prints: 'Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do. It is given with `returned`, or with `undeliverable` where the message is not returned, and with neither once the message is read. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { version } alone for a message the board does not hold or <id> may not read.',
     refuses: { ...BOARD_REFUSALS, 'bad-record': 'a fact of the message is held and cannot be read, or the board was made by another build' },
     run: async ({ msg, as }, io) => (await io.port()).facts(as, msg),
   },
@@ -222,10 +221,7 @@ export const SUBCOMMANDS = commandTable({
     does: 'Lists the members that <id> may post to, to choose a recipient by who it is and by whether it is there to read. A grant of a prefix covers every member under it, one defined later and <id> itself included.',
     prints: '{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, recorded, state, since, retiredTo }, where a field its grants entry does not give is left out, as is `since` where it is unknown and `retiredTo` where the member is not retired; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `recorded` is true where the grants let you record its messages, as a session does what its owner types; `state` is as `board state` gives it; `retiredTo` is the successor of a retired member; and `means` says once, for each state among those not retired, what it means for a message posted now, and what to do, and under `retired`, where any is, what being retired means.',
     refuses: { ...BOARD_REFUSALS, 'not-granted': 'the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential' },
-    run: async ({ as }, io) => {
-      const members = await (await io.port()).members(as);
-      return { members, means: statesSaid(members) };
-    },
+    run: async ({ as }, io) => answerOfMembers(await (await io.port()).members(as)),
   },
   posts: {
     form: '--as <id> --from <id>',
@@ -277,7 +273,7 @@ export const SUBCOMMANDS = commandTable({
     form: '',
     does: "Keeps a member's credential for that member's commands, until SIGTERM or SIGINT (NATS board only). It reads on standard input what `board issue` printed. Start the member's session with BOARD_KEEPER set to the socket it prints.",
     prints: '{ keeping, keeper }, the member and the socket, then { stopped }.',
-    refuses: { 'not-supported': INSTALLATION_REFUSALS['not-supported'], 'bad-credential': 'standard input is not what `board issue` printed for this board', 'bad-config': BOARD_REFUSALS['bad-config'] },
+    refuses: { 'not-supported': INSTALLATION_REFUSALS['not-supported'], 'bad-credential': 'standard input is not what `board issue` printed for this board, or its `version` is not the one this build prints: issue the credential again with `board issue`', 'bad-config': BOARD_REFUSALS['bad-config'] },
     run: async (_, io) => {
       const { keep } = await io.board();
       if (keep === undefined) throw new BoardRefusal('not-supported', 'a keeper runs on the NATS board only');
@@ -305,11 +301,11 @@ export const SUBCOMMANDS = commandTable({
     refuses: { ...INSTALLATION_REFUSALS, 'not-granted': 'the user may not make streams and buckets', 'bad-record': "the board holds another build's records; nothing was changed, and `why` gives the steps that start a new one" },
     run: async (_, io) => (await installationOf(io)).provision({ input: await io.readStdin() }),
   },
-});
+}));
 
-/** Asks the board to record the member's word `request` on a post or a thread, answered as `named`. */
-async function logged(io, member, about, request, named) {
-  return answerOfFact(named, await (await io.port()).recordInTheLog(member, { about, request }));
+/** Asks the board to record the member's word `request` on a post or a thread, and resolves to whether it is recorded, as `answerOfFact` takes it. */
+async function logged(io, member, about, request) {
+  return (await io.port()).recordInTheLog(member, { about, request });
 }
 
 async function installationOf(io) {

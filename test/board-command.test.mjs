@@ -51,14 +51,14 @@ test("a heartbeat without --ttl keeps its member present for the board's presenc
 test('board heartbeat prints the presence the port answers, whatever it is, and nothing it asked for', async () => {
   for (const answered of [{ present: true, until: '2026-12-01T10:00:00.000Z' }, { present: false }]) {
     const io = { board: async () => ({ port: { heartbeat: async () => answered, successorOf: async () => undefined }, timing: timingOf({}, virtualClock()) }) };
-    assert.deepEqual(await runCommand(['heartbeat', '--as', 'run/critic'], io), { exitCode: 0, value: answerOfPresence(answered) }, JSON.stringify(answered));
+    assert.deepEqual(await runCommand(['heartbeat', '--as', 'run/critic'], io), { exitCode: 0, value: { version: 1, ...answerOfPresence(answered) } }, JSON.stringify(answered));
   }
 });
 
 test('board present prints whether the member is present and what an absence means, and nothing of its receiver or session', async () => {
   for (const present of [true, false]) {
     const port = { present: async () => ({ present, receiver: 'r', session: 's', harness: {} }), successorOf: async () => undefined };
-    assert.deepEqual(await runCommand(['present', 'run/critic'], { port: async () => port }), { exitCode: 0, value: answerOfPresence({ present }) });
+    assert.deepEqual(await runCommand(['present', 'run/critic'], { port: async () => port }), { exitCode: 0, value: { version: 1, ...answerOfPresence({ present }) } });
   }
 });
 
@@ -66,7 +66,7 @@ test('board read prints a read that waits with why and what it means, and one th
   const id = '01ARYZ6S41TSV4RRFFQ69G5FAV';
   for (const marked of [{ recorded: true }, { recorded: false, queued: 'no-forwarder' }]) {
     const { exitCode, value } = await runCommand(['read', id, '--as', 'run/critic'], { port: async () => ({ markRead: async () => marked }) });
-    assert.deepEqual([exitCode, { ...value, read: value.read.toString() }], [0, answerOfRead(id, marked)]);
+    assert.deepEqual([exitCode, { ...value, read: value.read.toString() }], [0, { version: 1, ...answerOfRead(id, marked) }]);
   }
 });
 
@@ -74,7 +74,7 @@ test("board state prints the member's state and since as the port gives them, fo
   const asked = [];
   const port = { memberState: async (member) => { asked.push(String(member)); return { state: 'listening', since: '2026-12-01T10:00:00.000Z' }; }, successorOf: async () => undefined };
   const { exitCode, value } = await runCommand(['state', 'run/critic'], { port: async () => port });
-  assert.deepEqual([exitCode, value, asked], [0, { state: 'listening', since: '2026-12-01T10:00:00.000Z' }, ['run/critic']]);
+  assert.deepEqual([exitCode, value, asked], [0, { version: 1, state: 'listening', since: '2026-12-01T10:00:00.000Z' }, ['run/critic']]);
 });
 
 test('A55 board state, board present and board heartbeat ask who the member named is retired to, and say it', async () => {
@@ -90,11 +90,12 @@ test('A55 board state, board present and board heartbeat ask who the member name
 
 const [POST, THREAD] = ['01ARYZ6S41TSV4RRFFQ69G5FAV', '01ARYZ6S41TSV4RRFFQ69G5FAW'];
 
-test('board post gives the port the thread, the fields and the question it was given', async () => {
+test('board post gives the port the thread, the fields and the question it was given, and prints what the port answers', async () => {
   const posted = [];
   const port = { post: async (message) => { posted.push(message); return { id: POST, thread: THREAD }; } };
-  const { exitCode } = await runCommand(['post', '--from', 'run/critic', '--to', 'owner', '--thread', THREAD, '--field', 'status=done', '--question', 'tracker:7', 'hi'], { port: async () => port });
+  const { exitCode, value } = await runCommand(['post', '--from', 'run/critic', '--to', 'owner', '--thread', THREAD, '--field', 'status=done', '--question', 'tracker:7', 'hi'], { port: async () => port });
   assert.deepEqual([exitCode, String(posted[0]?.thread), posted[0]?.fields], [0, THREAD, { status: 'done', question: { source: 'tracker', id: '7' } }]);
+  assert.deepEqual(value, { version: 1, id: POST, thread: THREAD });
 });
 
 /**
@@ -171,8 +172,8 @@ test('each word on a post or a thread is asked of the port as what it is, and is
     const port = { recordInTheLog: async (member, given) => { asked.push([String(member), String(given.about), JSON.parse(JSON.stringify(given.request))]); return answers.shift(); } };
     const [held, waiting] = [await runCommand([...args, '--as', 'owner'], { port: async () => port }), await runCommand([...args, '--as', 'owner'], { port: async () => port })];
     assert.deepEqual(asked[0], ['owner', about, request], args.join(' '));
-    assert.deepEqual([held.exitCode, JSON.parse(JSON.stringify(held.value))], [0, named], args.join(' '));
-    assert.deepEqual(JSON.parse(JSON.stringify(waiting.value)), { ...named, queued: 'no-forwarder', means: waiting.value.means }, args.join(' '));
+    assert.deepEqual([held.exitCode, JSON.parse(JSON.stringify(held.value))], [0, { version: 1, ...named }], args.join(' '));
+    assert.deepEqual(JSON.parse(JSON.stringify(waiting.value)), { version: 1, ...named, queued: 'no-forwarder', means: waiting.value.means }, args.join(' '));
     assert.match(waiting.value.means ?? '', /fact is recorded once a forwarder takes/, args.join(' '));
   }
 });
@@ -194,14 +195,30 @@ test('board threads asks the port for the threads its options name, and says bes
     ['owner', { open: false, kinds: undefined, project: undefined, effort: undefined, after: undefined, limit: undefined }],
   ]);
   const { means, ...answer } = all.value;
-  assert.deepEqual([all.exitCode, answer, Object.keys(means).sort()], [0, given, ['deaf', 'working']]);
+  assert.deepEqual([all.exitCode, answer, Object.keys(means).sort()], [0, { version: 1, ...given }, ['deaf', 'working']]);
 });
 
 test("board thread prints the posts the port gives of the thread, for the member named", async () => {
   const asked = [];
   const port = { thread: async (reader, id) => { asked.push([String(reader), String(id)]); return [{ id: POST }]; } };
   const { exitCode, value } = await runCommand(['thread', THREAD, '--as', 'owner'], { port: async () => port });
-  assert.deepEqual([exitCode, value, asked], [0, { posts: [{ id: POST }] }, [['owner', THREAD]]]);
+  assert.deepEqual([exitCode, value, asked], [0, { version: 1, posts: [{ id: POST }] }, [['owner', THREAD]]]);
+});
+
+test('board show prints the post the port gives, for the member named', async () => {
+  const asked = [];
+  const post = { kind: 'post', id: POST, thread: THREAD, text: 'hello', fields: { status: 'done' } };
+  const port = { show: async (reader, id) => { asked.push([String(reader), String(id)]); return post; } };
+  const { exitCode, value } = await runCommand(['show', POST, '--as', 'owner'], { port: async () => port });
+  assert.deepEqual([exitCode, value, asked], [0, { version: 1, ...post }, [['owner', POST]]]);
+});
+
+test('board members prints the members the port gives the one named, and what each state among them means', async () => {
+  const asked = [];
+  const members = [{ id: 'run/critic', role: 'critic', state: 'deaf' }, { id: 'run/builder', state: 'working', since: '2026-12-01T10:00:00.000Z' }];
+  const port = { members: async (reader) => { asked.push(String(reader)); return members; } };
+  const { exitCode, value: { means, ...answer } } = await runCommand(['members', '--as', 'owner'], { port: async () => port });
+  assert.deepEqual([exitCode, answer, Object.keys(means).sort(), asked], [0, { version: 1, members }, ['deaf', 'working'], ['owner']]);
 });
 
 /** A port that holds one member's turn record, whose turn has the typed message `POST`, and the thread `THREAD` alone. */
@@ -218,7 +235,7 @@ test('board ask records what the agent says of its reply or of one message, and 
   const io = { port: async () => port };
   for (const [args, answer] of [[[THREAD], { ask: THREAD }], [['none'], { ask: 'none' }], [['new', '--message', POST], { ask: 'new', message: POST }]]) {
     const { exitCode, value } = await runCommand(['ask', ...args, '--as', 'run/critic'], io);
-    assert.deepEqual([exitCode, JSON.parse(JSON.stringify(value))], [0, answer], args.join(' '));
+    assert.deepEqual([exitCode, JSON.parse(JSON.stringify(value))], [0, { version: 1, ...answer }], args.join(' '));
   }
   assert.deepEqual([held.member, held.record.said], ['run/critic', { reply: [THREAD, 'none'], messages: { [POST]: 'new' } }]);
 });
@@ -235,7 +252,7 @@ test('board ask refuses a message the turn does not hold and a thread the board 
 test('board typed declares a text, or standard input for `-`, each time as a declaration of its own, with the reference it is given', async () => {
   const { held, port } = turnPort();
   const io = { port: async () => port, readStdin: async () => 'from input', clock: virtualClock() };
-  for (const args of [['the brief', '--ref', 'mail:7'], ['-']]) assert.deepEqual(await runCommand(['typed', '--as', 'run/critic', ...args], io), { exitCode: 0, value: { declared: true } });
+  for (const args of [['the brief', '--ref', 'mail:7'], ['-']]) assert.deepEqual(await runCommand(['typed', '--as', 'run/critic', ...args], io), { exitCode: 0, value: { version: 1, declared: true } });
   const [first, second] = held.record.declared;
   assert.deepEqual([first, second], [{ id: first.id, text: 'the brief', ref: { source: 'mail', id: '7' } }, { id: second.id, text: 'from input' }]);
   assert.notEqual(first.id, second.id);

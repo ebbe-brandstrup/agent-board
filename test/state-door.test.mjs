@@ -109,7 +109,7 @@ test('A55 board-state prints a retired member as board state does', async () => 
   const io = { env: {}, clock: virtualClock(), board, port: async () => port, readStdin: async () => harnessEvent('claude', 'PreToolUse'), eventTime: async () => MADE, harnessProcess: async () => undefined };
   const { value } = await runSingleCommand('board-state', STATE, ['--as', 'run/critic', '--harness', 'claude'], io);
   assert.deepEqual(value, withRetirement({ state: 'working' }, { member: critic, successor: lead }));
-  assert.deepEqual(value, (await runCommand(['state', 'run/critic'], io)).value);
+  assert.deepEqual({ version: 1, ...value }, (await runCommand(['state', 'run/critic'], io)).value);
 });
 
 /** A board whose port applies each layer event to one record (`applyLayer`), as a board's port does, its clock reading `reads` once a door opens it. */
