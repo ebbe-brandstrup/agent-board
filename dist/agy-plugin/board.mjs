@@ -6936,7 +6936,7 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       return { state, ...since === void 0 ? {} : { since }, means: meaningOfState(state) };
     },
     present: async (member) => readNow(await store.read(member), recordedPresenceOf),
-    ownPresence: async (member) => readNow(await store.readOwn(member), ownPresenceOf),
+    ownPresence: async (member, { written } = {}) => readNow(written ?? await store.readOwn(member), ownPresenceOf),
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {

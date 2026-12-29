@@ -51,7 +51,7 @@ A reviewer of the whole branch reads each of these flows against the change, not
 | `ownPresence` answers more | agy's hooks, pi's turn-end receiver (`armingGrounds`), a receiver's place among conversations (`placeOf`), on both boards |
 | `needsItsOwnReceiver` by attachment | pi's turn end while its next turn has begun, or where the last end was not recorded; agy at every trigger |
 | agy is asked before any model call, and its turn is recorded before the hook reads | several conversations in one process, a conversation taken up in a new process after one that recorded no end, whose first request comes to nothing, a `/btw`, a turn begun by another background command, the filing of a turn that holds several messages |
-| the turn's record and the read of the member share the hook's one deadline | a board slow to answer: a call that gives up asks nothing, and the next one asks |
+| a hook of a turn decides from the record its own turn event left, with no second trip to the board | a board slow to answer: a call that gives up on its one operation asks nothing, and the next one asks |
 | every answer gains a field | the start of a local forwarder, which reads `refused` and `why` of its own build's `board forward` (`refusalOfStart`) and so needs no number |
 | every answer gains a field | `board keep`, which reads `board issue`, by hand and in `probes/release.mjs`; every test that compares an answer whole; documents that show an answer |
 | `board keep` refuses an answer of another version | a credential kept in a file from an earlier build; an onboarding script that pipes `issue` into `keep` |
@@ -193,7 +193,7 @@ const ASKED_AT = Object.freeze({
 | REACH12 | the call a turn's end sends the agent back to carries no second request, after an answer in plain text and after a failed call; a turn's end after a call whose request was left undone still sends back, once | `agy-hooks`, `stop` and then `pre-invocation` over one conversation's files | red in the pass: a turn's end that writes `stopTold` alone |
 | REACH13 | a hook that cannot read its agy process leaves a running receiver running, before and after | `reach-decision` over `seenNow`, and one `agy-hooks` case with no `harnessProcess` | red in the pass: `runKeyOf` passed as `run` |
 | REACH9 | a receiver the agent has started and that has not attached yet is not asked for again, though the record holds the end of the one before it | `reach-decision`, over `seenNow` | red first, as REACH8 |
-| REACH10 | the hook records the turn's start and then reads the member's record, and still asks where no receiver is attached | `agy-hooks` | red first: the order is the other |
+| REACH10 | a model call and a turn's end ask on a board that answers their one write, the turn's record, and never a read | `agy-hooks` | red first: `{}` |
 
 - [x] **Step 1: write the failing cases.** REACH1 is one table written by hand, not computed from `ASKED_AT`:
 
@@ -455,7 +455,7 @@ test('board post --help says what form --id takes, with an example the board tak
   "The board's answers carry no version". Narrow "An agy model call that fails as a message arrives can leave its session without a receiver" to what remains: one failed call is recovered from, and the session
   is left without a receiver only where the call its turn's end then sends it back to fails as well.
 - [ ] **Step 4: read again what users are told.** In `KNOWN_LIMITATIONS.md`: "An agy session whose turn failed can leave a message until you type", "A member can show as working after its turn has ended" and
-  "A new agy or Codex session is out of reach until its first prompt"; in `TECH_DEBT.md`, the entries they link, and "One failed look at a live agy process leaves its session deaf until the next prompt". Each stays, reworded only where the new behaviour makes a sentence false. The gap this work closes gets no entry.
+  "A new agy or Codex session is out of reach until its first prompt"; in `TECH_DEBT.md`, the entries they link, and "Failed looks at a live agy process can leave its session deaf until the next prompt". Each stays, reworded only where the new behaviour makes a sentence false. The gap this work closes gets no entry.
 - [ ] **Step 5: archive.** Move both spec files to `specs/done/` and set right each link that then breaks.
 - [ ] **Step 6: `EFFORTS.md`** gains `### release-readiness — <date>` under its month, in the shape its header gives: what it delivered, what it learned, and the line linking design, plan and journal.
 - [ ] **Step 7: `CHART.md`.** Rewrite what no longer holds, and set `reviewed_for` to `release-readiness`.

@@ -396,11 +396,13 @@ test("an agy Stop made once a receiver's first write of its arming has landed, b
   assert.equal(await stop(), '{}', 'the receiver it started is present');
 });
 
-test("a Stop records the turn's end, then reads the member's presence and its armed receiver in one read of its own record, so they are of one state of it as its last write left it", async () => {
-  const reaches = reaching({ files: { '/transcript': typed(1) } });
-  await decisionOf(reaches);
-  const turnEnded = JSON.stringify({ kind: 'turn-ended', session: CONVERSATION, at: MADE, turnLease: TURN_LEASE, harness: AGY_PROCESS });
-  assert.deepEqual(reaches.calls, [['open'], ['recordLayer', critic.toString(), turnEnded], ['open'], ['ownPresence', critic.toString()]]);
+test("a Stop whose turn's end the board refuses to record decides from the member's own record as it stands, read once, and reports the refusal", async () => {
+  const reaches = reaching();
+  const port = await reaches.io.port();
+  const refusing = { ownPresence: port.ownPresence, recordLayer: async () => { throw new BoardRefusal('bad-record', 'the record is damaged'); } };
+  const { stdout, stderr } = await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: { ...reaches.io, port: async () => refusing, board: async () => ({ ...await reaches.io.board(), port: refusing }) } });
+  assert.deepEqual([JSON.parse(stdout).decision, /the end of your turn was not recorded, as the record is damaged/.test(stderr)], ['continue', true], stderr);
+  assert.equal(reaches.calls.filter(([call]) => call === 'ownPresence').length, 1);
 });
 
 test('a model call whose transcript cannot be read still records its turn, and reports why it read nothing', async () => {
@@ -473,12 +475,16 @@ test('emitting only brief at session-start or pre-invocation does not suppress S
   assert.deepEqual(await run('pre-invocation', EVENTS['pre-invocation'], nextPre), { stdout: '{}', stderr: '' });
 });
 
-test("REACH10 pre-invocation records the turn's start and then reads the member's record, and still asks where no receiver is attached for the member then working", async () => {
-  for (const event of [EVENTS['pre-invocation'], LATER_CALL]) {
-    const reaches = reaching({ present: true, attached: false });
-    const { stdout } = await run('pre-invocation', event, reaches);
-    assert.deepEqual(reaches.calls.map(([call]) => call).filter((call) => ['recordLayer', 'ownPresence'].includes(call)), ['recordLayer', 'ownPresence']);
-    assert.deepEqual(JSON.parse(stdout), injected(`${BRIEF}\n\n${startInstruction(COMMAND)}`));
+test("REACH10 a model call and a turn's end decide from the member's record as their own turn event left it, asking the board for nothing more, so a board that answers that one write in time is enough", async () => {
+  for (const [name, event, answer] of [['pre-invocation', EVENTS['pre-invocation'], injected(`${BRIEF}\n\n${startInstruction(COMMAND)}`)], ['pre-invocation', LATER_CALL, injected(`${BRIEF}\n\n${startInstruction(COMMAND)}`)], ['stop', EVENTS.stop, { decision: 'continue', reason: stopInstruction(COMMAND) }]]) {
+    const { io } = reaching();
+    const neverAnswers = () => new Promise(() => {});
+    let writes = 0;
+    const change = async (_member, changeOf) => { writes += 1; return changeOf(undefined); };
+    const members = memberRecordOperations({ read: neverAnswers, readOwn: neverAnswers, change }, { clock: virtualClock(START), harnessLives: async () => 'alive' });
+    const port = { ...members, startRun: neverAnswers, members: neverAnswers };
+    const { stdout } = await endedOrStillWaiting(agyHook(name, { env, input: JSON.stringify(event), io: { ...io, port: async () => port, board: async () => ({ ...await io.board(), port }) } }));
+    assert.deepEqual([writes, JSON.parse(stdout)], [1, answer], name);
   }
 });
 

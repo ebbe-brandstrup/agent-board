@@ -5948,16 +5948,16 @@ function turnOfNamed(harness, name, { input, session, env }) {
   return kind === void 0 ? void 0 : { kind, session: sessionOf(harness, { input, argument: session, env }) };
 }
 async function recordTurn({ board, member, turn: turn2, at, process: process2 }) {
-  if (turn2 === void 0) return;
+  if (turn2 === void 0) return void 0;
   const { port, timing } = await board();
-  await port.recordLayer(member, { ...turn2, at, turnLease: timing.leases.turn, ...process2 === void 0 ? {} : { harness: process2 } });
+  return port.recordLayer(member, { ...turn2, at, turnLease: timing.leases.turn, ...process2 === void 0 ? {} : { harness: process2 } });
 }
 async function recordTurnBeside(input) {
   const { board, member, harness, given: given4, turn: turn2, at, process: process2 } = input;
   try {
     const resolved = Object.hasOwn(input, "turn") ? typeof turn2 === "function" ? turn2() : turn2 : turnOf(harness, given4);
-    await recordTurn({ board, member, turn: resolved, at, process: process2 });
-    return {};
+    const written = await recordTurn({ board, member, turn: resolved, at, process: process2 });
+    return written === void 0 ? {} : { written };
   } catch (error) {
     return { turnFailed: error.message };
   }
@@ -7245,15 +7245,16 @@ async function agyHook(name, { env, input, io: io2 }) {
     const until = stepDeadline(io2.clock);
     const recordTurnNow = async () => {
       const turnRecorded = await turnRecordedBy(turn2, until, io2.clock);
-      return {
+      const contribution = {
         part: "turn",
         stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow("agy"), eventName))),
         ...turnRecorded.gaveUp === true ? { gaveUp: true } : {}
       };
+      return { contribution, written: turnRecorded.written };
     };
-    const turnContribution = recordsTurnInItsReadStep ? void 0 : await recordTurnNow();
+    const { contribution: turnContribution, written } = recordsTurnInItsReadStep ? {} : await recordTurnNow();
     const contributions = [];
-    for (const [part, answer] of Object.entries(answers)) contributions.push(...await answeredOrFailure(name, part, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2, turn: turn2, until })));
+    for (const [part, answer] of Object.entries(answers)) contributions.push(...await answeredOrFailure(name, part, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2, turn: turn2, written, until })));
     const composed = composeEventAnswer([turnContribution, ...contributions]);
     return {
       stdout: serialiseAgyAnswer(eventName, composed),
@@ -7311,34 +7312,36 @@ async function startConversation(context) {
 async function preInvocationReach(context) {
   return tellBesideTheNextCall({ ...context, trigger: context.event.invocationNum === 0 ? "first-model-call" : "later-model-call" });
 }
-async function tellBesideTheNextCall({ name, event, member, pluginRoot, io: io2, until, trigger }) {
+async function tellBesideTheNextCall({ name, event, member, pluginRoot, io: io2, written, until, trigger }) {
   const file = toldRecordOf(event);
   const harness = await io2.harnessProcess();
-  const read2 = await byDeadline(io2.port().then(async (port2) => ({ port: port2, presence: await port2.ownPresence(member) })), until, io2.clock);
+  const read2 = await ownPresenceBy({ member, io: io2, written, until });
   if (read2.late) return { part: "receiver", stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
-  const { port, presence } = read2.value;
   const session = SessionId.parse(event.conversationId);
   const steps = await io2.entriesOf(event.transcriptPath)();
-  if (countsAsPrompted({ trigger, begunByAPrompt: begunByAPrompt(await keptTurnStarts(event, io2), steps) })) await recordAsPrompted({ port, member, session, harness, until, clock: io2.clock });
+  if (countsAsPrompted({ trigger, begunByAPrompt: begunByAPrompt(await keptTurnStarts(event, io2), steps) })) await recordAsPrompted({ member, session, harness, until, io: io2 });
   const kept = await keptOf(io2, file);
-  const { briefs, asks, keeps } = reachNow(kept, { trigger, presence, here: { conversation: event.conversationId, harness }, started: lastStarted(steps), prompts: await promptsSoFar(io2, event.transcriptPath) });
+  const { briefs, asks, keeps } = reachNow(kept, { trigger, presence: read2.value, here: { conversation: event.conversationId, harness }, started: lastStarted(steps), prompts: await promptsSoFar(io2, event.transcriptPath) });
   const contributions = [];
   if (briefs) contributions.push({ part: "brief", text: memberIdentity({ member, boardCommand: path5.join(requirePluginRoot(pluginRoot), "board.mjs") }) });
   if (asks) contributions.push({ part: "receiver", text: startInstruction(receiverCommandOf(pluginRoot, member)) });
   await keep(io2, file, kept, keeps);
   return contributions;
 }
-async function recordAsPrompted({ port, member, session, harness, until, clock }) {
+async function ownPresenceBy({ member, io: io2, written, until }) {
+  return byDeadline(io2.port().then((port) => port.ownPresence(member, { written })), until, io2.clock);
+}
+async function recordAsPrompted({ member, session, harness, until, io: io2 }) {
   if (harness === void 0) return;
   try {
-    await byDeadline(port.startRun(member, session, { holder: harness, keptForItsHolder: true, prompted: true }), until, clock);
+    await byDeadline(io2.port().then((port) => port.startRun(member, session, { holder: harness, keptForItsHolder: true, prompted: true })), until, io2.clock);
   } catch {
   }
 }
-async function sendBackToStartReceiver({ name, event, member, pluginRoot, io: io2, until }) {
+async function sendBackToStartReceiver({ name, event, member, pluginRoot, io: io2, written, until }) {
   const file = toldRecordOf(event);
   const harness = await io2.harnessProcess();
-  const read2 = await byDeadline(io2.port().then((port) => port.ownPresence(member)), until, io2.clock);
+  const read2 = await ownPresenceBy({ member, io: io2, written, until });
   if (read2.late) return { part: "receiver", stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
   const steps = await io2.entriesOf(event.transcriptPath)();
   const prompts = timesPrompted(await io2.readFile(event.transcriptPath));
@@ -9262,7 +9265,7 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       return { state, ...since === void 0 ? {} : { since }, means: meaningOfState(state) };
     },
     present: async (member) => readNow(await store.read(member), recordedPresenceOf),
-    ownPresence: async (member) => readNow(await store.readOwn(member), ownPresenceOf),
+    ownPresence: async (member, { written } = {}) => readNow(written ?? await store.readOwn(member), ownPresenceOf),
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {

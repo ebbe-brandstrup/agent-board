@@ -46,7 +46,8 @@ import { BoardRefusal } from './refusal.mjs';
  *   (`recordedPresenceOf`), with the recorded harness process checked in the same way.
  * - `ownPresence(member)` resolves to what the record gives the member itself (`ownPresenceOf`), at
  *   the clock's now and with the same check, read by `readOwn`, so it sees the member's last write,
- *   refusing as `readOwn` does.
+ *   refusing as `readOwn` does. `ownPresence(member, { written })` gives it of `written`, the record a
+ *   write of the member's resolved to, and reads the store only where that is undefined.
  * - `heartbeat(member, ttl)` applies a `heartbeat` event, with the record's harness process checked.
  *   Its lease lasts `ttl` milliseconds from the moment it is made on the record it is written to, so
  *   one made again, or by a process that was paused, gives no lease of an earlier moment. It resolves
@@ -72,7 +73,7 @@ export function memberRecordOperations(store, { clock, harnessLives }) {
       return { state, ...(since === undefined ? {} : { since }), means: meaningOfState(state) };
     },
     present: async (member) => readNow(await store.read(member), recordedPresenceOf),
-    ownPresence: async (member) => readNow(await store.readOwn(member), ownPresenceOf),
+    ownPresence: async (member, { written } = {}) => readNow(written ?? await store.readOwn(member), ownPresenceOf),
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {

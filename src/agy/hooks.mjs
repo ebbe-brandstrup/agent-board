@@ -41,7 +41,9 @@ const HOOKS = {
  * the board answers, what it prints is valid for the event: a failure, of the board or of the
  * event's shape, is reported in `stderr`, which agy logs, and the hook prints `{}`, so agy
  * goes on as it would without the plugin; a turn event that cannot be recorded by the step's bound
- * (`turnRecordedBy`) is reported there too, as `stepTells` says it, and the hook still answers. A session with no `BOARD_MEMBER` is not on the board, and a hook
+ * (`turnRecordedBy`) is reported there too, as `stepTells` says it, and the hook still answers. What a hook decides
+ * from the member's record it takes from the record its own turn event left (`written`), and asks the board for it only where
+ * it recorded none, so a board that answers one operation by the deadline is slow, not out of reach. A session with no `BOARD_MEMBER` is not on the board, and a hook
  * in a subagent's conversation is not the session's: each prints `{}` and opens no board.
  *
  * @param {string} name `session-start`, `pre-invocation`, `post-invocation` or `stop`
@@ -80,15 +82,16 @@ export async function agyHook(name, { env, input, io }) {
     const until = stepDeadline(io.clock);
     const recordTurnNow = async () => {
       const turnRecorded = await turnRecordedBy(turn, until, io.clock);
-      return {
+      const contribution = {
         part: 'turn',
         stderr: toldLine(name, stepTells(turnRecorded, meaningOf(harnessRow('agy'), eventName))),
         ...(turnRecorded.gaveUp === true ? { gaveUp: true } : {}),
       };
+      return { contribution, written: turnRecorded.written };
     };
-    const turnContribution = recordsTurnInItsReadStep ? undefined : await recordTurnNow();
+    const { contribution: turnContribution, written } = recordsTurnInItsReadStep ? {} : await recordTurnNow();
     const contributions = [];
-    for (const [part, answer] of Object.entries(answers)) contributions.push(...await answeredOrFailure(name, part, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, until })));
+    for (const [part, answer] of Object.entries(answers)) contributions.push(...await answeredOrFailure(name, part, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, written, until })));
     const composed = composeEventAnswer([turnContribution, ...contributions]);
     return {
       stdout: serialiseAgyAnswer(eventName, composed),
@@ -176,17 +179,16 @@ async function preInvocationReach(context) {
   return tellBesideTheNextCall({ ...context, trigger: context.event.invocationNum === 0 ? 'first-model-call' : 'later-model-call' });
 }
 
-async function tellBesideTheNextCall({ name, event, member, pluginRoot, io, until, trigger }) {
+async function tellBesideTheNextCall({ name, event, member, pluginRoot, io, written, until, trigger }) {
   const file = toldRecordOf(event);
   const harness = await io.harnessProcess();
-  const read = await byDeadline(io.port().then(async (port) => ({ port, presence: await port.ownPresence(member) })), until, io.clock);
+  const read = await ownPresenceBy({ member, io, written, until });
   if (read.late) return { part: 'receiver', stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
-  const { port, presence } = read.value;
   const session = SessionId.parse(event.conversationId);
   const steps = await io.entriesOf(event.transcriptPath)();
-  if (countsAsPrompted({ trigger, begunByAPrompt: begunByAPrompt(await keptTurnStarts(event, io), steps) })) await recordAsPrompted({ port, member, session, harness, until, clock: io.clock });
+  if (countsAsPrompted({ trigger, begunByAPrompt: begunByAPrompt(await keptTurnStarts(event, io), steps) })) await recordAsPrompted({ member, session, harness, until, io });
   const kept = await keptOf(io, file);
-  const { briefs, asks, keeps } = reachNow(kept, { trigger, presence, here: { conversation: event.conversationId, harness }, started: lastStarted(steps), prompts: await promptsSoFar(io, event.transcriptPath) });
+  const { briefs, asks, keeps } = reachNow(kept, { trigger, presence: read.value, here: { conversation: event.conversationId, harness }, started: lastStarted(steps), prompts: await promptsSoFar(io, event.transcriptPath) });
   const contributions = [];
   if (briefs) contributions.push({ part: 'brief', text: memberIdentity({ member, boardCommand: path.join(requirePluginRoot(pluginRoot), 'board.mjs') }) });
   if (asks) contributions.push({ part: 'receiver', text: startInstruction(receiverCommandOf(pluginRoot, member)) });
@@ -194,15 +196,20 @@ async function tellBesideTheNextCall({ name, event, member, pluginRoot, io, unti
   return contributions;
 }
 
+/** The member's own presence (`ownPresence`), of the record the hook's turn event left where it recorded one, or `{ late: true }` where the board did not answer by `until`. */
+async function ownPresenceBy({ member, io, written, until }) {
+  return byDeadline(io.port().then((port) => port.ownPresence(member, { written })), until, io.clock);
+}
+
 /**
  * Records `session` as prompted under the agy process `harness`, where that could be read. Where the board did
  * not take the record, the conversation that served goes on serving, its receiver running, and this one's stands by, so
  * the member stays reachable; the next prompt typed in this one records it again.
  */
-async function recordAsPrompted({ port, member, session, harness, until, clock }) {
+async function recordAsPrompted({ member, session, harness, until, io }) {
   if (harness === undefined) return;
   try {
-    await byDeadline(port.startRun(member, session, { holder: harness, keptForItsHolder: true, prompted: true }), until, clock);
+    await byDeadline(io.port().then((port) => port.startRun(member, session, { holder: harness, keptForItsHolder: true, prompted: true })), until, io.clock);
   } catch {
     // The turn event the same hook records meets the same board, and reports why it could not be reached.
   }
@@ -211,18 +218,18 @@ async function recordAsPrompted({ port, member, session, harness, until, clock }
 /**
  * Sends the agent back to start a receiver as `reachNow` says, remembering in the conversation's
  * own folder, which agy gives its hooks for their state, what stood when it did. The record is
- * written before the answer, so a send-back it could not record is never made. Only the read of the
+ * written before the answer, so a send-back it could not record is never made. Only what it asks the
  * board ends by the hook's deadline: once the hook has decided, the local write and the answer go on,
  * so no send-back is remembered that was not made.
  *
  * The armed receiver, whether it is attached or has ended, and the session and harness process it is for are read from one
- * state of the member's own record as its last write left it (`ownPresence`), so an
+ * state of the member's own record as the turn's end or a later write left it (`ownPresence`), so an
  * arming a lagging read has not seen is never missed, which would send the agent back a second time.
  */
-async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, until }) {
+async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, written, until }) {
   const file = toldRecordOf(event);
   const harness = await io.harnessProcess();
-  const read = await byDeadline(io.port().then((port) => port.ownPresence(member)), until, io.clock);
+  const read = await ownPresenceBy({ member, io, written, until });
   if (read.late) return { part: 'receiver', stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
   const steps = await io.entriesOf(event.transcriptPath)();
   const prompts = timesPrompted(await io.readFile(event.transcriptPath));

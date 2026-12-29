@@ -6924,7 +6924,7 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       return { state, ...since === void 0 ? {} : { since }, means: meaningOfState(state) };
     },
     present: async (member) => readNow(await store.read(member), recordedPresenceOf),
-    ownPresence: async (member) => readNow(await store.readOwn(member), ownPresenceOf),
+    ownPresence: async (member, { written } = {}) => readNow(written ?? await store.readOwn(member), ownPresenceOf),
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {
@@ -24495,16 +24495,16 @@ function turnOfNamed(harness, name, { input, session, env }) {
   return kind === void 0 ? void 0 : { kind, session: sessionOf(harness, { input, argument: session, env }) };
 }
 async function recordTurn({ board, member, turn: turn2, at, process: process2 }) {
-  if (turn2 === void 0) return;
+  if (turn2 === void 0) return void 0;
   const { port, timing } = await board();
-  await port.recordLayer(member, { ...turn2, at, turnLease: timing.leases.turn, ...process2 === void 0 ? {} : { harness: process2 } });
+  return port.recordLayer(member, { ...turn2, at, turnLease: timing.leases.turn, ...process2 === void 0 ? {} : { harness: process2 } });
 }
 async function recordTurnBeside(input) {
   const { board, member, harness, given: given4, turn: turn2, at, process: process2 } = input;
   try {
     const resolved = Object.hasOwn(input, "turn") ? typeof turn2 === "function" ? turn2() : turn2 : turnOf(harness, given4);
-    await recordTurn({ board, member, turn: resolved, at, process: process2 });
-    return {};
+    const written = await recordTurn({ board, member, turn: resolved, at, process: process2 });
+    return written === void 0 ? {} : { written };
   } catch (error) {
     return { turnFailed: error.message };
   }

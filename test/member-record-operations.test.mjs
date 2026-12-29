@@ -215,3 +215,19 @@ test("a member's own presence is its record as its last write left it, where ano
   assert.deepEqual(await ops.ownPresence(critic), { present: true, receiver: waiter, receiverAttached: true, receiverEnded: false, session: 'the-session', harness, servedUntil: START + 5000 });
   assert.deepEqual(await ops.present(critic), { present: false });
 });
+
+test("a member's own presence given the record its turn event left is that record's, asking the store nothing, and the record is of the other writers' last write too", async () => {
+  const { clock, store, ops } = operations();
+  await ops.recordBaseline(critic, armed(START + 5000));
+  const working = await ops.recordLayer(critic, { kind: 'turn-started', session, at: START, turnLease: 60_000 });
+  await ops.recordBaseline(critic, { kind: 'waiter-ended', session, at: START, waiter });
+  const over = await ops.recordLayer(critic, { kind: 'turn-ended', session, at: START + 1 });
+  clock.advance(1);
+  store.readOwn = async () => assert.fail('the store was asked');
+  const said = async (written) => {
+    const { present, receiverAttached, receiverEnded } = await ops.ownPresence(critic, { written });
+    return { present, receiverAttached, receiverEnded };
+  };
+  assert.deepEqual(await said(working), { present: true, receiverAttached: true, receiverEnded: false });
+  assert.deepEqual(await said(over), { present: false, receiverAttached: false, receiverEnded: true });
+});

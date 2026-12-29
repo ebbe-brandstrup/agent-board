@@ -113,7 +113,9 @@ With several conversations at work in one agy process, one can be left without a
 in the moment before a hook of its own looked, and its new receiver then ended with no message. The other conversation's receiver serves the member meanwhile. Where that conversation is
 closed, a message waits for the next prompt. The board of before asks again there. It takes a failed call, another turn within a third of a second, and a receiver that hands nothing over.
 
-A board that takes 2.5 seconds or more for each operation is given up on by the hooks of a turn, which record the turn and then read the member's record within five seconds.
+A hook gives up on a board that takes five seconds or more for one operation, so nobody is asked on such a board. A hook of a turn needs one operation to ask, as it decides from the
+record its own turn event left. The first call of a turn a prompt began makes a second, to record that the conversation was prompted. Where each takes 2.5 seconds or more, that one is given
+up on and may not land, as today: another conversation of the same agy process then goes on serving the member until the next prompt.
 
 ### What the change reaches
 

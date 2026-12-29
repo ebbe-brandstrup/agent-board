@@ -254,3 +254,15 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
 - **What they found that mattered:** the board now reads the `error` of agy's `Stop`, and no case would have noticed agy renaming it, as the unit cases write the event by hand. A flow case on the real
   agy is to hold it. The plan had listed the hooks' inputs and not asked which of them agy could change unseen.
 - `board keep` no longer let an operator see that `board issue` had refused; it is to pass the reason on.
+
+## 2026-12-29: the slow board and agy's `Stop.error` are closed
+
+- **A hook of an agy turn decides from the record its own turn event left,** which the write already resolves to, so it needs one operation of the board. On a virtual clock it asks at every pace
+  from 1 to 4.9 s an operation, where the board of before asked at the first call and at a turn's end only up to 2.4 s, and not at a later call. Not done: letting the write answer
+  with presence, which would have every harness's turn event check its harness process for an answer only agy's hooks use.
+- **S7, on the real agy 1.6.5:** a message handed over during a model call that then fails is read with nothing typed. With the hooks reading another field than `error`, the message was never read
+  and the member was `deaf`.
+- The criteria named A1 to A13 above are `REACH1` to `REACH13` in the plan and in the tests, as earlier efforts use the same A numbers in the same files.
+- A receiver that ends without arming is asked for once more with nothing typed only where the first request was made at a session's start or a model call. `HARNESSES.md` and `TECH_DEBT.md` said it never was.
+- Broken by hand: the written record left out at a turn's end (REACH10, `{}` for the send-back); the read left out where the write was refused (no decision); the given record ignored (the port suite,
+  `[false, false]` for `[true, true]`).

@@ -66,10 +66,10 @@ const LATE = Object.freeze({ late: true });
  * What recording a turn event came to by `until` (`recordTurnBeside`): its answer, or that it was
  * given up on, so a hook that records a turn and nothing else waits no longer than a read step.
  *
- * @param {() => Promise<{ turnFailed?: string }>} turn records the turn, reporting rather than throwing why it could not
+ * @param {() => Promise<{ written?: import('../member-record.mjs').MemberRecord, turnFailed?: string }>} turn records the turn, reporting rather than throwing why it could not
  * @param {number} until milliseconds since the epoch
  * @param {import('../system-clock.mjs').Clock} clock
- * @returns {Promise<{ turnFailed?: string, gaveUp?: true }>}
+ * @returns {Promise<{ written?: import('../member-record.mjs').MemberRecord, turnFailed?: string, gaveUp?: true }>}
  */
 export async function turnRecordedBy(turn, until, clock) {
   const done = await byDeadline(turn(), until, clock);
