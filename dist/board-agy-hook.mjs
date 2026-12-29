@@ -7165,26 +7165,27 @@ var ASKED_AT = Object.freeze({
   none: REACH_TRIGGERS
 });
 var AT_A_TURNS_END = Object.freeze(["turn-end", "failed-turn-end"]);
+var HELD_BACK_BY = Object.freeze({
+  "session-start": REACH_TRIGGERS,
+  "first-model-call": REACH_TRIGGERS,
+  "later-model-call": REACH_TRIGGERS,
+  "turn-end": AT_A_TURNS_END,
+  "failed-turn-end": ["failed-turn-end"]
+});
 function reachNow(kept, { trigger, presence, here, started, prompts }) {
   const { task = null, runs = false } = started ?? {};
-  const armed = presence.receiver?.toString() ?? null;
-  const seen = seenNow(kept?.seen, { run: runOf(here), task, armed });
-  const now = { trigger, armed, prompts, runKey: seen.run };
-  const endsATurn = AT_A_TURNS_END.includes(trigger);
-  const last = endsATurn ? kept?.stopTold : kept?.told;
-  const briefs = !endsATurn && kept?.briefRunKey !== seen.run;
-  const asks = reachDecision({ presence, here, trigger, now, last, seen, runs }) === "start";
-  return {
-    briefs,
-    asks,
-    keeps: {
-      ...kept,
-      ...briefs ? { briefRunKey: seen.run } : {},
-      seen,
-      ...asks ? { told: now } : {},
-      ...asks && endsATurn ? { stopTold: now } : {}
-    }
-  };
+  const run2 = runOf(here);
+  const { seen: before, briefed = false, told = {} } = isOfAnotherRun(kept, run2) ? {} : kept ?? {};
+  const armed = presence.session === here.conversation ? presence.receiver?.toString() ?? null : before?.armed ?? null;
+  const seen = seenNow(before, { run: run2, task, armed });
+  const now = { armed, prompts };
+  const briefs = !AT_A_TURNS_END.includes(trigger) && !briefed;
+  const asks = reachDecision({ presence, here, trigger, now, told, seen, runs }) === "start";
+  return { briefs, asks, keeps: { seen, briefed: briefed || briefs, told: asks ? { ...told, [trigger]: now } : told } };
+}
+function isOfAnotherRun(kept, run2) {
+  const keptRun = kept?.seen?.run ?? null;
+  return keptRun !== null && run2 !== null && keptRun !== run2;
 }
 function runOf({ conversation, harness }) {
   return harness === void 0 ? null : `${conversation}@${harness.host}:${harness.pid}:${harness.startedAt}`;
@@ -7193,27 +7194,26 @@ function countsAsPrompted({ trigger, begunByAPrompt: begunByAPrompt2 }) {
   return trigger === "session-start" || trigger === "first-model-call" && begunByAPrompt2;
 }
 function seenNow(kept, { run: run2, task, armed }) {
-  if (kept === void 0 || isAnotherRun(kept.run, run2)) return { run: run2, inherited: task, task, armed, before: null };
+  if (kept === void 0) return { run: run2, inherited: task, task, armed, before: null };
   const seen = { ...kept, run: run2 ?? kept.run, armed };
   return task === kept.task ? seen : { ...seen, task, before: kept.armed };
 }
-var isAnotherRun = (kept, run2) => kept !== null && run2 !== null && kept !== run2;
 function lastReceiver({ presence, here, seen, runs }) {
   if (!runs || seen.task === seen.inherited) return "none";
   const endOnRecord = presence.session === here.conversation && presence.receiverEnded;
   return endOnRecord && seen.armed !== seen.before ? "ended-untold" : "runs";
 }
-function reachDecision({ presence, here, trigger, now, last, seen, runs }) {
+function reachDecision({ presence, here, trigger, now, told = {}, seen, runs }) {
   if (!REACH_TRIGGERS.includes(trigger)) {
     throw new BoardRefusal("bad-invocation", `unknown reach trigger ${JSON.stringify(trigger)}; the triggers are ${REACH_TRIGGERS.join(", ")}`);
   }
   if (!needsItsOwnReceiver(presence, { session: here.conversation, harness: here.harness })) return "nothing";
   if (!ASKED_AT[lastReceiver({ presence, here, seen, runs })].includes(trigger)) return "nothing";
-  return isAnotherCause(now, last) ? "start" : "nothing";
+  return HELD_BACK_BY[trigger].every((made) => isAnotherCause(now, told[made])) ? "start" : "nothing";
 }
 function isAnotherCause(now, last) {
   if (last === void 0) return true;
-  return now.runKey !== last.runKey || now.armed !== last.armed || now.prompts > last.prompts;
+  return now.armed !== last.armed || now.prompts > last.prompts;
 }
 
 // src/agy/hooks.mjs
@@ -7384,7 +7384,7 @@ function requirePluginRoot(pluginRoot) {
 // src/agy/commands.mjs
 var AGY_HOOK = new Command({
   form: "<name>",
-  does: "Answers one hook of the board's agy plugin: <name> is `session-start`, `pre-invocation`, `post-invocation` or `stop`, and agy gives its event on standard input. Each records what the event means for the turn of the member BOARD_MEMBER names. `session-start` and a turn's first `pre-invocation` record the conversation as the process's newest where a prompt began the turn; `session-start` and every `pre-invocation` tell the agent its member identity once per run, and ask it to start the board's receiver, and then go on with its work, where none is attached for the conversation; every `pre-invocation` tells the agent the message id of each prompt newly typed; `post-invocation` also marks read each message the model was newly shown; and `stop` has the turn posted once agy has ended it (`board-turn`), and sends the agent back to start the board's receiver where none is attached for the conversation and either agy has already told the agent that its last receiver ended or the agent started none in this agy process, and after a turn that failed also where that receiver has ended and agy has yet to tell the agent. None asks it while a receiver the agent started runs, about to attach or standing by for another conversation of the same process. Once one has asked, `session-start` and `pre-invocation` do not repeat the request and `stop` makes it once more; each asks anew once a receiver was attached, a prompt typed, a message answered or agy started again.",
+  does: "Answers one hook of the board's agy plugin: <name> is `session-start`, `pre-invocation`, `post-invocation` or `stop`, and agy gives its event on standard input. Each records what the event means for the turn of the member BOARD_MEMBER names. `session-start` and a turn's first `pre-invocation` record the conversation as the process's newest where a prompt began the turn; `session-start` and every `pre-invocation` tell the agent its member identity once per run, and ask it to start the board's receiver, and then go on with its work, where none is attached for the conversation; every `pre-invocation` tells the agent the message id of each prompt newly typed; `post-invocation` also marks read each message the model was newly shown; and `stop` has the turn posted once agy has ended it (`board-turn`), and sends the agent back to start the board's receiver where none is attached for the conversation and either agy has already told the agent that its last receiver ended or the agent started none in this agy process, and after a turn that failed also where that receiver has ended and agy has yet to tell the agent. None asks it while a receiver the agent started runs, about to attach or standing by for another conversation of the same process. A request is not repeated by `session-start` or `pre-invocation`; `stop` makes it once more where one they made was left undone, and once more after a turn that failed, as the model call that carried it may be the one that failed. Each asks anew once a receiver was attached for the conversation, a prompt typed, a message answered or agy started again.",
   prints: "What agy takes for that event and nothing else: { } where the hook has nothing to say, or where it failed, which it then reports on standard error, exit 0. A refusal is its reason on standard error, exit 1, with this contract after it for a bad invocation; --help goes there too.",
   refuses: { "bad-invocation": "no <name>, or one that is no hook of the plugin" },
   forHarness: true,

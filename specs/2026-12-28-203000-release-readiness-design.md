@@ -50,7 +50,7 @@ what its agent's last receiver is doing:
   only late to renew its lease is not taken for one that ended.
 
 The first names the receiver the agent *started* last, the second the one that *attached* last, and those differ while a new one is about to
-attach. So the hooks keep, in the conversation's own folder, which receiver they saw attached while an earlier one was the last started. The
+attach. So the hooks keep, in the conversation's own folder, which receiver of the conversation they saw attached while an earlier one was the last started. The
 record's receiver is the one the agent started last where it is not that one.
 
 The transcript also outlives an agy process, and agy never tells the end of a command an earlier process ran. So the hooks keep which receiver was the last
@@ -63,11 +63,12 @@ asked, and when, plays no part in any of this.
 | **has ended, and agy has yet to tell the agent** | asks | nothing: agy begins a turn to tell it, and that turn's first call asks | sends back, as agy holds the notice until its user types |
 | **has ended, and the agent was told**, or there was none | asks | sends back | sends back |
 
-- **It asks once for one cause,** as today: again only where a receiver has attached since, the conversation was prompted since,
+- **It asks once for one cause,** as today: again only where a receiver of this conversation has attached since, the conversation was prompted since,
   or the agy process is another. An agent that answers the message alone is asked at its next call, as the answered
   message counts as a prompt.
-- **A model call looks at the latest request, whichever hook made it,** so the call a send-back leads to carries that request alone. A turn's end looks
-  at the latest request a turn's end made, so an agent that left a call's request undone is still sent back, once.
+- **What holds a request back depends on where it would be made.** A model call asks nothing where any hook has asked for the same cause, so the call a send-back leads
+  to carries that request alone. A turn's end asks nothing where any turn's end has, failed or not, so an agent that left a call's request undone is still sent back, once. The
+  end of a turn that failed asks nothing only where such an end has, since the call that carried any other request may be the one that failed.
 - **A conversation that does not serve the member needs no rule of its own.** The record is then about another conversation and says nothing
   of this one's receiver, which so counts as running until agy says otherwise. That is today's behaviour, and today's special case for it goes.
 - **A receiver that ends before it attaches** leaves no end on the record, so it counts as running until agy has told the agent. The
@@ -107,6 +108,12 @@ whose agent starts its receiver. The board promises what an agent that does as i
 
 A receiver that dies alone and records no end, as one killed by itself, counts as attached until its lease lapses. Where its session's turn is over by
 then, nobody asks for another until the next prompt, as today.
+
+With several conversations at work in one agy process, one can be left without a receiver where its model call failed and another conversation's receiver took the record
+in the moment before a hook of its own looked, and its new receiver then ended with no message. The other conversation's receiver serves the member meanwhile. Where that conversation is
+closed, a message waits for the next prompt. The board of before asks again there. It takes a failed call, another turn within a third of a second, and a receiver that hands nothing over.
+
+A board that takes 2.5 seconds or more for each operation is given up on by the hooks of a turn, which record the turn and then read the member's record within five seconds.
 
 ### What the change reaches
 

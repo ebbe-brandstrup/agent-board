@@ -56,7 +56,7 @@ function reaching({ present = false, attached = present, ended = false, presentF
   const startedApart = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
   const answers = {
-    ownPresence: () => ({ present, receiverAttached: attached, receiverEnded: ended, ...(present || ended ? { session: presentFor, harness: presentIn } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
+    ownPresence: () => ({ present, receiverAttached: attached, receiverEnded: ended, ...(present || ended || armed !== undefined ? { session: presentFor, harness: presentIn } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
     markRead,
     members: () => members,
     changeTurn: (_member, change) => change(EMPTY_TURN_RECORD),
@@ -417,7 +417,7 @@ test('A11 session-start, pre-invocation, and stop emit brief once per run and re
   const fresh = reaching({ present: false, files: {} });
   const started = await run('session-start', EVENTS['session-start'], fresh);
   assert.deepEqual([JSON.parse(started.stdout), started.stderr], [injected(`${BRIEF}\n\n${startInstruction(COMMAND)}`), '']);
-  assert.equal(JSON.parse(fresh.files[SEND_BACK_RECORD]).told?.trigger, 'session-start');
+  assert.deepEqual(Object.keys(JSON.parse(fresh.files[SEND_BACK_RECORD]).told), ['session-start']);
   assert.ok(fresh.calls.some(([call, member, session, opts]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION && opts === JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true, prompted: true })));
 
   // Already present and already told for this run -> {}
@@ -429,7 +429,7 @@ test('A11 session-start, pre-invocation, and stop emit brief once per run and re
   const resumed = reaching({ present: false, files: { '/transcript': typed(1) } });
   const firstCall = await run('pre-invocation', EVENTS['pre-invocation'], resumed);
   assert.deepEqual([JSON.parse(firstCall.stdout), firstCall.stderr], [injected(`${BRIEF}\n\n${startInstruction(COMMAND)}`), '']);
-  assert.equal(JSON.parse(resumed.files[SEND_BACK_RECORD]).told?.trigger, 'first-model-call');
+  assert.deepEqual(Object.keys(JSON.parse(resumed.files[SEND_BACK_RECORD]).told), ['first-model-call']);
   assert.ok(resumed.calls.some(([call, member, session]) => call === 'startRun' && member === critic.toString() && session === CONVERSATION));
 
   // A later model call of the same turn does not repeat the first one's telling
@@ -524,7 +524,7 @@ const receiverStarted = ({ ended = false } = {}) => [
 const SEND_BACK_RECORD = '/artifacts/scratch/agent-board-send-back.json';
 const runOf = ({ host, pid, startedAt }) => `${CONVERSATION}@${host}:${pid}:${startedAt}`;
 /** What a conversation keeps once `run` met it with no receiver, asked for one and saw its agent start it, `armed` being attached since. */
-const toldIn = (run, armed) => ({ briefRunKey: run, told: { trigger: 'session-start', armed: null, prompts: 0, runKey: run }, seen: { run, inherited: null, task: 'the-run/task-3', armed, before: null } });
+const toldIn = (run, armed) => ({ briefed: true, told: { 'session-start': { armed: null, prompts: 0 } }, seen: { run, inherited: null, task: 'the-run/task-3', armed, before: null } });
 /** The files of a conversation told in `harness`'s run to start its receiver, which its agent did, by the steps of its transcript since. */
 const toldAndStarted = (steps, harness = AGY_PROCESS, armed = null) => ({ ...answeredOnce(...steps), [SEND_BACK_RECORD]: JSON.stringify(toldIn(runOf(harness), armed)) });
 /** The same where the receiver attached as `RECEIVER_A` and its end is on the member's record. */

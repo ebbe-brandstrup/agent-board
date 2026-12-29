@@ -278,8 +278,8 @@ test('whose end the record holds is told by which receiver was attached while an
 | S4 | the model starts the receiver on a tool's result that carries the request | `scripted-model` | red first: `DONE` |
 | S5 | real agy: twelve messages, each posted as the last is read, are all read, no turn's end asked for a receiver, nothing typed | `agy.flow` | observed on agy 1.6.4: a turn's end asks for each receiver, and at one tenth send-back or the next the session is left `deaf` (journal) |
 
-- [ ] **Step 1: extend the simulation,** and see every case of `test/agy-conversations.test.mjs` hold on it before writing a new one.
-- [ ] **Step 2: write S1 to S4.** S2 draws each run's steps from a generator seeded by the run's number, which the failure names. A run never fails two calls in a row:
+- [x] **Step 1: extend the simulation,** and see every case of `test/agy-conversations.test.mjs` hold on it before writing a new one.
+- [x] **Step 2: write S1 to S4.** S2 draws each run's steps from a generator seeded by the run's number, which the failure names. A run never fails two calls in a row:
   a failed call is followed by a post that is read before the next failure.
 
 ```js
@@ -290,16 +290,18 @@ test('an agent that does as asked stays in reach through any run of posts, promp
 ```
 
   `leftWrongAfter` gives one line for each of: no receiver runs, a message unread, a turn sent back ten times or more, a model call that carries two requests, and a receiver that ended because a newer one took its place.
-  The simulated agent starts a receiver for each request a call carries, so a request too many shows. The steps S2 draws keep to one conversation.
-- [ ] **Step 3: see S4 fail as its baseline says, then all pass.** `node --test test/agy-messages-without-a-pause.test.mjs test/scripted-model.test.mjs`
-- [ ] **Step 4: write S5** in the reachability group of `test/flows/agy.flow.mjs`, after the resume case. For each of twelve posts, wait for its `read` fact before the next. Then
-  assert that each was handed over once, that the member becomes `listening`, and that nothing the model was asked since the first post holds a line that is `Then end your turn.`, which
-  only a turn's end says. The case writes that line by hand, as a flow imports nothing under `src/`, and first sees the request a model call makes, `Then go on with what you were doing.`, in one of those turns, so
-  a change of wording fails it. That check comes last, so the board of before fails on what it does and not on its words.
-- [ ] **Step 5: run it on the board of before and of now.** `BOARD_TEST_WATCHDOG_MS=120000 node --test --test-name-pattern='without a pause' test/flows/agy.flow.mjs`,
-  first in a scratch worktree with `src/` and `plugins/` of the merge base, where it must fail, on the line only a turn's end says, or earlier on a post that is never read, then here, where it passes. Then the whole file here.
+  The simulated agent starts a receiver for each request a call carries, so a request too many shows. A wait inside a run that gives up is a line too. S2 runs once with one conversation and once with two at work in one process, for each agent.
+- [x] **Step 3: see S4 fail as its baseline says, then all pass.** `node --test test/agy-messages-without-a-pause.test.mjs test/scripted-model.test.mjs`
+- [x] **Step 4: write S5** in the reachability group of `test/flows/agy.flow.mjs`, after the resume case. For each of twelve posts, wait for its `read` fact before the next. Then
+  assert that each was handed over once, that the member becomes `listening`, and that every request for a receiver since the first post, a
+  line that holds `Start the agent board's receiver now: `, is a model call's: there is at least one, and as many as there are lines `Then go on with what you were doing.`, which only a model call says.
+  The words are looked for anywhere in a line, as agy sets `Stop hook blocked termination: ` before what a turn's end asks.
+  The case writes both by hand, as a flow imports nothing under `src/`, so a turn's end's request fails it however it is worded, and so does a change of either line. That check comes last, so the board of
+  before fails on what it does and not on its words.
+- [x] **Step 5: run it on the board of before and of now.** `BOARD_TEST_WATCHDOG_MS=120000 node --test --test-name-pattern='without a pause' test/flows/agy.flow.mjs`,
+  first in a scratch worktree with `src/` and `plugins/` of the merge base, where it must fail, on a request that is no model call's, or earlier on a post that is never read, then here, where it passes. Then the whole file here.
   It is a real-system case, as only agy shows when it ends a turn: name it in TESTING.md, with the simulation's new abilities in the fixture's row.
-- [ ] **Step 6: quick gate, commit, break pass.**
+- [x] **Step 6: quick gate, commit, break pass.**
 
 ### Task 4: Every answer of `board` carries its version, and `board keep` reads it
 

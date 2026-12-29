@@ -14,7 +14,7 @@ const FRAME = frameShown(POSTED, { from: 'run/builder', text: 'your turn', verif
 const REPLY = { board: '/tmp/door/board.mjs', as: 'run/critic' };
 
 describe('the scripted model answers a turn by its script', () => {
-  test('a turn carrying a tool result ends with DONE, whatever its text asks', () => {
+  test('a turn carrying a tool result ends with DONE, whatever a case typed', () => {
     assert.deepEqual(answerTo({ carriesToolResult: true, text: holdUntil('/tmp/x') }, { reply: REPLY }), { text: 'DONE' });
   });
 
@@ -62,6 +62,15 @@ describe('the scripted model answers a turn by its script', () => {
   test("agy's request to start the receiver runs its command line in the background", () => {
     const text = "Start the agent board's receiver now, in the background.\n\n(node /tmp/door/board-receive.mjs --harness agy)\n\nnode /tmp/door/board-receive.mjs --harness agy\n";
     assert.deepEqual(answerTo({ carriesToolResult: false, text }), { shell: 'node /tmp/door/board-receive.mjs --harness agy', background: true });
+  });
+
+  test("S4 agy's request to start the receiver beside a tool's result starts it, where no frame there is to be replied to", () => {
+    const added = "Start the agent board's receiver now, in the background.\n\nnode receive.mjs\n";
+    const starts = { shell: 'node receive.mjs', background: true };
+    assert.deepEqual(answerTo({ carriesToolResult: true, text: '{"posted":true}', added }, { reply: REPLY }), starts);
+    const unanswered = frameShown(POSTED, { from: 'run/builder', text: leftUnanswered(), verifiedBy: 'os-user' });
+    assert.deepEqual(answerTo({ carriesToolResult: true, text: unanswered, added }, { reply: REPLY }), starts);
+    assert.deepEqual(answerTo({ carriesToolResult: true, text: FRAME, added }, { reply: REPLY }), { shell: `node /tmp/door/board.mjs post --from run/critic --to run/builder --reply-to ${POSTED.id} seen` });
   });
 
   test('a turn asking to run a command runs the decoded shell command verbatim, newlines and quotes included', () => {

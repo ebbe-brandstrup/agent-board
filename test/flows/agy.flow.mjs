@@ -17,7 +17,7 @@ const { builder, critic } = MEMBERS;
 const installed = installedHarness('agy');
 const newScratch = scratchFolders('board-agy-parity-');
 
-describe('agy parity: launch reachability (A22), resume reachability (A23) and the conversations of one process (A25)', { skip: installed.leftOut }, () => {
+describe('agy parity: launch reachability (A22), resume reachability (A23), messages without a pause (S5) and the conversations of one process (A25)', { skip: installed.leftOut }, () => {
   let board;
   let harness;
   let window;
@@ -84,6 +84,26 @@ describe('agy parity: launch reachability (A22), resume reachability (A23) and t
     assert.equal(harness.model.handOvers(posted.id), 1, 'message handed once after resume');
     assert.equal(await sessionNow(), session);
     await becomes(signal, 'listening');
+  });
+
+  test("S5 twelve messages posted without a pause, each as the last is read, are each handed once and read, and no turn's end asks for a receiver, with nothing typed", async ({ signal }) => {
+    await becomes(signal, 'listening');
+    const from = harness.model.turns.length;
+    const posted = [];
+    for (let count = 1; count <= 12; count += 1) {
+      const message = await post(`s5 message ${count}`);
+      posted.push(message);
+      await eventually(signal, () => factsOf(message), ({ read }) => read !== undefined, `message ${count}, ${message.id}, is read`);
+    }
+    await becomes(signal, 'listening');
+    assert.deepEqual(posted.map(({ id }) => harness.model.handOvers(id)), posted.map(() => 1), 'each message handed once');
+
+    const linesAsked = harness.model.turns.slice(from).flatMap(({ text, added = '' }) => `${text}\n${added}`.split('\n'));
+    // Looked for anywhere in a line, as agy sets words of its own before what a turn's end asks.
+    const requests = linesAsked.filter((line) => line.includes("Start the agent board's receiver now: "));
+    const byAModelCall = linesAsked.filter((line) => line === 'Then go on with what you were doing.');
+    assert.ok(requests.length > 0, 'the receiver was asked for');
+    assert.equal(byAModelCall.length, requests.length, 'each request was made by a model call, whose words these are');
   });
 
   test("A25 after /new in a live agy process the new conversation's receiver serves, the old conversation's stands by and its model is asked nothing, and a post is handed once, to the new one", async ({ signal }) => {

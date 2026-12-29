@@ -212,3 +212,31 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   | `keep` refusing a field it does not know | K4 and the onboarding flow |
   | a field renamed or dropped in the `run` of `show`, `members` and `post` | its `board-command` case |
   | the sentence on unknown fields and codes cut from the help | V3 |
+
+## 2026-12-29: Task 3 lands, messages without a pause hold on the real agy
+
+- **On agy 1.6.4,** twelve messages posted as each before is read are all read, no turn's end asks for a receiver, and the session goes on listening. On the board of before the
+  twelfth was never read and the session was `deaf`.
+- **The simulation and its readers found three more holes in the rule,** each again a fact that stood for another: a request made on a call that then failed; the member's record's receiver, which may be another
+  conversation's; and a process that could not be read, taken for another process. The hooks now keep each request by the moment that made it, with a table of which hold a moment back;
+  compare the conversation's own last receiver; and compare runs in one place. The last also ended a second request while a receiver was starting and another conversation served.
+- **Measured side by side on the same seeds,** 3000 runs an agent, one and two conversations: no doubled request and no displaced receiver is left with no added fault. The board of before had many.
+- **Two gaps stay, and both are the owner's to judge,** since the board of before did not have them: several conversations in one process, after a failed call
+  and within a third of a second (made by hand in 288 scenes, seen in none of 9000 seeded runs), and a board that takes 2.5 s an operation. The first can be closed by taking each started receiver as a new
+  cause; where every start fails, that gives eleven requests in two minutes and a turn of ten send-backs, against two and one.
+- **S5's first form could not fail.** agy puts `Stop hook blocked termination: ` before what a turn's end asks, so no line began with the request. Found by breaking it on the real agy. It now looks anywhere in a line.
+- **S2 threw away what it saw on the way:** a message not read in its minute went unnoticed where a later prompt mended the session. It is now one of the things wrong.
+- Seen red before the code: S4 (`DONE`), S2 with the plain-text agent, S2 with two conversations for each agent (a call with two requests), S5 on the board of before.
+- Broken by hand, and what failed:
+
+  | Break | What failed |
+  | --- | --- |
+  | later calls not asked, a turn's end asked while its receiver's end is untold | S1 and S3, ten send-backs and no receiver |
+  | `turn-end` out of the `none` row | S6, no receiver and no send-back |
+  | `failed-turn-end` out of the `ended-untold` row | S2, sessions deaf |
+  | a failed turn's end held back by nothing, or by any turn's end | A5, A8, A12; S2 with the plain-text agent |
+  | a turn's end held back only by its own kind | A12, once its fixture no longer held an earlier turn's end |
+  | runs not compared | A5 of A11, and S2 |
+  | a turn's end that asks, on the real agy | S5, `20 !== 21` |
+
+- One run of the real agy failed because the disk was full (`touch: … No space left on device`); its repeat passed.

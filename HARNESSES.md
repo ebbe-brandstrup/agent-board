@@ -310,7 +310,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
   receiver runs, that one serves instead once the stopped one has left.
 - **A model error:** a turn whose model call fails runs `Stop` and no `PostInvocation`, so the member listens and the
   call reads nothing; a wake it carried is read by the next call that is answered. `Stop` then names the failure in `error`,
-  which is empty at any other end, and the door sends the agent back where its receiver has ended.
+  which is empty at any other end, and the door sends the agent back where its receiver has ended, even where a request was made
+  before, since the call that failed may be the one that carried it. It does so once, and again only when a receiver was attached for the
+  conversation, a prompt was typed, a message was answered or agy was started again, so a model that goes on failing is let be.
 - **Sandbox:** agy serves a language server on a loopback port, and runs each command in a terminal it opens.
 - **Measured on:** agy 1.6.3 (with launch, resume, environment propagation, `/new`, permission rules and `/swarm`
   measured on agy 1.6.1, and `injectSteps` `systemMessage` hook output and A22–A25 verified on agy 1.6.4).

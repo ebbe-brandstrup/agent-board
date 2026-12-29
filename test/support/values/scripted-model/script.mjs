@@ -62,7 +62,8 @@ const RECEIVER_REQUEST = /Start the agent board's receiver now[\s\S]*?\n\n(?<com
  *   beside it, is replied to as below.
  * - A turn that carries the result of a command still running, which a harness's shell tool gives
  *   once it stops waiting, waits on it again, so a held turn stays held.
- * - A turn that carries any other tool's result is ended, with the text `DONE`.
+ * - A turn that carries any other tool's result starts the board's receiver where agy's request to is
+ *   beside it, as below, and is otherwise ended, with the text `DONE`.
  * - A turn whose text ends asking for `failTurn()` is refused, as a model refuses an invalid request;
  *   where a harness joins the refused prompt to the next, the turn is answered as the rest asks.
  * - A turn whose text asks for `holdUntil(file)` calls the shell with a command that writes
@@ -89,7 +90,9 @@ export function answerTo({ carriesToolResult, running, text, added = '' }, { rep
   const shown = `${added}\n${text}`;
   const [frame] = framedMessages(shown).filter(({ from }) => from !== undefined);
   const replied = frame && reply && !text.includes(leftUnanswered()) ? { shell: replyCommand(reply, frame) } : undefined;
-  if (carriesToolResult) return replied ?? (running === undefined ? { text: 'DONE' } : { wait: running });
+  const receiver = RECEIVER_REQUEST.exec(shown);
+  const started = receiver ? { shell: receiver.groups.command, background: true } : undefined;
+  if (carriesToolResult) return replied ?? (running === undefined ? started ?? { text: 'DONE' } : { wait: running });
   if (text.trimEnd().endsWith(failTurn())) return { refuse: 'the scripted model refuses this request' };
   const hold = [...text.matchAll(/HOLD-UNTIL (?<file>\S+)/g)].at(-1);
   if (hold) return { shell: `touch ${shellWord(heldToolRuns(hold.groups.file))} && until [ -e ${shellWord(hold.groups.file)} ]; do sleep 0.1; done` };
@@ -97,10 +100,7 @@ export function answerTo({ carriesToolResult, running, text, added = '' }, { rep
   if (filed && reply) return { shell: boardCommand(reply, ['ask', filed.groups.thread, '--as', reply.as]) };
   const run = [...text.matchAll(/RUN-COMMAND (?<encoded>[A-Za-z0-9+/=]+)/g)].at(-1);
   if (run) return { shell: Buffer.from(run.groups.encoded, 'base64').toString('utf8') };
-  if (replied) return replied;
-  const receiver = RECEIVER_REQUEST.exec(shown);
-  if (receiver) return { shell: receiver.groups.command, background: true };
-  return { text: 'OK' };
+  return replied ?? started ?? { text: 'OK' };
 }
 
 function replyCommand(reply, { id, from }) {

@@ -22,12 +22,26 @@ const ASKED_AT = Object.freeze({
 const AT_A_TURNS_END = Object.freeze(['turn-end', 'failed-turn-end']);
 
 /**
+ * The triggers whose request, made for the same cause, holds back one at each trigger. A session's start and a model call are held
+ * back by any, so a call that a turn's end sent the agent back to carries that one alone. A turn's end is held back by a turn's
+ * end's, so an agent that left a call's request undone is asked once more. The end of a turn that failed is held back
+ * by its own kind's alone, as the call that carried any other may be the one that failed, so one failure is recovered from, and a
+ * model that goes on failing is not sent back for ever.
+ */
+const HELD_BACK_BY = Object.freeze({
+  'session-start': REACH_TRIGGERS,
+  'first-model-call': REACH_TRIGGERS,
+  'later-model-call': REACH_TRIGGERS,
+  'turn-end': AT_A_TURNS_END,
+  'failed-turn-end': ['failed-turn-end'],
+});
+
+/**
  * What an agy hook tells the agent of its conversation, and what the conversation's next hook is to be given as `kept`.
  *
- * The brief is for a session's start and a model call, once per run. A request for a receiver (`reachDecision`) made there is
- * weighed against the latest one, whichever hook made it, so a call that a turn's end sent the agent back to carries that one
- * alone. At a turn's end it is weighed against the latest a turn's end made, so an agent that left a call's request undone is
- * asked once more.
+ * The brief is for a session's start and a model call, once per run. A request for a receiver is made as `reachDecision` says.
+ * What was kept in another agy process stands for nothing in this one, so a conversation taken up is told both anew. A look that
+ * could not read its process is one of the process the looks around it read.
  *
  * @param {Kept | undefined} kept what the hook before it kept, undefined where none did
  * @param {object} facts
@@ -43,24 +57,20 @@ const AT_A_TURNS_END = Object.freeze(['turn-end', 'failed-turn-end']);
  */
 export function reachNow(kept, { trigger, presence, here, started, prompts }) {
   const { task = null, runs = false } = started ?? {};
-  const armed = presence.receiver?.toString() ?? null;
-  const seen = seenNow(kept?.seen, { run: runOf(here), task, armed });
-  const now = { trigger, armed, prompts, runKey: seen.run };
-  const endsATurn = AT_A_TURNS_END.includes(trigger);
-  const last = endsATurn ? kept?.stopTold : kept?.told;
-  const briefs = !endsATurn && kept?.briefRunKey !== seen.run;
-  const asks = reachDecision({ presence, here, trigger, now, last, seen, runs }) === 'start';
-  return {
-    briefs,
-    asks,
-    keeps: {
-      ...kept,
-      ...(briefs ? { briefRunKey: seen.run } : {}),
-      seen,
-      ...(asks ? { told: now } : {}),
-      ...(asks && endsATurn ? { stopTold: now } : {}),
-    },
-  };
+  const run = runOf(here);
+  const { seen: before, briefed = false, told = {} } = isOfAnotherRun(kept, run) ? {} : kept ?? {};
+  const armed = presence.session === here.conversation ? presence.receiver?.toString() ?? null : before?.armed ?? null;
+  const seen = seenNow(before, { run, task, armed });
+  const now = { armed, prompts };
+  const briefs = !AT_A_TURNS_END.includes(trigger) && !briefed;
+  const asks = reachDecision({ presence, here, trigger, now, told, seen, runs }) === 'start';
+  return { briefs, asks, keeps: { seen, briefed: briefed || briefs, told: asks ? { ...told, [trigger]: now } : told } };
+}
+
+/** Whether what was `kept` is of another agy process than `run`, both being known. */
+function isOfAnotherRun(kept, run) {
+  const keptRun = kept?.seen?.run ?? null;
+  return keptRun !== null && run !== null && keptRun !== run;
 }
 
 /** The conversation in its agy process; null where that process cannot be read. */
@@ -85,27 +95,24 @@ export function countsAsPrompted({ trigger, begunByAPrompt }) {
 }
 
 /**
- * What the hooks of a conversation have seen, once one more has looked.
+ * What the hooks of a conversation have seen in one agy process, once one more has looked.
  *
- * The transcript names the receiver the agent started last, and the member's record the one that attached last. `before`,
- * the receiver attached while an earlier one was the last started, tells whether those are the same. The transcript also
+ * The transcript names the receiver the agent started last, and the member's record, while it is about this conversation, the one of
+ * its receivers that attached last. `before`, the one attached while an earlier one was the last started, tells whether those are the same. The transcript also
  * outlives an agy process, and agy tells no end of a command an earlier process ran; `inherited`, the last started as this
  * process met the conversation, tells which one that is.
  *
- * @param {Seen | undefined} kept what the hook before it kept, undefined where none did
+ * @param {Seen | undefined} kept what the hook before it in this process kept, undefined where none did
  * @param {{ run: string | null, task: string | null, armed: string | null }} now `run`, the conversation in its agy
  *   process, null where that process cannot be read, which leaves the run kept as it is; the task of the receiver started
- *   last (`lastStarted`); and the record's receiver; each of the last two null where there is none
+ *   last (`lastStarted`); and the conversation's receiver that attached last; each of the last two null where there is none
  * @returns {Seen}
  */
 export function seenNow(kept, { run, task, armed }) {
-  if (kept === undefined || isAnotherRun(kept.run, run)) return { run, inherited: task, task, armed, before: null };
+  if (kept === undefined) return { run, inherited: task, task, armed, before: null };
   const seen = { ...kept, run: run ?? kept.run, armed };
   return task === kept.task ? seen : { ...seen, task, before: kept.armed };
 }
-
-/** Whether both runs are known and differ. */
-const isAnotherRun = (kept, run) => kept !== null && run !== null && kept !== run;
 
 /**
  * What the receiver a conversation's agent started last does, as far as agy and the member's record say.
@@ -133,37 +140,37 @@ export function lastReceiver({ presence, here, seen, runs }) {
  * what its last receiver does. One that stands by for another conversation runs, and serves in its turn (`placeOf`): a
  * second one would end the first, whose end begins a turn.
  *
- * And once for one cause: only where `last` was made for another run (`runKey`), armed receiver or lower prompt count. A
- * new run started, a receiver was armed since, or the conversation was prompted since, by a person or by a message of the
- * board. So an agent that answers a message and leaves the request beside it is asked again, once for that message.
+ * And once for one cause: only where each request in `told` that holds this trigger back (`HELD_BACK_BY`) was made with another
+ * receiver of this conversation attached last, or a lower prompt count. So it asks again once one was attached since, or the
+ * conversation was prompted since, by a person or by a message of the board: an agent that answers a message and leaves the
+ * request beside it is asked again, once for that message. A receiver of another conversation is no such cause.
  *
  * @param {object} input
  * @param {OwnPresence} input.presence
  * @param {{ conversation: string, harness?: import('../process-identity.mjs').HarnessProcess }} input.here
  *   this conversation, and the agy process it runs in, undefined where it cannot be read
  * @param {ReachTrigger} input.trigger which hook point asks
- * @param {Telling} input.now the member's armed receiver, how often the conversation was prompted (`timesPrompted`), and
- *   the run, as they stand
- * @param {Telling | undefined} input.last the same, as they stood at the request this trigger is weighed against,
- *   undefined where there was none
+ * @param {Telling} input.now this conversation's receiver that attached last, and how often it was prompted (`timesPrompted`), as they stand
+ * @param {Partial<Record<ReachTrigger, Telling>>} [input.told] the same, as they stood at the latest request each trigger made in
+ *   this agy process
  * @param {Seen} input.seen what the conversation's hooks have seen, this one included (`seenNow`)
  * @param {boolean} input.runs whether agy has yet to say that the receiver started last ended (`lastStarted`), false where
  *   the agent started none
  * @returns {'start' | 'nothing'}
  * @throws {BoardRefusal} `bad-invocation` for an unknown `trigger`
  */
-export function reachDecision({ presence, here, trigger, now, last, seen, runs }) {
+export function reachDecision({ presence, here, trigger, now, told = {}, seen, runs }) {
   if (!REACH_TRIGGERS.includes(trigger)) {
     throw new BoardRefusal('bad-invocation', `unknown reach trigger ${JSON.stringify(trigger)}; the triggers are ${REACH_TRIGGERS.join(', ')}`);
   }
   if (!needsItsOwnReceiver(presence, { session: here.conversation, harness: here.harness })) return 'nothing';
   if (!ASKED_AT[lastReceiver({ presence, here, seen, runs })].includes(trigger)) return 'nothing';
-  return isAnotherCause(now, last) ? 'start' : 'nothing';
+  return HELD_BACK_BY[trigger].every((made) => isAnotherCause(now, told[made])) ? 'start' : 'nothing';
 }
 
 function isAnotherCause(now, last) {
   if (last === undefined) return true;
-  return now.runKey !== last.runKey || now.armed !== last.armed || now.prompts > last.prompts;
+  return now.armed !== last.armed || now.prompts > last.prompts;
 }
 
 /**
@@ -174,14 +181,14 @@ function isAnotherCause(now, last) {
  *   and harness process its record names, as the board's `ownPresence` reads them from one state of the member's own record
  *
  * @typedef {{ run: string | null, inherited: string | null, task: string | null, armed: string | null, before: string | null }} Seen
- *   the run the conversation was last met in, null until its process could be read; the receiver task last started as that
- *   run met it; the task last started; the record's receiver; and the record's receiver as last seen before `task` was the
- *   last started
+ *   the conversation in the agy process it was met in, null until that process could be read; the receiver task last started as that
+ *   process met it; the task last started; the conversation's receiver that attached last, as far as a hook looked while the
+ *   record was about it; and the same as last seen before `task` was the last started
  *
- * @typedef {{ trigger: ReachTrigger, armed: string | null, prompts: number, runKey: string | null }} Telling
- *   a request for a receiver: the hook point that made it, and the record's receiver, the prompts and the run as they stood
+ * @typedef {{ armed: string | null, prompts: number }} Telling
+ *   what a request for a receiver was made for: the conversation's receiver that attached last, and its prompts, as they stood
  *
- * @typedef {{ briefRunKey?: string | null, seen: Seen, told?: Telling, stopTold?: Telling }} Kept
- *   what the hooks of a conversation keep: the run its agent was last told its member in, null for one that could not be
- *   read; what they have seen; and the latest request for a receiver, and the latest a turn's end made
+ * @typedef {{ seen: Seen, briefed: boolean, told: Partial<Record<ReachTrigger, Telling>> }} Kept
+ *   what the hooks of a conversation keep of one agy process: what they have seen; whether its agent was told its member; and the
+ *   latest request for a receiver each trigger made
  */
