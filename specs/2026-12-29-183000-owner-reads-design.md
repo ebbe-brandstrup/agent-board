@@ -117,9 +117,12 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
     `last`, `lastFrom`, `unread: number`, `finished: boolean`, `filings: object`, `kind: text`, `participants: list`)
     keeps its exact name, presence, type, and closed-set values.
 - `entriesOf(id, held, grants?)` in `src/thread-listing.mjs`: when `grants` is omitted (local board), produces one
-  entry per participant as today. When `grants` is given (NATS forwarder), produces one entry for every member defined
-  in `grants` that `mayShow` at least one post ever in `held`, plus any previously-published reader passed in
-  `existingReaders` so that a reader who lost visibility gets an `emptied` entry.
+  entry per participant as today. When `grants` is given (NATS forwarder), produces one entry for every participant of
+  any post in `held` and every member defined in `grants` that `mayShow` at least one post ever in `held`, using
+  `maySee = (post) => isPartyTo(member, post) || mayShow(grants, member, post)` (so a grants fault or per-member
+  conflict never strips a participant's own entries, while `publishedListFor` still refuses `not-granted` for undefined
+  members), plus any previously-published reader passed in `existingReaders` so that a reader who lost visibility gets
+  an `emptied` entry.
 - `listingAsked` in `src/thread-listing.mjs`: gains optional `of?: MemberId` and `ifChanged?: string`.
 - `threadShown(reader, thread, messages, maySee?)` in `src/thread-answers.mjs`: filters `messages` by `maySee(address)`
   (defaulting to `isParty(reader, address)`). Refuses `unknown-thread` when no visible post remains in `thread`.
@@ -166,8 +169,9 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
     reader's `inbox` set, pages `SUBJECTS.toMemberInThread('*', target)` with `client.page` (each a single subject
     string, since `forwarderPermissions` uses `client.page` rather than `client.list`), republishing each found thread
     via `threadPublished`. If `threadPublished` returns `false` on any thread, returns early without updating
-    `SUBJECTS.threadsGrants` or `SUBJECTS.threadsMetaRev` so the next pass retries it. Otherwise updates
-    `SUBJECTS.threadsGrants` with `writeAfter` and writes `SUBJECTS.threadsMetaRev`. While `!areReadWhole(grants)`,
+    `SUBJECTS.threadsMetaRev` or `SUBJECTS.threadsGrants` so the next pass retries it. Otherwise writes
+    `SUBJECTS.threadsMetaRev` *before* updating `SUBJECTS.threadsGrants` with `writeAfter` (so a crash between the two
+    causes at most one extra full read rather than a permanently stalled `--if-changed`). While `!areReadWhole(grants)`,
     skips reconciliation so a transient grants fault never strips entries.
 - `permissionsFor(grants, member)` and pure helpers in `src/nats/permissions.mjs`:
   - Adds `STREAM` listing filters `board.thread.*.*.${digest(whose)}.*` for each `whose` in `inboxes` and
@@ -270,8 +274,9 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
       wait. Even `--timeout 0` writes the request, kicks off a forwarder if needed, and returns `{ id, pending: true,
       means }` (or `{ id, thread }` if already delivered).
     - **NATS:** `reconnecting.mjs` bounds initial `connect()` by `timing.deadline` and also bounds reconnect `open()` by
-      `timing.deadline` when `timing.deadline < Infinity && !recordsItsEnd` (so a dropped socket followed by a hanging
-      reconnect cannot overrun `--timeout`). For a server that accepts `connect()` and then hangs mid-post
+      `timing.deadline` when `timing.deadline < Infinity && !recordsItsEnd` (and treats `isOver(untilReached.deadline)`
+      as `isGivenUp` in `close()` even when `wasReached` is `true`, so a dropped socket followed by a hanging reconnect
+      cannot overrun `--timeout` during shutdown). For a server that accepts `connect()` and then hangs mid-post
       (`door.posted()`, `door.write()`, `door.held()`, `door.hasForwarder()`), `board-client.mjs` and
       `request-slots.mjs` bound per-request timeouts, `reasking`, `writeOnce`, and `lastMessages` (`requestStored`) by
       `timing.deadline` ONLY when `timing.deadline < Infinity && !recordsItsEnd`, leaving `patienceOf` (for

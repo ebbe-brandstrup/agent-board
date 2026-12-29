@@ -67,3 +67,10 @@ Fresh Reviewer R3 surfaced 6 concrete findings; all 6 were verified and incorpor
 4. **Pure walk for NATS `--of` pagination + `limit === 0`:** Put the batched `--of` scan/pagination decision in a pure walk (`src/walk.mjs`) in `src/thread-listing.mjs` (unit-tested in `test/thread-listing.test.mjs`); when `!asked.counted && asked.limit === 0`, return `{ given: [], next: undefined }` with no scan.
 5. **NATS reconnect deadline & `board-read` accuracy:** Acknowledge that `board-read` (`!recordsItsEnd`) also uses the deadline clamp (verified to still yield `kept` on a hanging server), and bound reconnect `open()` in `src/nats/reconnecting.mjs` by `timing.deadline` when `!recordsItsEnd`.
 6. **Plan/test details:** Add `src/nats/published-keys.mjs` to T5 (`publish` returns whether any key changed); add a whitespace-only head post in `test/answer-version.test.mjs` so `firstLine?:text` is guarded as optional; extend `test/flows/owner-threads.flow.mjs` in T8.
+
+## 2026-12-29 — Review R4 incorporated
+
+Fresh Reviewer R4 surfaced 3 concrete fault-safety findings; all 3 were verified and incorporated:
+1. **NATS `entriesOf` participant preservation:** Use `maySee = (post) => isPartyTo(member, post) || mayShow(grants, member, post)` when `grants` is given so a grants fault or per-member conflict never strips a participant's own thread entries.
+2. **NATS `reconnecting.mjs` `close()` past deadline:** When reconnect `open()` is bounded by `timing.deadline` (`!recordsItsEnd`), `close()` also treats `isOver(untilReached.deadline)` as `isGivenUp` even when `wasReached` is `true`, so `ended()` never blocks on an abandoned reconnect.
+3. **NATS grants reconciliation write order:** Write `SUBJECTS.threadsMetaRev` *before* `SUBJECTS.threadsGrants` (after all `threadPublished` calls succeed) so a crash between the two can never stall `--if-changed`.
