@@ -106,7 +106,8 @@ export function threadReadsSuite(openBoard) {
       await board.start();
       const own = await post('owner ask');
       const peer = await post('\n  peer review please  \nsecond line', { from: builder, to: planner });
-      await post('looks good', { from: planner, to: builder, replyTo: peer });
+      const reply = await post('looks good', { from: planner, to: builder, replyTo: peer });
+      await eventually(signal, () => board.portAs(builder).threads(builder, {}).then(plain), (given) => given.threads.some(({ id, last }) => id === `${peer}` && last === `${reply}`), 'the reply is published');
       const page = await listed(signal, {}, areExactly(peer, own), 'both peer and own threads are listed');
       assert.equal(page.threads[0].firstLine, 'peer review please');
       assert.equal(page.threads[0].unread, 0);
