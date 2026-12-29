@@ -28,6 +28,14 @@ whole. It is the first work after the next release, and its own design comes fir
 - **A read that starts nothing.** Listing threads on a local board starts a forwarder, so an open page keeps one running.
 - **Later.** A participant leaves a thread, and messages are found by their text.
 
+### Each agy conversation knows whether its own receiver attached
+
+With several conversations at work in one agy process, one can be left without a receiver until its user types, as
+[`TECH_DEBT.md`](TECH_DEBT.md#an-agy-conversation-can-be-left-without-a-receiver-where-another-conversations-took-its-place-unseen)
+records. The cause is that a member's record holds one receiver, the last to attach, and a conversation's hooks read it
+to tell whether theirs did. The fix removes that cause: a conversation's attaching is kept where only that conversation
+writes. It follows the next release and the work waited on from the entry above.
+
 ### Sessions join on their own, and several members discuss in one thread
 
 A person who runs many agent sessions on one machine wants each to be on the board without setting it up by hand. Today a
