@@ -51,12 +51,12 @@ const asRecorded = (arg) => (arg?.constructor === Object ? JSON.stringify(arg) :
  * thenable, as a port is not, so awaiting it gives the board itself. `markRead` answers each ask of
  * a read, where `refusal` does not refuse every call.
  */
-function reaching({ present = false, presentFor = CONVERSATION, presentIn = AGY_PROCESS, harnessProcess = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false, markRead = () => ({ recorded: true }), members = [] } = {}) {
+function reaching({ present = false, attached = present, presentFor = CONVERSATION, presentIn = AGY_PROCESS, harnessProcess = AGY_PROCESS, armed, refusal, files = { '/transcript': typed(1) }, unwritable = false, markRead = () => ({ recorded: true }), members = [] } = {}) {
   const calls = [];
   const startedApart = [];
   const fail = () => { if (refusal !== undefined) throw refusal; };
   const answers = {
-    ownPresence: () => ({ present, ...(present ? { session: presentFor, harness: presentIn } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
+    ownPresence: () => ({ present, receiverAttached: attached, ...(present ? { session: presentFor, harness: presentIn } : {}), ...(armed === undefined ? {} : { receiver: BoardId.parse(armed) }) }),
     markRead,
     members: () => members,
     changeTurn: (_member, change) => change(EMPTY_TURN_RECORD),

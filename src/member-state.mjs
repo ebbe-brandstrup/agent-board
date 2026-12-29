@@ -1,5 +1,5 @@
 import { isLive } from './lease.mjs';
-import { isTurnOfItsProcess } from './member-record.mjs';
+import { armedReceiverOf, isTurnOfItsProcess } from './member-record.mjs';
 import { MEANING_OF_ABSENCE } from './records.mjs';
 import { meaningOfRetirement } from './retirement.mjs';
 import { msOfTime } from './time-forms.mjs';
@@ -71,6 +71,42 @@ export function servedUntil(record) {
 }
 
 /**
+ * Whether a member is present, and what its record names, as the board's `present` answers it.
+ *
+ * @param {MemberRecord | undefined} record
+ * @param {{ now: number, harnessLives: 'alive' | 'gone' | 'unknown' }} reading as `stateOf` takes it
+ * @returns {{ present: boolean, receiver?: import('./ids.mjs').BoardId, session?: string, harness?: import('./process-identity.mjs').HarnessProcess }}
+ *   the record's waiter, the session it is about and the harness process it names, each absent where
+ *   the record holds none
+ */
+export function recordedPresenceOf(record, reading) {
+  const { present } = presenceOf(record, reading);
+  return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
+}
+
+/**
+ * A member's presence as the member itself is answered it, by the board's `ownPresence`:
+ * `recordedPresenceOf`, with what the same record says of its receiver at the same moment.
+ *
+ * @param {MemberRecord | undefined} record
+ * @param {{ now: number, harnessLives: 'alive' | 'gone' | 'unknown' }} reading as `stateOf` takes it
+ * @returns {ReturnType<typeof recordedPresenceOf> & { receiverAttached: boolean, receiverEnded: boolean, servedUntil?: number }}
+ *   `receiverAttached`, whether the record's waiter is attached (`stateOf`), in a turn or not, as a
+ *   heartbeat's lease is too, though it names no receiver; `receiverEnded`, whether the record holds
+ *   its waiter's end. Both are always there, false where there is no record, and both false for a
+ *   waiter whose lease lapsed, or whose harness process is gone, with no end recorded. `servedUntil`
+ *   (`servedUntil`) is absent where the record does not say
+ */
+export function ownPresenceOf(record, reading) {
+  return withoutAbsent({
+    ...recordedPresenceOf(record, reading),
+    receiverAttached: stateOf(record, reading).waiterAttached,
+    receiverEnded: record?.waiterEnded !== undefined,
+    servedUntil: servedUntil(record),
+  });
+}
+
+/**
  * What a command prints of a member's presence.
  *
  * @param {{ present: boolean, until?: string }} presence
@@ -95,6 +131,10 @@ export function answerOfPresence(presence) {
  */
 export function withRetirement(answer, { member, successor }) {
   return successor === undefined ? answer : { ...answer, retiredTo: successor, means: meaningOfRetirement(member, successor) };
+}
+
+function withoutAbsent(answer) {
+  return Object.fromEntries(Object.entries(answer).filter(([, value]) => value !== undefined));
 }
 
 function isOffline(record, harnessLives) {

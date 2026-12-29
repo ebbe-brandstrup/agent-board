@@ -6,8 +6,9 @@ import { countsAsPrompted, reachDecision } from '../src/agy/reach-decision.mjs';
 const THIS_PROCESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
 const ANOTHER_PROCESS = Object.freeze({ ...THIS_PROCESS, pid: 4343 });
 const here = { conversation: 'conversation-b', harness: THIS_PROCESS };
-const presentFor = (session, harness = THIS_PROCESS) => ({ present: true, session, harness });
-const ABSENT = { present: false };
+const presentFor = (session, harness = THIS_PROCESS) => ({ present: true, receiverAttached: true, session, harness });
+const absentFor = (session) => ({ ...presentFor(session), present: false, receiverAttached: false });
+const ABSENT = { present: false, receiverAttached: false };
 const at = (armed, prompts, runKey) => (runKey === undefined ? { armed, prompts } : { armed, prompts, runKey });
 
 test('A8 reachDecision on session-start returns start when absent or when presence belongs to another conversation of the same process (e.g. /new), and nothing when already present for this conversation or another process', () => {
@@ -46,10 +47,10 @@ test("A25 a conversation whose receiver runs is told to start none at any trigge
   for (const trigger of ['session-start', 'first-model-call', 'turn-end']) {
     for (const last of [undefined, at('r1', 1, 'run-1')]) {
       const told = (presence, receiverRuns) => reachDecision({ presence, here, trigger, now: at('r2', 2, 'run-1'), last, receiverRuns });
-      for (const presence of [presentFor('conversation-a'), { ...presentFor('conversation-a'), present: false }]) {
+      for (const presence of [presentFor('conversation-a'), absentFor('conversation-a')]) {
         assert.deepEqual([told(presence, true), told(presence, false)], ['nothing', 'start'], `${trigger}, ${JSON.stringify({ presence, last })}`);
       }
-      assert.deepEqual([told({ ...presentFor('conversation-b'), present: false }, true), told(ABSENT, true)], ['start', 'start'], `${trigger}, ${JSON.stringify(last)}`);
+      assert.deepEqual([told(absentFor('conversation-b'), true), told(ABSENT, true)], ['start', 'start'], `${trigger}, ${JSON.stringify(last)}`);
     }
   }
 });

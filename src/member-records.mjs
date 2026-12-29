@@ -1,6 +1,6 @@
 import { applyBaseline, applyLayer } from './member-events.mjs';
 import { armedReceiverOf, parseMemberRecord } from './member-record.mjs';
-import { presenceOf, servedUntil, stateOf } from './member-state.mjs';
+import { ownPresenceOf, presenceOf, recordedPresenceOf, stateOf } from './member-state.mjs';
 import { meaningOfState } from './records.mjs';
 import { BoardRefusal } from './refusal.mjs';
 
@@ -42,11 +42,11 @@ import { BoardRefusal } from './refusal.mjs';
  * - `memberState(member)` resolves to `{ state, since, means }` at the clock's now, with the recorded
  *   harness process checked through `harnessLives` (`stateOf`); `since` is absent where it is unknown,
  *   and `means` is what the state means (`meaningOfState`).
- * - `present(member)` resolves to `{ present, receiver?, session?, harness? }`, all read from one
- *   record: whether that state is `working` or `listening`, the record's waiter, the session the
- *   record is about and the harness process it names, each absent where the record holds none.
- * - `ownPresence(member)` resolves as `present` does, read by `readOwn`, so it sees the member's
- *   last write, refusing as `readOwn` does; and with `servedUntil` (`servedUntil`) where the record holds it.
+ * - `present(member)` resolves to what the member's record gives at that moment
+ *   (`recordedPresenceOf`), with the recorded harness process checked in the same way.
+ * - `ownPresence(member)` resolves to what the record gives the member itself (`ownPresenceOf`), at
+ *   the clock's now and with the same check, read by `readOwn`, so it sees the member's last write,
+ *   refusing as `readOwn` does.
  * - `heartbeat(member, ttl)` applies a `heartbeat` event, with the record's harness process checked.
  *   Its lease lasts `ttl` milliseconds from the moment it is made on the record it is written to, so
  *   one made again, or by a process that was paused, gives no lease of an earlier moment. It resolves
@@ -61,27 +61,18 @@ import { BoardRefusal } from './refusal.mjs';
  */
 export function memberRecordOperations(store, { clock, harnessLives }) {
   const readingOf = async (record, now) => ({ now, harnessLives: await harnessLives(record?.harness) });
-  const presenceIn = async (record) => {
-    const { present } = presenceOf(record, await readingOf(record, clock.now()));
-    return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
-  };
-  const stateNow = async (member) => {
-    const record = await store.read(member);
-    return stateOf(record, await readingOf(record, clock.now()));
-  };
+  /** What `answerOf`, a function of a record and its reading, gives of `record` at the clock's now. */
+  const readNow = async (record, answerOf) => answerOf(record, await readingOf(record, clock.now()));
   return {
     recordBaseline: (member, event) => store.change(member, (record) => applyBaseline(record, event)),
     recordLayer: (member, event) => store.change(member, (record) => applyLayer(record, event)),
     armedReceiver: async (member) => armedReceiverOf(await store.readOwn(member)),
     memberState: async (member) => {
-      const { state, since } = await stateNow(member);
+      const { state, since } = await readNow(await store.read(member), stateOf);
       return { state, ...(since === undefined ? {} : { since }), means: meaningOfState(state) };
     },
-    present: async (member) => presenceIn(await store.read(member)),
-    ownPresence: async (member) => {
-      const record = await store.readOwn(member);
-      return withoutAbsent({ ...await presenceIn(record), servedUntil: servedUntil(record) });
-    },
+    present: async (member) => readNow(await store.read(member), recordedPresenceOf),
+    ownPresence: async (member) => readNow(await store.readOwn(member), ownPresenceOf),
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {
@@ -92,10 +83,6 @@ export function memberRecordOperations(store, { clock, harnessLives }) {
       return presenceOf(written, written === seen.record ? seen.reading : await readingOf(written, seen.reading.now));
     },
   };
-}
-
-function withoutAbsent(answer) {
-  return Object.fromEntries(Object.entries(answer).filter(([, value]) => value !== undefined));
 }
 
 /**

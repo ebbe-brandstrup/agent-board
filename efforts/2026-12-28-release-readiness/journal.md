@@ -131,3 +131,23 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
 - The owner approved the plan and the change it made to the design.
 - Tasks 1, 2 and 3 build on each other and are built in one checkout, in order. Tasks 5 and 4 share only `dist/` with them and are built in another beside
   it. Each task lands here as its own diff, with `dist/` built again here, after two fresh readers have read it.
+
+## 2026-12-29: Task 1 lands, a session needs a receiver where none is attached for it
+
+- **What the readers found:** the code was right, and its cases held less than they said. No case failed when another session's member was judged by its
+  receiver, and the simulated agy composed the answer of `ownPresence` itself, so it tested its own copy. The answer is now one pure function in
+  `src/member-state.mjs` that the boards' records and the simulation both call. R1's case is there, not in the file the plan names.
+- **pi:** where the next prompt's receiver has already handed over and ended when a turn-end receiver looks, that one now arms and hands the next message over,
+  where it ended `not-needed`. A second wake can then wait in pi's follow-up queue. No harm was found, by reading; pi's flow runs in the full gate.
+- Seen red before the code: R1 (both fields `undefined`), R2 (`[false, false]` for `[true, false]`), R4 (`not-needed` for `handed-over`).
+- Broken by hand, and what failed:
+
+  | Break | What failed |
+  | --- | --- |
+  | another session judged by the receiver, not by presence | "does not take over": the working session of another process, `true !== false` |
+  | another session's same-process test dropped | "present for another session of its own harness process" |
+  | attached read from the lease alone, the harness process ignored | the gone process in `member-state` and `member-record-operations`; both A25 runs of `agy-conversations` |
+  | attached from any lease, lapsed or not | "lapsed between turns" |
+  | ended always false, and false in a turn | "ended in a turn" |
+  | a heartbeat's lease not counted | the heartbeat row of `member-state` |
+  | own session always, and never, in need | the turn-end cases of `receiver`, R2, R4, A8 |

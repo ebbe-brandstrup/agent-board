@@ -8,7 +8,7 @@ import { BoardId } from '../src/ids.mjs';
 import { applyBaseline } from '../src/member-events.mjs';
 import { stateOf } from '../src/member-state.mjs';
 import { SessionId } from '../src/session-id.mjs';
-import { boardAsks, critic, frameFor, HARNESS, INTERVAL, keptRecord, messageSaying, NEWER, PRESENCE_MS, RECEIVER, recorded, recordedKinds, session, walked } from './support/values/receiver/walked.mjs';
+import { boardAsks, critic, frameFor, HARNESS, INTERVAL, keptRecord, messageSaying, NEWER, PRESENCE_MS, presenceWith, RECEIVER, recorded, recordedKinds, session, walked } from './support/values/receiver/walked.mjs';
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
 const commits = (asks) => asks.filter(({ ask }) => ask === ASKS.commit);
@@ -245,9 +245,9 @@ test('a receiver whose session has ended before it arms does not arm, so it reti
   assert.deepEqual(boardAsks(asks), []);
 });
 
-test("a receiver started at its session's turn end arms nothing and hands nothing over where its member is present for that session in the same harness process, keeping the receiver it has", async () => {
+test("a receiver started at its session's turn end arms nothing and hands nothing over where a receiver is attached for that session, keeping the receiver it has", async () => {
   const asks = [];
-  const presentHere = () => ({ present: true, session: session.toString(), harness: HARNESS, receiver: EARLIER });
+  const presentHere = () => presenceWith({ present: true, receiverAttached: true, session: session.toString(), harness: HARNESS, receiver: EARLIER });
   const outcome = await walked({ harness: HARNESS_ROWS.pi, atTurnEnd: true }, { unread: [messageSaying('hi')], presence: presentHere }, asks);
   assert.deepEqual(outcome, { handedOver: [], failed: [], ended: 'not-needed' });
   assert.deepEqual(asks.filter(({ ask }) => [ASKS.record, ASKS.next, ASKS.commit].includes(ask)), [], 'it neither armed nor looked');
@@ -256,16 +256,23 @@ test("a receiver started at its session's turn end arms nothing and hands nothin
 test("a receiver started at its session's turn end arms and wakes the session where its member is not present, as after a wake the session never took up", async () => {
   const message = messageSaying('hi');
   const asks = [];
-  const outcome = await walked({ harness: HARNESS_ROWS.pi, atTurnEnd: true }, { unread: [message], presence: () => ({ present: false, session: session.toString(), harness: HARNESS }) }, asks);
+  const outcome = await walked({ harness: HARNESS_ROWS.pi, atTurnEnd: true }, { unread: [message], presence: () => presenceWith({ session: session.toString(), harness: HARNESS }) }, asks);
   assert.deepEqual([outcome.ended, outcome.handedOver], ['handed-over', ids(message)]);
   assert.equal(recordedKinds(asks)[0], 'waiter-armed');
+});
+
+test("a receiver started at its session's turn end arms and wakes the session where that session is in a turn with no receiver attached", async () => {
+  const message = messageSaying('hi');
+  const inATurnWithNoneAttached = () => presenceWith({ present: true, receiverAttached: false, session: session.toString(), harness: HARNESS, receiver: EARLIER });
+  const outcome = await walked({ harness: HARNESS_ROWS.pi, atTurnEnd: true }, { unread: [message], presence: inATurnWithNoneAttached });
+  assert.deepEqual([outcome.ended, outcome.handedOver], ['handed-over', ids(message)]);
 });
 
 test("a receiver started at its session's turn end arms in place of the receiver its look at presence found, so one armed after that look stays armed, and the receiver ends displaced by it", async () => {
   const kept = keptRecord();
   kept.arm({ kind: 'waiter-armed', session, waiter: EARLIER, at: 0, until: 1, harness: HARNESS });
   const presenceThenANewerArming = () => {
-    const looked = { present: false, session: session.toString(), harness: HARNESS, receiver: EARLIER };
+    const looked = presenceWith({ session: session.toString(), harness: HARNESS, receiver: EARLIER });
     kept.arm({ kind: 'waiter-armed', session, waiter: NEWER, replaces: EARLIER, at: 0, until: 60_000, harness: HARNESS });
     return looked;
   };
@@ -275,7 +282,7 @@ test("a receiver started at its session's turn end arms in place of the receiver
 
 test("a receiver not started at a turn's end arms whoever is present, and asks nothing of presence", async () => {
   const asks = [];
-  const presentHere = () => ({ present: true, session: session.toString(), harness: HARNESS, receiver: EARLIER });
+  const presentHere = () => presenceWith({ present: true, receiverAttached: true, session: session.toString(), harness: HARNESS, receiver: EARLIER });
   const outcome = await walked({ harness: HARNESS_ROWS.claude }, { unread: [messageSaying('hi')], presence: presentHere }, asks);
   assert.equal(outcome.ended, 'handed-over');
   assert.deepEqual(asks.filter(({ ask }) => ask === ASKS.presence), []);
@@ -424,7 +431,7 @@ test("a receiver's ask for its member's kept reads ends by the receiver's own en
 const OTHER = 'another-session';
 const agyReceiver = { harness: HARNESS_ROWS.agy, runStart: { keptForItsHolder: true } };
 /** What the member's record holds while another conversation of the same process serves the member. */
-const servedByAnother = (more = {}) => ({ present: true, receiver: NEWER, session: OTHER, harness: HARNESS, servedUntil: Infinity, ...more });
+const servedByAnother = (more = {}) => presenceWith({ present: true, receiverAttached: true, receiver: NEWER, session: OTHER, harness: HARNESS, servedUntil: Infinity, ...more });
 /** What the board holds of the process's conversations, each prompted once, in this order. */
 const promptedInOrder = (...prompted) => ({ prompted: prompted.map(String), holding: [] });
 
@@ -449,7 +456,7 @@ test('A17c a receiver of an agy conversation that another of its process serves 
 test('a receiver whose place another conversation of its process takes stands by from then on, does not end, and serves again once that one has left', async () => {
   const [taken, back] = [2_000, 10_000];
   const armed = (_ask, { time }) => (time < taken || time >= back ? RECEIVER : NEWER);
-  const presence = (_ask, { time }) => (time < taken ? { present: false } : servedByAnother());
+  const presence = (_ask, { time }) => (time < taken ? presenceWith() : servedByAnother());
   const message = { ...messageSaying('late'), arrivesAt: 5_000 };
   const asks = [];
   const outcome = await walked(agyReceiver, { unread: [message], armed, presence, conversations: () => promptedInOrder(session, OTHER), says: (_ask, { time }) => (time < back ? undefined : 'gone') }, asks);
@@ -460,7 +467,7 @@ test('a receiver whose place another conversation of its process takes stands by
 
 test('a receiver standing by looks again each time a waiter lease is renewed while the conversation that serves has had no receiver for a presence lease, asking its harness about its turn only then', async () => {
   const asks = [];
-  await walked({ ...agyReceiver, timeout: 2 * PRESENCE_MS }, { presence: () => servedByAnother({ servedUntil: 0 }), conversations: () => promptedInOrder(session, OTHER), says: ({ ofItsTurn }) => (ofItsTurn ? 'running' : undefined) }, asks);
+  await walked({ ...agyReceiver, timeout: 2 * PRESENCE_MS }, { presence: () => servedByAnother({ receiverAttached: false, servedUntil: 0 }), conversations: () => promptedInOrder(session, OTHER), says: ({ ofItsTurn }) => (ofItsTurn ? 'running' : undefined) }, asks);
   const looks = asks.filter(({ ask }) => ask === ASKS.says);
   const ofItsTurn = looks.filter((look) => look.ofItsTurn);
   assert.deepEqual([looks.length - ofItsTurn.length, ofItsTurn.map(({ time }) => time)], [PRESENCE_MS / STANDING_BY_MS, [1, 4 / 3, 5 / 3, 2].map((leases) => leases * PRESENCE_MS)]);
@@ -507,8 +514,8 @@ test('a receiver standing by ends at its timeout, once it is stopped or its sess
     timeout: [{ timeout: 4_100 }, waiting],
     stopped: [{}, { ...waiting, process: at(1_000, { stopped: false, sessionEnded: false }, { stopped: true, sessionEnded: false }) }],
     'session-ended': [{}, { ...waiting, process: at(1_000, { stopped: false, sessionEnded: false }, { stopped: false, sessionEnded: true }) }],
-    'newer-receiver': [{}, { ...waiting, presence: at(1_000, servedByAnother(), { present: true, receiver: NEWER, session: session.toString(), harness: HARNESS }) }],
-    'not-armed': [{}, { ...waiting, presence: at(1_000, servedByAnother(), { present: false }) }],
+    'newer-receiver': [{}, { ...waiting, presence: at(1_000, servedByAnother(), presenceWith({ present: true, receiverAttached: true, receiver: NEWER, session: session.toString(), harness: HARNESS })) }],
+    'not-armed': [{}, { ...waiting, presence: at(1_000, servedByAnother(), presenceWith()) }],
   };
   for (const [ended, [input, observations]] of Object.entries(ending)) {
     const asks = [];

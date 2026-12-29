@@ -107,7 +107,7 @@ Inputs most likely to bite a user, each with the task whose case holds it.
 | R3 | another session's member is judged by presence, as before | `own-receiver`, the existing cases | green; broken in the pass |
 | R4 | pi's receiver at a turn's end arms where its session is in a turn with nothing attached | `receiver`, one new case | red first: it ends `not-needed` |
 
-- [ ] **Step 1: write the failing cases**
+- [x] **Step 1: write the failing cases**
 
 ```js
 test("a member's own presence says whether its receiver is attached and whether it ended, in a turn or not", async () => {
@@ -129,12 +129,12 @@ test('a session in a turn needs its own receiver where none is attached for it, 
 
   For R4, in `test/receiver.test.mjs`, `presence` gives `{ present: true, receiverAttached: false, session, harness: HARNESS, receiver: EARLIER }`
   and the outcome is `['handed-over', ids(message)]`. The existing `presentHere` cases there gain `receiverAttached: true`.
-- [ ] **Step 2: see them fail.** `node --test test/member-record-operations.test.mjs test/own-receiver.test.mjs test/receiver.test.mjs`
-- [ ] **Step 3: implement.** Update the contract comments of all three source files; `own-receiver.mjs`'s says why its own session is judged by
+- [x] **Step 2: see them fail.** `node --test test/member-record-operations.test.mjs test/own-receiver.test.mjs test/receiver.test.mjs`
+- [x] **Step 3: implement.** Update the contract comments of all three source files; `own-receiver.mjs`'s says why its own session is judged by
   the receiver and another's by presence. `reaching()` in the hook cases takes `attached`, equal to `present` where a case does not say.
-- [ ] **Step 4: see them pass,** then `node --test test/board-port-local.integration.mjs` and
+- [x] **Step 4: see them pass,** then `node --test test/board-port-local.integration.mjs` and
   `node --test test/nats-member-operations.integration.mjs`, whose cases read `ownPresence` on each real board.
-- [ ] **Step 5: build, quick gate, commit, break pass.**
+- [x] **Step 5: build, quick gate, commit, break pass.**
 
 ### Task 2: agy's agent is asked at the model call that shows a message
 

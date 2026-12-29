@@ -3387,11 +3387,26 @@ function servedUntil(record) {
   const until = record?.waiterEnded ?? record?.until;
   return until === void 0 ? void 0 : msOfTime(until);
 }
+function recordedPresenceOf(record, reading) {
+  const { present } = presenceOf(record, reading);
+  return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
+}
+function ownPresenceOf(record, reading) {
+  return withoutAbsent({
+    ...recordedPresenceOf(record, reading),
+    receiverAttached: stateOf(record, reading).waiterAttached,
+    receiverEnded: record?.waiterEnded !== void 0,
+    servedUntil: servedUntil(record)
+  });
+}
 function answerOfPresence(presence) {
   return presence.present ? presence : { ...presence, means: MEANING_OF_ABSENCE };
 }
 function withRetirement(answer, { member, successor }) {
   return successor === void 0 ? answer : { ...answer, retiredTo: successor, means: meaningOfRetirement(member, successor) };
+}
+function withoutAbsent(answer) {
+  return Object.fromEntries(Object.entries(answer).filter(([, value]) => value !== void 0));
 }
 function isOffline(record, harnessLives2) {
   return harnessLives2 === "gone" || record.ended !== void 0;
@@ -6787,27 +6802,17 @@ function earliest(...times) {
 // src/member-records.mjs
 function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
   const readingOf = async (record, now) => ({ now, harnessLives: await harnessLives2(record?.harness) });
-  const presenceIn = async (record) => {
-    const { present } = presenceOf(record, await readingOf(record, clock.now()));
-    return withoutAbsent({ present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness });
-  };
-  const stateNow = async (member) => {
-    const record = await store.read(member);
-    return stateOf(record, await readingOf(record, clock.now()));
-  };
+  const readNow = async (record, answerOf) => answerOf(record, await readingOf(record, clock.now()));
   return {
     recordBaseline: (member, event) => store.change(member, (record) => applyBaseline(record, event)),
     recordLayer: (member, event) => store.change(member, (record) => applyLayer(record, event)),
     armedReceiver: async (member) => armedReceiverOf(await store.readOwn(member)),
     memberState: async (member) => {
-      const { state, since } = await stateNow(member);
+      const { state, since } = await readNow(await store.read(member), stateOf);
       return { state, ...since === void 0 ? {} : { since }, means: meaningOfState(state) };
     },
-    present: async (member) => presenceIn(await store.read(member)),
-    ownPresence: async (member) => {
-      const record = await store.readOwn(member);
-      return withoutAbsent({ ...await presenceIn(record), servedUntil: servedUntil(record) });
-    },
+    present: async (member) => readNow(await store.read(member), recordedPresenceOf),
+    ownPresence: async (member) => readNow(await store.readOwn(member), ownPresenceOf),
     heartbeat: async (member, ttl) => {
       let seen;
       const written = await store.change(member, async (record) => {
@@ -6818,9 +6823,6 @@ function memberRecordOperations(store, { clock, harnessLives: harnessLives2 }) {
       return presenceOf(written, written === seen.record ? seen.reading : await readingOf(written, seen.reading.now));
     }
   };
-}
-function withoutAbsent(answer) {
-  return Object.fromEntries(Object.entries(answer).filter(([, value]) => value !== void 0));
 }
 function memberRecordOrNone(text2) {
   return memberRecordAsRead(text2).record;

@@ -2,7 +2,7 @@ import { countsAsPrompted, reachDecision } from '../../../src/agy/reach-decision
 import { BoardId } from '../../../src/ids.mjs';
 import { applyBaseline, applyLayer } from '../../../src/member-events.mjs';
 import { armedReceiverOf } from '../../../src/member-record.mjs';
-import { presenceOf, servedUntil, stateOf } from '../../../src/member-state.mjs';
+import { ownPresenceOf, stateOf } from '../../../src/member-state.mjs';
 import { isSameProcess } from '../../../src/process-identity.mjs';
 import { HARNESS_ROWS } from '../../../src/receiver/harness-rows.mjs';
 import { ASKS, receiverWalk, STANDING_BY_MS } from '../../../src/receiver/receiver-walk.mjs';
@@ -66,10 +66,7 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
   const later = (ms, run) => { planned.push({ at: now + ms, run }); };
   const read = () => new Set(messages.filter(({ readBy }) => readBy !== undefined).map(({ message }) => message.id.toString()));
   const reading = () => ({ now, harnessLives: record === undefined || isSameProcess(record.harness, agy) ? 'alive' : 'gone' });
-  const presence = () => ({
-    present: presenceOf(record, reading()).present, receiver: armedReceiverOf(record), session: record?.session, harness: record?.harness,
-    servedUntil: servedUntil(record),
-  });
+  const presence = () => ownPresenceOf(record, reading());
   const waitingFor = ({ session, holder, except = [] }) => {
     const passed = new Set([...handedTo(wakes, session, holder), ...read(), ...except.map(String)]);
     return messages.filter(({ message }) => !passed.has(message.id.toString())).map(({ message }) => message);

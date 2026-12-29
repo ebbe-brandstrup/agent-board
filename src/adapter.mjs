@@ -169,10 +169,13 @@ import { requireWithinLimit } from './text-limit.mjs';
  *   absent where it holds none. So a receiver's arming, which makes it armed
  *   and present in one write, is never seen armed and not yet present. The read may be of a state
  *   older than the last write, so it may name a receiver older than the one `armedReceiver` names.
- * - `ownPresence(member)` resolves as `present` does, with `servedUntil`, until when a receiver of that session
- *   serves or served, in milliseconds since the epoch, where the record holds it, from the member's own record as `armedReceiver`
- *   reads it, so a member's look after its own arming sees that arming or a later one. A member
- *   acting as itself asks it, as a receiver or a hook does deciding whether its session needs a
+ * - `ownPresence(member)` resolves as `present` does, with `receiverAttached`, whether that receiver is attached, in a
+ *   turn or not, or, where the record names no receiver, whether a heartbeat's lease is live; `receiverEnded`, whether that
+ *   receiver's end is recorded; and `servedUntil`, until when a receiver of that session
+ *   serves or served, in milliseconds since the epoch, where the record holds it. The first two are always there, false for
+ *   a member with no record, and both false for a receiver whose lease lapsed, or whose harness process is gone, with no end recorded. All of it is read from
+ *   one state of the member's own record at one moment, as `armedReceiver` reads it, so a member's look
+ *   after its own arming sees that arming or a later one. A member acting as itself asks it, as a receiver or a hook does deciding whether its session needs a
  *   receiver of its own; a board may refuse `not-granted` to a caller that is not the member.
  * - `posts(reader, from, { after }?)` resolves to the posts `from` sent, oldest first; given a message's id
  *   as `after`, to those alone that the board stored after that message, at a cost that follows those and not
