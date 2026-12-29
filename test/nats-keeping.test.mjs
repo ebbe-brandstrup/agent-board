@@ -17,7 +17,7 @@ test('K2: a keeper refuses an answer of another version, and one with none, sayi
 });
 
 test('K3: a keeper refuses a refusal of `board issue`, and an answer without its member or its credential, as no credential', () => {
-  assert.throws(() => issuedCredential('{ "version": 1, "refused": "not-granted", "why": "the grants do not define it" }'), badCredential(/needs member and credential/));
+  assert.throws(() => issuedCredential('{ "version": 1, "refused": "not-granted", "why": "the grants do not define it" }'), badCredential(/^`board issue` refused: the grants do not define it$/));
   assert.throws(() => issuedCredential('{ "version": 1, "member": "run/critic" }'), badCredential(/needs credential/));
 });
 

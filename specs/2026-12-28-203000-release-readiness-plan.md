@@ -181,21 +181,21 @@ const ASKED_AT = Object.freeze({
 
 | Criterion | What holds | Case | Baseline |
 | --- | --- | --- | --- |
-| A1 | each cell of the table: every last receiver at every trigger | `reach-decision` | red first: `later-model-call` is no trigger |
-| A2 | a receiver whose lease lapsed and has no end recorded counts as running, its member present or not | `reach-decision` | red first with a member that is not present: today it is asked for |
-| A3 | one that ended before it attached counts as running until agy says so, then is asked for | `reach-decision` | red first |
-| A4 | a conversation that does not serve the member is asked for none while its own runs | `reach-decision`, `agy-hooks` A25 | green; broken in the pass |
-| A5 | asked again once a receiver attached, a prompt or an answered message came, or the process is another, and not otherwise | `reach-decision` | green for the old triggers; the pass covers the new |
-| A6 | a later model call asks, records nobody as prompted, and gives the request that lets the agent go on | `agy-hooks` | red first: it answers `{}` |
-| A7 | a turn's end with the notice still to come answers `{}`; the same at the end of a turn that failed sends back | `agy-hooks` | red first: the first is sent back |
-| A8 | a call asked while its receiver's end was still untold, which then fails before agy shows that end, is sent back | `reach-decision`, over `seenNow` | red first: there is no `seenNow` |
-| A11 | a receiver an earlier agy process started counts as none, though the transcript tells no end of it: asked for at the first call, and again at the turn's end where that call failed or came to nothing, and after the next prompt | `reach-decision`, over `seenNow` | red in the pass: `inherited` left out |
-| A12 | the call a turn's end sends the agent back to carries no second request, after an answer in plain text and after a failed call; a turn's end after a call whose request was left undone still sends back, once | `agy-hooks`, `stop` and then `pre-invocation` over one conversation's files | red in the pass: a turn's end that writes `stopTold` alone |
-| A13 | a hook that cannot read its agy process leaves a running receiver running, before and after | `reach-decision` over `seenNow`, and one `agy-hooks` case with no `harnessProcess` | red in the pass: `runKeyOf` passed as `run` |
-| A9 | a receiver the agent has started and that has not attached yet is not asked for again, though the record holds the end of the one before it | `reach-decision`, over `seenNow` | red first, as A8 |
-| A10 | the hook records the turn's start and then reads the member's record, and still asks where no receiver is attached | `agy-hooks` | red first: the order is the other |
+| REACH1 | each cell of the table: every last receiver at every trigger | `reach-decision` | red first: `later-model-call` is no trigger |
+| REACH2 | a receiver whose lease lapsed and has no end recorded counts as running, its member present or not | `reach-decision` | red first with a member that is not present: today it is asked for |
+| REACH3 | one that ended before it attached counts as running until agy says so, then is asked for | `reach-decision` | red first |
+| REACH4 | a conversation that does not serve the member is asked for none while its own runs | `reach-decision`, `agy-hooks` A25 | green; broken in the pass |
+| REACH5 | asked again once a receiver attached, a prompt or an answered message came, or the process is another, and not otherwise | `reach-decision` | green for the old triggers; the pass covers the new |
+| REACH6 | a later model call asks, records nobody as prompted, and gives the request that lets the agent go on | `agy-hooks` | red first: it answers `{}` |
+| REACH7 | a turn's end with the notice still to come answers `{}`; the same at the end of a turn that failed sends back | `agy-hooks` | red first: the first is sent back |
+| REACH8 | a call asked while its receiver's end was still untold, which then fails before agy shows that end, is sent back | `reach-decision`, over `seenNow` | red first: there is no `seenNow` |
+| REACH11 | a receiver an earlier agy process started counts as none, though the transcript tells no end of it: asked for at the first call, and again at the turn's end where that call failed or came to nothing, and after the next prompt | `reach-decision`, over `seenNow` | red in the pass: `inherited` left out |
+| REACH12 | the call a turn's end sends the agent back to carries no second request, after an answer in plain text and after a failed call; a turn's end after a call whose request was left undone still sends back, once | `agy-hooks`, `stop` and then `pre-invocation` over one conversation's files | red in the pass: a turn's end that writes `stopTold` alone |
+| REACH13 | a hook that cannot read its agy process leaves a running receiver running, before and after | `reach-decision` over `seenNow`, and one `agy-hooks` case with no `harnessProcess` | red in the pass: `runKeyOf` passed as `run` |
+| REACH9 | a receiver the agent has started and that has not attached yet is not asked for again, though the record holds the end of the one before it | `reach-decision`, over `seenNow` | red first, as REACH8 |
+| REACH10 | the hook records the turn's start and then reads the member's record, and still asks where no receiver is attached | `agy-hooks` | red first: the order is the other |
 
-- [x] **Step 1: write the failing cases.** A1 is one table written by hand, not computed from `ASKED_AT`:
+- [x] **Step 1: write the failing cases.** REACH1 is one table written by hand, not computed from `ASKED_AT`:
 
 ```js
 const TRIGGERS = ['session-start', 'first-model-call', 'later-model-call', 'turn-end', 'failed-turn-end'];
@@ -235,7 +235,7 @@ test('whose end the record holds is told by which receiver was attached while an
   `toldAndStarted` in the hook cases gains the `seen` its conversation would have, so its receiver is this process's.
   The existing A25 case of `reach-decision` keeps the presences of another conversation, and moves its own absent conversation with a running receiver to
   `'nothing'`. The hook cases build a transcript with `receiverStarted()`, and give `Stop` an `error` field for a failed turn. The A11 case that a later call reads nothing, and the
-  case that presence is read before the turn is recorded, state rules that no longer hold: A6 and A10 take their places.
+  case that presence is read before the turn is recorded, state rules that no longer hold: REACH6 and REACH10 take their places.
 - [x] **Step 2: see them fail.** `node --test test/reach-decision.test.mjs test/agy-hooks.test.mjs test/agy-receiver-command.test.mjs`
 - [x] **Step 3: implement `reach-decision.mjs`,** then the two instructions, then the brief's last bullet: run the command in the background, do not wait
   for it, then do as the request says.
@@ -277,6 +277,7 @@ test('whose end the record holds is told by which receiver was attached while an
 | S3 | the same as S1 for an agent that leaves the request for the next call | new unit file | red in the pass: the later call not asked |
 | S4 | the model starts the receiver on a tool's result that carries the request | `scripted-model` | red first: `DONE` |
 | S5 | real agy: twelve messages, each posted as the last is read, are all read, no turn's end asked for a receiver, nothing typed | `agy.flow` | observed on agy 1.6.4: a turn's end asks for each receiver, and at one tenth send-back or the next the session is left `deaf` (journal) |
+| S7 | real agy: a message handed over during a model call that then fails is read, with nothing typed | `agy.flow` | red with the hook reading another field than `Stop`'s `error`: never read |
 
 - [x] **Step 1: extend the simulation,** and see every case of `test/agy-conversations.test.mjs` hold on it before writing a new one.
 - [x] **Step 2: write S1 to S4.** S2 draws each run's steps from a generator seeded by the run's number, which the failure names. A run never fails two calls in a row:

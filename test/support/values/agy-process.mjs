@@ -11,7 +11,7 @@ import { conversationsUnder, EMPTY_WAKE_RECORD, handedTo, lastWakeOf, withRunSta
 import { builder, critic, HARNESS, SINCE_EPOCH } from './receiver/walked.mjs';
 
 const LEASES = Object.freeze({ presence: 6_000, interval: 1_000, harnessEnd: 1_000 });
-/** Longer than any turn here. */
+/** Longer than any stretch of a turn between two of its events, each of which renews the turn's lease. */
 const TURN_LEASE_MS = 14_000;
 /** How long agy takes from one step of a turn to the next. */
 const STEP_MS = 300;
@@ -62,7 +62,7 @@ export const AT_THE_DEFAULT_LEASES = Object.freeze({ agyOffersItsWord: true, pre
  * `handed` lists each hand-over, `{ id, to, whileHeldBy, pastTheLastPrompted? }`, `whileHeldBy` naming the conversations handed the message before that may
  * still read it, as they are there and the turn it began was not aborted, and `pastTheLastPrompted` the conversation last prompted of those there
  * where another was handed the message though that one's receiver ran, or had ended to begin a turn that was not aborted, and had time to look since its prompt. `turns`
- * lists what began each turn or, `joined`, came into one that ran, `{ in, by, joined? }`, `by` being `prompt`,
+ * lists what began each turn or came into one that ran, `{ in, by }`, `by` being `prompt`,
  * `message`, `task` for the end of a background command of the agent's own, or, for a receiver's end that handed nothing
  * over, why it ended.
  */
@@ -147,7 +147,7 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
     const inThatProcess = (ms, next) => later(ms, () => { if (agy === under && !conversation.gone) next(); });
     inThatProcess(NOTICED_MS, () => {
       conversation.notices.push(notice);
-      if (conversation.turn !== undefined) turns.push({ in: conversation.name, by: notice.by, joined: true });
+      if (conversation.turn !== undefined) turns.push({ in: conversation.name, by: notice.by });
       else inThatProcess(NOTICE_MS - NOTICED_MS, () => beginsByANotice(conversation));
     });
   }

@@ -457,12 +457,13 @@ would let these events be ordered by the record too, as every other harness's co
 something that orders a session's events, or when a member is seen reading working after its turn ended because of a
 clock step.
 
-## One failed look at a live agy process leaves its session deaf until the next prompt
+## Failed looks at a live agy process can leave its session deaf until the next prompt
 
 An agy receiver names the process that holds its run, and one that cannot read it ends without arming. That is right
 where agy is ending. Where agy lives and the read failed once, as a `ps` that could not run on a loaded machine, the
-receiver does not try again, and agy's agent is asked for the next one only once its user has prompted it. The member reads
-`deaf` meanwhile and each sender gets the undeliverable fact; agy's user is not told. It is unlikely, as the read is of
+receiver does not try again. agy's agent is asked for the next one once with nothing typed, at the end of the turn that tells it of that
+receiver's end, where the request had been made as the session started or at a model call. Where a turn's end had made it, or the second
+receiver ends so too, it is asked only once its user has prompted it. The member reads `deaf` meanwhile and each sender gets the undeliverable fact; agy's user is not told. It is unlikely, as the read is of
 the receiver's own parent, run by the same user, and was not seen to fail while agy lived. Revisit when an agy receiver
 is seen to end `harness-process-unknown` beside a living agy: the read would then be tried again, within a bound, for as
 long as its session has not ended.

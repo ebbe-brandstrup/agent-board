@@ -124,8 +124,9 @@ A harness's cases share its sessions in order, one file a harness, and the files
 side by side. Three cases in each are real-system cases, which only a real process can show: the harness killed outright
 mid-turn, and its window closed under it, each leaving its member offline until a session that takes it up reads what
 it was posted; and the harness killed outright between turns, whose waiting receiver records its end. One case asks the harness itself whether its user is
-shown why the board refused a door, in the session's own window. agy has one more: messages posted without a pause, each as the
-last is read, which never have a turn's end ask for a receiver, as only agy shows when it ends a turn. pi has one more, in `pi-extension.integration.mjs`: its print mode ends
+shown why the board refused a door, in the session's own window. agy has two more: messages posted without a pause, each as the
+last is read, which never have a turn's end ask for a receiver, as only agy shows when it ends a turn; and a message handed over during
+a model call that then fails, read with nothing typed, as only agy says at a turn's end that the turn failed. pi has one more, in `pi-extension.integration.mjs`: its print mode ends
 while a receiver does not stop, which holds pi open unless the extension lets go.
 
 **A board that accepts a connection and never answers** is a stand-in case, in `nats-doors.integration.mjs`:

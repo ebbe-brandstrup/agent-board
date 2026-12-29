@@ -254,7 +254,7 @@ function toldRecordOf({ artifactDirectoryPath }) {
   if (typeof artifactDirectoryPath !== 'string' || artifactDirectoryPath === '') {
     throw new BoardRefusal('bad-invocation', 'the event names no artifactDirectoryPath, the conversation\'s folder where the plugin keeps what it told the agent');
   }
-  return `${artifactDirectoryPath}/scratch/agent-board-send-back.json`;
+  return `${artifactDirectoryPath}/scratch/agent-board-kept-by-hooks.json`;
 }
 
 /** @returns {Promise<import('./reach-decision.mjs').Kept | undefined>} undefined where no hook kept anything yet */

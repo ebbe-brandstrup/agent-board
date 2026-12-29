@@ -234,8 +234,10 @@ row's map gives it, and `check:docs` fails where the two disagree.
   exited, so a process killed in between took the wake with it. Every receiver records the process it runs under with
   the run, and one under another process starts the run anew, handed nothing yet. A receiver that cannot read its
   process, as one started while agy quits or is killed, arms nothing and wakes nothing, and its messages go to the next
-  run. Where agy lives on after such a failed read, its session is in reach again from its user's next prompt, and
-  reads `deaf` until then. On a host whose process start times cannot be read at all, no agy receiver
+  run. Where agy lives on after such a failed read, its agent is asked for a receiver once more with nothing typed, at the
+  end of the turn that tells it of that receiver's end, if the request for that receiver was made as the session started or at a model
+  call. If a turn's end made it, or the second receiver ends unarmed too, the session is in reach again from its user's next
+  prompt, and reads `deaf` until then. On a host whose process start times cannot be read at all, no agy receiver
   arms, so the member reads `deaf` and its senders get each message's undeliverable fact.
 - **Read:** the part of the conversation's transcript the model call showed the model, up to its own response, from
   where the board was last told of reads. The door keeps that point in the conversation's folder and moves it once
@@ -315,7 +317,7 @@ row's map gives it, and `check:docs` fails where the two disagree.
   conversation, a prompt was typed, a message was answered or agy was started again, so a model that goes on failing is let be.
 - **Sandbox:** agy serves a language server on a loopback port, and runs each command in a terminal it opens.
 - **Measured on:** agy 1.6.3 (with launch, resume, environment propagation, `/new`, permission rules and `/swarm`
-  measured on agy 1.6.1, and `injectSteps` `systemMessage` hook output and A22–A25 verified on agy 1.6.4).
+  measured on agy 1.6.1, and `injectSteps` `systemMessage` hook output and A22–A25 verified on agy 1.6.4), and agy's flow on agy 1.6.5.
 - **Telling the user:** agy shows its user nothing a hook prints: neither a `systemMessage` on exit 0 nor standard
   error on exit 1 appeared, on `PreInvocation` or `PostInvocation`, on agy 1.6.3; only its model sees a background
   command's output and `Stop`'s `reason`. So an agy user is not told why a board hook failed or a read was not

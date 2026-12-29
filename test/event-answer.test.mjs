@@ -183,7 +183,7 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
   assert.deepEqual(post, { stdout: '{}', stderr: '' });
   assert.deepEqual(markedRead, [[id.toString(), 'run/critic']]);
 
-  delete files['/artifacts/scratch/agent-board-send-back.json'];
+  delete files['/artifacts/scratch/agent-board-kept-by-hooks.json'];
   const stop = await agyHook('stop', { env, input: JSON.stringify({ ...baseEvent, hookEventName: 'Stop', continuationActive: false, fullyIdle: true }), io });
   assert.deepEqual([JSON.parse(stop.stdout), stop.stderr], [{ decision: 'continue', reason: stopInstruction(command) }, '']);
 

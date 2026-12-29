@@ -6,7 +6,7 @@ import { newLocalBoard } from '../support/places/local/board-factory.mjs';
 import { scratchFolders } from '../support/places/scratch.mjs';
 import { allInTurn } from '../support/places/run-board.mjs';
 import { GRANTS, MEMBERS } from '../support/values/members.mjs';
-import { runCommand } from '../support/values/scripted-model/script.mjs';
+import { failTurn, runCommand } from '../support/values/scripted-model/script.mjs';
 import { installedHarness, startRealHarness } from '../support/places/real-harness/real-harness.mjs';
 import { harnessFlow } from '../support/places/real-harness/harness-flow.mjs';
 import { whatStood } from '../support/places/real-harness/what-stood.mjs';
@@ -17,7 +17,7 @@ const { builder, critic } = MEMBERS;
 const installed = installedHarness('agy');
 const newScratch = scratchFolders('board-agy-parity-');
 
-describe('agy parity: launch reachability (A22), resume reachability (A23), messages without a pause (S5) and the conversations of one process (A25)', { skip: installed.leftOut }, () => {
+describe('agy parity: launch reachability (A22), resume reachability (A23), messages without a pause (S5), a message in a call that fails (S7) and the conversations of one process (A25)', { skip: installed.leftOut }, () => {
   let board;
   let harness;
   let window;
@@ -104,6 +104,22 @@ describe('agy parity: launch reachability (A22), resume reachability (A23), mess
     const byAModelCall = linesAsked.filter((line) => line === 'Then go on with what you were doing.');
     assert.ok(requests.length > 0, 'the receiver was asked for');
     assert.equal(byAModelCall.length, requests.length, 'each request was made by a model call, whose words these are');
+  });
+
+  test('S7 a message handed over during a model call that then fails is read, with nothing typed', async ({ signal }) => {
+    await becomes(signal, 'listening');
+    const asked = harness.model.pause();
+    await window.type(failTurn());
+    await eventually(signal, () => asked.held, (held) => held.some(({ text }) => text.includes(failTurn())), 'the model is asked for the answer it will refuse');
+    const message = await post('s7 message');
+    await eventually(signal, async () => board.handedTo(critic, await sessionNow()), (handed) => handed.includes(message.id), `message ${message.id} is handed over`);
+    await eventually(signal, () => harness.receivers(), (receivers) => receivers.length === 0, 'the receiver that handed it over has ended');
+    asked.resume();
+
+    await eventually(signal, () => factsOf(message), ({ read }) => read !== undefined, `message ${message.id} is read`);
+    assert.ok(harness.model.turns.some(({ text, decision }) => 'refuse' in decision && text.includes(failTurn())), 'the call it was handed over in failed');
+    assert.equal(harness.model.handOvers(message.id), 1, 'message handed once');
+    await becomes(signal, 'listening');
   });
 
   test("A25 after /new in a live agy process the new conversation's receiver serves, the old conversation's stands by and its model is asked nothing, and a post is handed once, to the new one", async ({ signal }) => {

@@ -7362,7 +7362,7 @@ function toldRecordOf({ artifactDirectoryPath }) {
   if (typeof artifactDirectoryPath !== "string" || artifactDirectoryPath === "") {
     throw new BoardRefusal("bad-invocation", "the event names no artifactDirectoryPath, the conversation's folder where the plugin keeps what it told the agent");
   }
-  return `${artifactDirectoryPath}/scratch/agent-board-send-back.json`;
+  return `${artifactDirectoryPath}/scratch/agent-board-kept-by-hooks.json`;
 }
 async function keptOf(io2, file) {
   try {
@@ -25348,7 +25348,8 @@ async function runKeeper(config, { input, emit: emit2, signal }) {
 function issuedCredential(input) {
   const answer = answerIn(input);
   if (!isUnderstood(answer)) throw new BoardRefusal(REFUSAL15.code, "this is not an answer of `board issue` that this build reads: issue the credential again with `board issue`");
-  const { member, credential } = answer;
+  const { member, credential, refused: refused2, why } = answer;
+  if (refused2 !== void 0) throw new BoardRefusal(REFUSAL15.code, `\`board issue\` refused: ${why}`);
   return shaped({ member, credential }, ISSUED, REFUSAL15).credential;
 }
 function answerIn(input) {

@@ -33,13 +33,14 @@ export async function runKeeper(config, { input, emit, signal }) {
  *
  * @param {string} input
  * @returns {string} the credential, not yet read
- * @throws {BoardRefusal} `bad-credential` for text that is not JSON, an answer of another version or of none, and one
- *   that carries no member or no credential, such as a refusal
+ * @throws {BoardRefusal} `bad-credential` for text that is not JSON, an answer of another version or of none, a refusal of
+ *   `board issue`, whose `why` it gives, and an answer that carries no member or no credential
  */
 export function issuedCredential(input) {
   const answer = answerIn(input);
   if (!isUnderstood(answer)) throw new BoardRefusal(REFUSAL.code, 'this is not an answer of `board issue` that this build reads: issue the credential again with `board issue`');
-  const { member, credential } = answer;
+  const { member, credential, refused, why } = answer;
+  if (refused !== undefined) throw new BoardRefusal(REFUSAL.code, `\`board issue\` refused: ${why}`);
   return shaped({ member, credential }, ISSUED, REFUSAL).credential;
 }
 
