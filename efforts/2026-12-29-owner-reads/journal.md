@@ -109,3 +109,43 @@ Fresh Reviewer R8 surfaced 2 concrete findings (plus 1 `StandIn` guard hygiene n
 1. **Local `needs-compute` `ViewNotRead` fallback label:** Emit `threadStandIn(id)` only after at least one post in `id` is confirmed visible via `isShownTo` (omitting `id` otherwise so one-sided grants never leak an ungranted thread), using a fallback `ThreadLabel` (`place` = max candidate `place`, `state: 'open'`, `unread: false`, `kind: 'conversation'`, `project: '='`, `effort: '='`) for `pageOf`/`totalOf` and excluding `StandIn`s when `--of` is given.
 2. **NATS `entriesToWrite` & `existingReaders` parsing:** Guard `one.subject !== undefined` in `entriesToWrite` as well, and parse `existingReaders` via `readOr(..., () => MemberId.parse(SUBJECTS.memberIn(entry.subject)), sayFault)` so `entriesOf` receives `MemberId` instances and corrupt subjects never crash `threadPublished`.
 3. **T6 `StandIn` guard:** Use optional chaining `post.from?.equals(...)` / `post.to?.equals(...)` in `board ask` and `latestFrom`.
+
+## 2026-12-29 — Review R9 incorporated
+
+Fresh Reviewer R9 surfaced 4 concrete findings; all 4 were verified and incorporated:
+1. **NATS `threadRevision` board identity:** Include `server` and the `.time` timestamps already returned by `lastOn` (`followedAt`, `metaAt`, `addressableAt`) in NATS `threadRevision` at zero extra request cost so different or recreated NATS boards never collide on `--if-changed` (A75).
+2. **Local `needs-compute` head-post log & visibility order:** Check `isShownTo` across `views.postsEverIn(id)` before deciding `ViewNotRead` stand-in vs omit, and inspect `record.fact` (`placed`, `finished`, `reopened`) on numbered log entries of `views.message(id)` (since `file.kind` is the numeric log index).
+3. **NATS `board-client.mjs` `writing` deadline wrapper:** Wrap `nc` for `writing = jetstream(...)` with a dynamic per-call deadline clamp when `timing.deadline < Infinity && !recordsItsEnd`, and pass `{ clock: given, deadline: timing.deadline }` to `writeOnce`'s `askedAgain`.
+4. **NATS `entriesToWrite` dead `emptied` entries:** Skip writing an `emptied` entry when `ofTheMember.length === 0` (still writing `emptied` and deleting superseded entries whenever the reader previously held an entry).
+
+## 2026-12-29 — Stopping the R1–R9 fix loop: root-cause grouping & simpler shapes
+
+Grouping R1–R9 findings by mechanism shows three repeating clusters:
+
+1. **NATS per-reader `THREADS` sync with grants & retirements (R1, R3, R4, R5, R6, R7, R8, R9 — 12 findings):**
+   - *Root cause:* Derived state (`THREADS`) depended on two authorities (`STREAM` + `grants`), maintained by two separate loops (facts loop + incremental `grantsVisibilityDiff` reconciliation + separate `thread.=.meta-rev` marker).
+   - *Simpler shape:* ONE loop (`threadsPublished`), ONE public cursor (`thread.=`), ONE forwarder-only hash (`thread.=.grants` = SHA-256 of `{ read, inbox, retired }`). When `areReadWhole(grants)` and the hash changed, reset `through = 0` so the single existing facts loop republishes affected threads and advances `thread.=`. Eliminates `grantsVisibilityDiff`, directional reconciliation paging, `recordedAt = 0`, `thread.=.meta-rev`, and crash-order windows. Trade-off: editing a grants table re-walks `STREAM` once (rare; NATS grants edits already require re-issuing credentials).
+   - *Alternative weighed:* No per-reader index on NATS (compute at read time from `STREAM`). Costs O(total messages of granted agents) or O(agents) consumers per `board threads`, which breaks on 200-agent boards (`VIEWS = 4`).
+
+2. **Local reusing another member's thread entry vs computing `threadFor` (R1, R2, R3, R6, R7, R8, R9 — 8 findings):**
+   - *Root cause:* Two code paths for the same thing — a reuse heuristic (`classifyLocalCandidates`) trying to reuse another member's `views/threads/<M>` entry beside a `needs-compute` path.
+   - *Simpler shape:* ONE path for any reader with `read`/`inbox` grants — `views.threadEntries(M)` supplies only candidate thread IDs, and every candidate is computed by `threadFor` from `views.postsEverIn(id)` (readers with no cross-agent grants keep their own `views.threadEntries(reader)` path unchanged). Eliminates `classifyLocalCandidates` and every reuse/leak/`ViewNotRead`-mismatch edge case. Trade-off: local cross-agent `board threads` reads candidate threads from local disk when `revision` changed (zero reads when `--if-changed` matches).
+
+3. **NATS `post --timeout` deadline clamping across multiple call sites (R1, R2, R3, R4, R5, R7, R9 — 7 findings):**
+   - *Root cause:* Four call sites (`reasking`, `writing`, `lastMessages`, `reconnecting`) each independently managed timeouts.
+   - *Simpler shape:* ONE deadline-bounded `nc` wrapper (`boundedConnection`) clamping every `nc.request` dynamically by `deadline - clock.now()` and failing fast past `deadline`, shared by `jsm`, `js`, `writing`, and `requestStored` whenever `deadline < Infinity && !recordsItsEnd` (leaving `take` on raw `nc` and `finishingStop` on `patienceOf`), plus `boundReconnects: !recordsItsEnd` in `reconnecting.mjs`. No trade-off; strictly simpler.
+
+Putting the trade-offs of (1) and (2) to the captain before rewriting the design and plan.
+
+## 2026-12-29 — Captain picked option 1; simplified design & plan rewritten
+
+Captain picked option 1 (simplify both local and NATS to single-path designs) and asked us to verify that keeping local readers without cross-agent grants on `views.threadEntries(reader)` is not the same split by another name.
+
+Check:
+- The old split was *per-thread inside a cross-agent reader* (mixing reused entries of other members with computed threads in the same listing), creating seams around candidate counting, `emptied` entries, `--of` narrowing order, `finished` parity, and `ViewNotRead` labels.
+- The new split is *per-reader*: when a reader has no `read`/`inbox` grants, `mayShow(grants, reader, post)` is identical to `isPartyTo(reader, post)` for every post on the board, so `views.threadEntries(reader)` is already the exact output of `threadFor(reader, ...)` and never touches another member's entries. When a reader has any `read`/`inbox` grant, every candidate thread goes uniformly through one `threadFor` path. A unit/integration parity check confirms both paths agree identically for a reader with no cross-agent grants.
+
+Rewrote design and plan cleanly on the simplified single-path architecture:
+- **Local:** Single `threadFor` path for cross-agent readers; `classifyLocalCandidates` removed.
+- **NATS:** Single `threadsPublished` loop with one public cursor (`thread.=`) and one forwarder-only SHA-256 hash (`thread.=.grants` of `{ members, retired }`); resetting `through = 0` on hash change eliminates `grantsVisibilityDiff`, directional reconciliation paging, `recordedAt = 0`, and `thread.=.meta-rev`. NATS `--if-changed` drops to 2 direct gets (`thread.=` + `publishedListWithSeq`).
+- **NATS `post --timeout`:** One `boundedConnection` wrapper around `nc.request` in `board-client.mjs` shared by `jsm`, `js`, `writing`, and `requestStored` when `deadline < Infinity && !recordsItsEnd`, plus `boundReconnects: !recordsItsEnd` in `reconnecting.mjs`.
