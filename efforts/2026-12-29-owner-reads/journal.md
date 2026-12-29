@@ -74,3 +74,12 @@ Fresh Reviewer R4 surfaced 3 concrete fault-safety findings; all 3 were verified
 1. **NATS `entriesOf` participant preservation:** Use `maySee = (post) => isPartyTo(member, post) || mayShow(grants, member, post)` when `grants` is given so a grants fault or per-member conflict never strips a participant's own thread entries.
 2. **NATS `reconnecting.mjs` `close()` past deadline:** When reconnect `open()` is bounded by `timing.deadline` (`!recordsItsEnd`), `close()` also treats `isOver(untilReached.deadline)` as `isGivenUp` even when `wasReached` is `true`, so `ended()` never blocks on an abandoned reconnect.
 3. **NATS grants reconciliation write order:** Write `SUBJECTS.threadsMetaRev` *before* `SUBJECTS.threadsGrants` (after all `threadPublished` calls succeed) so a crash between the two can never stall `--if-changed`.
+
+## 2026-12-29 — Review R5 incorporated
+
+Fresh Reviewer R5 surfaced 5 concrete findings; all 5 were verified and incorporated:
+1. **NATS retirement crash-safety:** Store `{ members, retired }` in `SUBJECTS.threadsGrants` and diff `retired` inside `threadsPublished` (writing `threadsMetaRev` before `threadsGrants`), removing the `published-keys.mjs` change and closing the crash window on retirements.
+2. **NATS `board thread` immediate own posts:** Always union `client.member` into `participants` passed to `threadIndexFilters` (`[...entry.participants, client.member]`).
+3. **NATS `askedAgain` absolute `deadline`:** Support absolute `deadline` in `src/nats/asking-again.mjs` (failing fast when `clock.now() >= deadline`) and compute per-request `timeout = Math.max(1, Math.min(requestWait, deadline - given.now()))` dynamically in `reasking`, `writeOnce`, and `lastMessages`.
+4. **Local `publishedMessage` raw facts:** Expose lazy raw covered fact entries (`{ kind, record, place }[]`) on `publishedMessage` so `local/threads.mjs` reads raw `Post | Fact | RecurringFact` records in `place` order and omits individual `unreadableMessage` records without changing `facts()`/`log()`.
+5. **Plan/roadmap alignment:** Add `src/nats/member-lists.mjs` (`publishedListWithSeq`) to T5; in T10, preserve the two deferred `Later` items (leaving a thread, text search) in `FUTURE_IDEAS.md` when removing the shipped `ROADMAP.md` section.
