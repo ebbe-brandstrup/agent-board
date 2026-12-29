@@ -147,8 +147,9 @@ The rest of this section describes the first.
 
 - **One whole number for all that `board` prints:** each answer, each refusal, each contract, and each line of a command that prints
   several. It starts at 1. It is not the package's version, which changes at every release.
-- **It rises when a reader written for the number before could be wrong:** a field is taken away, renamed, given another type or another
-  meaning, or a field with a closed set of values, such as a member's state, gets a new value.
+- **It rises when a reader written for the number before could be wrong:** a field is taken away, renamed, left out at times where it was always
+  given, or given another type or meaning; a field with a closed set of values, such as a member's state, gets a new value; or a subcommand, an option or a
+  refusal's code is renamed or taken away.
 - **It stays when something is only added:** a field, a subcommand, an option, a refusal's code. So a reader ignores a field it does not
   know, and takes a refusal's code it does not know as a refusal.
 - **A reader compares for equality.** A number it was not written for, or none, is an answer it does not understand.

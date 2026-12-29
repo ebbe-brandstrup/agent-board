@@ -316,10 +316,10 @@ test('an agent that does as asked stays in reach through any run of posts, promp
 **Interfaces:**
 - Produces, in `answer-version.mjs`:
   - `ANSWER_VERSION = 1`. Its comment holds the rule: when it rises, when it stays, and that a reader compares for equality.
-  - `versioned(value) → { version: ANSWER_VERSION, ...value }`.
+  - `versioned(value) → { version: ANSWER_VERSION, ...value }`, whatever `version` the value has of its own.
   - `isUnderstood(answer) → boolean`: a JSON object whose `version` is `ANSWER_VERSION`.
-  - `VERSION_SAID`, for `board --help`: `Each value carries "version", a whole number that says which form board's answers have. It rises when a field is taken away, renamed or
-    changes type or meaning, or a field with a closed set of values gets a new one, and stays when something is only added. A program compares it for equality with the number it
+  - `VERSION_SAID`, for `board --help`: `Each value carries "version", a whole number that says which form board's answers have. It rises when a field is taken away, renamed, left out
+    at times where it was always given, or changes type or meaning; a field with a closed set of values (each named) gets a new one; or a subcommand, an option or a refusal's code is renamed or taken away. It stays when something is only added. A program compares it for equality with the number it
     was written for, ignores a field it does not know, and takes a refusal's code it does not know as a refusal.`
   - `VERSION_NOTED`, for each subcommand: `` Each value carries `version`, which `board --help` explains. ``
 - `runCommand(args, io)` answers with its value versioned, and gives the subcommand an `io` whose `emit` prints a versioned value and which is otherwise the one it was given

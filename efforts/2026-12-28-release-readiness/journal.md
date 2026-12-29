@@ -247,3 +247,10 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   effort and not recorded. The write already has the record it wrote, so the hook needs no second trip.
 - The other gap, a conversation whose receiver another's replaces unseen, is written into `TECH_DEBT.md` and `KNOWN_LIMITATIONS.md` and put to the owner, as every way found to close it asks a failing agent
   without end.
+
+## 2026-12-29: two fresh readers of the whole branch
+
+- Neither found wrong behaviour. One ran 7200 seeded runs of its own, the release probe on both boards, and every command on both commits.
+- **What they found that mattered:** the board now reads the `error` of agy's `Stop`, and no case would have noticed agy renaming it, as the unit cases write the event by hand. A flow case on the real
+  agy is to hold it. The plan had listed the hooks' inputs and not asked which of them agy could change unseen.
+- `board keep` no longer let an operator see that `board issue` had refused; it is to pass the reason on.
