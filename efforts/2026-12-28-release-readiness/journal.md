@@ -240,3 +240,10 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   | a turn's end that asks, on the real agy | S5, `20 !== 21` |
 
 - One run of the real agy failed because the disk was full (`touch: … No space left on device`); its repeat passed.
+
+## 2026-12-29: the slow board is mended here after all
+
+- `CLAUDE.md` lets a gap stand only where the harness itself causes it. The board of 2.5 s an operation is the board's own doing, and a loss this work makes, so it is closed in this
+  effort and not recorded. The write already has the record it wrote, so the hook needs no second trip.
+- The other gap, a conversation whose receiver another's replaces unseen, is written into `TECH_DEBT.md` and `KNOWN_LIMITATIONS.md` and put to the owner, as every way found to close it asks a failing agent
+  without end.
