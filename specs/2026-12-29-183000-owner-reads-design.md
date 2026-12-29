@@ -193,9 +193,11 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
     `entriesToWrite`, filters `one.subject !== undefined` and skips writing an `emptied` entry when
     `ofTheMember.length === 0` (still writing `emptied` and deleting superseded entries whenever the reader previously
     held an entry).
-  - Once the facts loop finishes: if `storedHash !== currentHash`, ensures `SUBJECTS.threadsFollowed` was written at
-    least once in this pass (writing `String(place.through)` with `writeAfter` if `STREAM` had no facts, returning early
-    on `undefined`) so `followedSeq` / `followedAt` always advances for `--if-changed`, and then writes `currentHash` to
+  - Once the facts loop finishes (`break` on `facts.length === 0`, while `!publishedPastFaults(...)` and `revision ===
+    undefined` still `return` early so `thread.=.grants` is never advanced after an incomplete re-walk): if
+    `storedHash !== currentHash`, ensures `SUBJECTS.threadsFollowed` was written at least once in this pass (writing
+    `String(place.through)` with `writeAfter` if `STREAM` had no facts, returning early on `undefined`) so
+    `followedSeq` / `followedAt` always advances for `--if-changed`, and then writes `currentHash` to
     `SUBJECTS.threadsGrants` with `writeAfter`. A crash before `threadsGrants` updates simply re-runs idempotently on
     the next pass.
 - `permissionsFor(grants, member)` and pure helpers in `src/nats/permissions.mjs`:
@@ -300,17 +302,20 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
       wait. Even `--timeout 0` writes the request, kicks off a forwarder if needed, and returns `{ id, pending: true,
       means }` (or `{ id, thread }` if already delivered).
     - **NATS:** One deadline owner in `src/nats/board-client.mjs` (`boundedConnection(nc, { clock, deadline, requestWait })`)
-      wraps `nc.request` whenever `timing.deadline < Infinity && !recordsItsEnd`: it clamps `opts.timeout` dynamically
-      to `Math.max(1, Math.min(opts.timeout ?? requestWait, deadline - clock.now()))` and rejects immediately with
-      `TimeoutError` when `clock.now() >= deadline`. `jsm`, `js`, `writing`, and `requestStored` all share this one
-      wrapped connection, and `askedAgain` accepts an absolute `deadline` (failing fast with `NeverAnswered` past
-      `deadline`), while `take` (`stateConsumer`/`pullOne`) stays on raw `nc` (preserving `listen --timeout 0`, 5 s
-      reachability, and `LEAST_PULL_MS`) and `finishingStop` (`board-receive`) stays on `patienceOf`. `reconnecting.mjs`
-      takes `boundReconnects: !recordsItsEnd` from `openNatsBoard` to bound reconnect `open()` and treat
-      `isOver(untilReached.deadline)` as `isGivenUp` in `close()` even when `wasReached` is `true`. (`board-read
-      --timeout`, which has `!recordsItsEnd`, also uses the clamp and still yields `kept` on a hanging server.) If the
-      deadline arrives before connecting, `post` refuses `no-board` (nothing written); if during an unconfirmed write,
-      refuses `unconfirmed` with `id`; if after the write landed, returns `{ id, pending: true, means }`.
+      wraps both `nc.request` (clamping `opts.timeout`) and `nc.requestStored` (clamping `opts.within`) whenever
+      `timing.deadline < Infinity && !recordsItsEnd`: each clamps dynamically to `Math.max(1, Math.min(given,
+      deadline - clock.now()))` and rejects immediately with `TimeoutError` when `clock.now() >= deadline`. `jsm`, `js`,
+      `writing`, `pageFrom`, and `lastMessages` all share this one wrapped connection, and `askedAgain` accepts an
+      absolute `deadline` in `askedFor` (failing fast with `NeverAnswered` past `deadline`), while `take`
+      (`stateConsumer`/`pullOne`) stays on raw `nc` (preserving `listen --timeout 0`, 5 s reachability, and
+      `LEAST_PULL_MS`) and `finishingStop` (`board-receive`) stays on `patienceOf`. `reconnecting.mjs` takes
+      `boundReconnects: !recordsItsEnd` from `openNatsBoard`: `open()` short-circuits already-open connections
+      (`closed || isOpen() || (wasReached && !boundReconnects)`) so `firstReached` bounds only initial connects and
+      actual reconnects, and `close()` treats `isOver(untilReached.deadline)` as `isGivenUp` even when `wasReached` is
+      `true`. (`board-read --timeout`, which has `!recordsItsEnd`, also uses the clamp and still yields `kept` on a
+      hanging server.) If the deadline arrives before connecting, `post` refuses `no-board` (nothing written); if during
+      an unconfirmed write, refuses `unconfirmed` with `id`; if after the write landed, returns `{ id, pending: true,
+      means }`.
 
 ### P-QUIET-READ: a read that starts nothing
 

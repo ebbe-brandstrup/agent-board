@@ -149,3 +149,10 @@ Rewrote design and plan cleanly on the simplified single-path architecture:
 - **Local:** Single `threadFor` path for cross-agent readers; `classifyLocalCandidates` removed.
 - **NATS:** Single `threadsPublished` loop with one public cursor (`thread.=`) and one forwarder-only SHA-256 hash (`thread.=.grants` of `{ members, retired }`); resetting `through = 0` on hash change eliminates `grantsVisibilityDiff`, directional reconciliation paging, `recordedAt = 0`, and `thread.=.meta-rev`. NATS `--if-changed` drops to 2 direct gets (`thread.=` + `publishedListWithSeq`).
 - **NATS `post --timeout`:** One `boundedConnection` wrapper around `nc.request` in `board-client.mjs` shared by `jsm`, `js`, `writing`, and `requestStored` when `deadline < Infinity && !recordsItsEnd`, plus `boundReconnects: !recordsItsEnd` in `reconnecting.mjs`.
+
+## 2026-12-29 — Final review on simplified design incorporated
+
+Fresh reviewer on `9656726` confirmed the simplified single-path architecture is clean across access control, `ANSWER_VERSION = 1`, pagination/parity, local quiet reads, reach beyond the diff, and `TESTING.md`, and noted 3 surgical fixes:
+1. `boundedConnection` wraps both `nc.request` (`opts.timeout`) and `nc.requestStored` (`opts.within`), passed into `pageFrom` and `lastMessages` in `board-client.mjs` with `deadline` in `askedFor`.
+2. `reconnecting.mjs` `open()` short-circuits `isOpen()` (`closed || isOpen() || (wasReached && !boundReconnects)`) so `firstReached` bounds only initial connects and actual reconnects.
+3. `threadsPublished` explicitly `break`s on `facts.length === 0` while `return`ing early on `!publishedPastFaults(...)` or `revision === undefined` so `thread.=.grants` is never advanced after an incomplete re-walk.
