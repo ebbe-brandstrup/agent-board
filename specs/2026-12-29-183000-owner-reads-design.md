@@ -126,7 +126,7 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
 - `listingAsked` in `src/thread-listing.mjs`: gains optional `of?: MemberId` and `ifChanged?: string`.
 - `threadShown(reader, thread, messages, maySee?)` in `src/thread-answers.mjs`: filters `messages` by `maySee(address)`
   (defaulting to `isParty(reader, address)`). Refuses `unknown-thread` when no visible post remains in `thread`.
-- `localVisibleThreads` (pure core helper in `src/thread-listing.mjs` or `src/local/thread-views.mjs`): given `grants`,
+- `classifyLocalCandidates` (pure core helper in `src/thread-listing.mjs`): given `grants`,
   `reader`, `of?`, and the per-member entry labels from `views.threadEntries(M)` for `M ∈ candidates`:
   - Ignores `emptied` entries when counting candidates.
   - Classifies each candidate thread `id` as **reusable** ONLY when **exactly one** non-emptied candidate `M` has an
@@ -137,13 +137,13 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
   - For needs-compute threads, `publishedMessage` (`src/local/view-answers.mjs`) exposes raw covered fact entries
     (`{ kind, record, place }[]`, each with lazy `record()` and `place()` thunks) alongside `facts()` and `log()`. The
     local adapter loads `views.postsEverIn(id)`, reads `msg.post()` and post-level raw facts (`filed`, unread-ending
-    facts) only where `mayShow(grants, reader, msg.address)` (omitting individual `unreadableMessage` records just as
-    `entriesOf` does rather than failing the listing), still reads thread-level raw facts (`placed`, `finished`,
-    `reopened`) from `views.message(id)` even when the head post is ungranted, sorts all raw posts and facts by `place`
-    in board record order, and runs `threadFor(reader, { id, records, maySee })` so no ungranted post is ever seen and
-    `subjectOf`/`isFinishedFor` match NATS. The computation is wrapped in
-    `unlessTheViewsCannotBeRead(..., threadStandIn(id))` (matching reusable entries and NATS parity so a damaged view
-    never fails the whole listing).
+    facts) only where `isShownTo(grants, reader, msg.address)` (guarding `msg.address !== undefined`, as for
+    `threadGiven`, and omitting individual `unreadableMessage` records just as `entriesOf` does rather than failing the
+    listing), still reads thread-level raw facts (`placed`, `finished`, `reopened`) from `views.message(id)` even when
+    the head post is ungranted, sorts all raw posts and facts by `place` in board record order, and runs
+    `threadFor(reader, { id, records, maySee })` so no ungranted post is ever seen and `subjectOf`/`isFinishedFor` match
+    NATS. The computation is wrapped in `unlessTheViewsCannotBeRead(..., threadStandIn(id))` (matching reusable entries
+    and NATS parity so a damaged view never fails the whole listing).
   - When `of` is given, narrows **candidate thread IDs** to those present in `views.threadEntries(of)` *after*
     collecting `entriesByMember` across all granted members `{ reader } ∪ mayRead ∪ mayReadInbox` (never narrowing the
     member set to `[of]`, so multi-candidate threads are not misclassified as single-candidate reusable), and verifies
@@ -161,26 +161,29 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
 - `SUBJECTS.toMemberInThread(thread, member)` and `SUBJECTS.fromMemberInThread(thread, member)`: individual directional
   thread-index filters.
 - `threadsPublished(client, { grants, sayFault, progressed })`:
+  - When `!areReadWhole(grants)`, returns immediately without advancing `SUBJECTS.threadsFollowed` or reconciling
+    `SUBJECTS.threadsGrants`, so a transient grants fault neither strips observer entries nor leaves observer threads
+    permanently missing or stale once the grants table recovers.
   - Computes `entriesOf(thread, records, grants, { existingReaders })` where `existingReaders` comes from `held` entries
-    on `SUBJECTS.entriesOfThread(thread)` (filtering `entry.subject !== undefined` before calling `SUBJECTS.memberIn`)
-    ONLY when `areReadWhole(grants)` is true (when `!areReadWhole(grants)`, non-participant `existingReaders` are
-    omitted so a transient grants fault during normal fact publishing never strips observer entries).
+    on `SUBJECTS.entriesOfThread(thread)` (filtering `entry.subject !== undefined` before calling `SUBJECTS.memberIn`).
   - Guards `threadPublished`'s staleness retry with `recordedAt > 0 && isWhole && records.every(({ place }) => place < recordedAt)`
     so reconciliation calls with `recordedAt = 0` on empty `records` do not retry 8 times and fail.
   - Breaks out of the facts loop (`if (facts.length === 0) break;`) so grants/retirement reconciliation still runs on
     passes with no new facts.
-  - Grants & retirement reconciliation: when `areReadWhole(grants)`, compares the current `{ members, retired }` snapshot
-    against `SUBJECTS.threadsGrants` (treating an absent or unreadable `SUBJECTS.threadsGrants` as `{ members: {},
-    retired: {} }` so the first pass initializes it and a lost/damaged record self-heals). For each member `target`
-    added to or removed from any reader's `read` set, pages `SUBJECTS.fromMemberInThread('*', target)` with
-    `client.page`, and for each `target` added to or removed from any reader's `inbox` set, pages
-    `SUBJECTS.toMemberInThread('*', target)` with `client.page` (each a single subject string, since
-    `forwarderPermissions` uses `client.page` rather than `client.list`), republishing each found thread via
-    `threadPublished`. If `threadPublished` returns `false` on any thread, returns early without updating
+  - Grants & retirement reconciliation: compares the current `{ members, retired }` snapshot against
+    `SUBJECTS.threadsGrants` (treating an absent or unreadable `SUBJECTS.threadsGrants` as `{ members: {}, retired: {} }`
+    so the first pass initializes it and a lost/damaged record self-heals). For each member `target` added to or removed
+    from any reader's `read` set, pages `SUBJECTS.fromMemberInThread('*', target)` with `client.page`, and for each
+    `target` added to or removed from any reader's `inbox` set, pages `SUBJECTS.toMemberInThread('*', target)` with
+    `client.page` (each a single subject string, since `forwarderPermissions` uses `client.page` rather than
+    `client.list`), republishing each found thread via `publishedPastFaults(client, thread, 0, { grants, sayFault,
+    progressed, threw })` (isolating non-board per-thread faults while still returning `false` on concurrent-modification
+    exhaustion). If `publishedPastFaults` returns `false` on any thread, returns early without updating
     `SUBJECTS.threadsMetaRev` or `SUBJECTS.threadsGrants` so the next pass retries it. Otherwise, if either `members` or
-    `retired` changed, writes `SUBJECTS.threadsMetaRev` *before* updating `SUBJECTS.threadsGrants` with `writeAfter`
-    (so a crash between the two causes at most one extra full read rather than a permanently stalled `--if-changed`).
-    While `!areReadWhole(grants)`, skips reconciliation so a transient grants fault never strips entries.
+    `retired` changed, reads `metaSeq = (await client.get(THREADS, SUBJECTS.threadsMetaRev))?.seq ?? 0`, writes
+    `SUBJECTS.threadsMetaRev` with `client.writeAfter(SUBJECTS.threadsMetaRev, '', { of: SUBJECTS.threadsMetaRev, after:
+    metaSeq })` (returning early if `undefined`), and then updates `SUBJECTS.threadsGrants` with `writeAfter` (so a crash
+    between the two causes at most one extra full read rather than a permanently stalled `--if-changed`).
 - `permissionsFor(grants, member)` and pure helpers in `src/nats/permissions.mjs`:
   - Replaces `...SUBJECTS.ofMemberInThread('*', member)` with `STREAM` listing filters
     `board.thread.*.*.${digest(whose)}.*` for each `whose` in `inboxes` and `board.thread.*.*.*.${digest(from)}` for
@@ -287,10 +290,12 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
     - **Local:** `byTheDeadline(starter, timing)` bounds forwarder startup; `writtenAndDecided` / `decided` bound the
       wait. Even `--timeout 0` writes the request, kicks off a forwarder if needed, and returns `{ id, pending: true,
       means }` (or `{ id, thread }` if already delivered).
-    - **NATS:** `reconnecting.mjs` bounds initial `connect()` by `timing.deadline` and also bounds reconnect `open()` by
-      `timing.deadline` when `timing.deadline < Infinity && !recordsItsEnd` (and treats `isOver(untilReached.deadline)`
-      as `isGivenUp` in `close()` even when `wasReached` is `true`, so a dropped socket followed by a hanging reconnect
-      cannot overrun `--timeout` during shutdown). For a server that accepts `connect()` and then hangs mid-post
+    - **NATS:** `reconnecting.mjs` takes an explicit `boundReconnects: !recordsItsEnd` option from `openNatsBoard`;
+      when `boundReconnects` is true and `timing.deadline < Infinity`, it bounds reconnect `open()` by `timing.deadline`
+      and treats `isOver(untilReached.deadline)` as `isGivenUp` in `close()` even when `wasReached` is `true` (so a
+      dropped socket followed by a hanging reconnect cannot overrun `--timeout` during shutdown, while
+      `board-receive --timeout` with `recordsItsEnd === true` is unaffected). For a server that accepts `connect()` and
+      then hangs mid-post
       (`door.posted()`, `door.write()`, `door.held()`, `door.hasForwarder()`), `asking-again.mjs` supports an absolute
       `deadline` (failing fast with `NeverAnswered` when `clock.now() >= deadline` before issuing another request), and
       `board-client.mjs` and `request-slots.mjs` compute per-request `timeout = Math.max(1, Math.min(requestWait,

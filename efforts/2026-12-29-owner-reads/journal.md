@@ -92,3 +92,13 @@ Fresh Reviewer R6 surfaced 5 concrete findings; all 5 were verified and incorpor
 3. **NATS grants reconciliation edge cases:** Treat absent/unreadable `SUBJECTS.threadsGrants` as `{ members: {}, retired: {} }` (self-healing), and filter `entry.subject !== undefined` before calling `SUBJECTS.memberIn`.
 4. **NATS `filteredPageWalk` emptied entries & `--open --limit 0`:** Skip both `undefined` and `StandIn` entries; on `asked.counted && asked.limit === 0`, scan all matching open entries for `total`, emit `given: []` and `next: undefined`, and pass matched labels/total into `listingGiven`.
 5. **NATS `permissionsFor` dedup & `BOARD_FORM` tests:** Replace `...SUBJECTS.ofMemberInThread('*', member)` with the directional `inboxes`/`sources` filters (no duplicate lines); list the actual form tests (`test/stored-records-form.test.mjs`, `test/nats-record-form.test.mjs`, `test/local-board-form.integration.mjs`).
+
+## 2026-12-29 — Review R7 incorporated
+
+Fresh Reviewer R7 surfaced 5 concrete findings plus one naming alignment; all were verified and incorporated:
+1. **NATS `!areReadWhole(grants)` simplification:** Return early from `threadsPublished` when `!areReadWhole(grants)` (advancing neither `threadsFollowed` nor `threadsGrants`), eliminating both observer-entry stripping and permanently missed/stale observer threads during transient grants faults.
+2. **Local `address === undefined` guard:** Use `isShownTo(grants, reader, address)` (guarding `address !== undefined`) in `local/threads.mjs` for both `needs-compute` and `threadGiven`.
+3. **NATS reconciliation fault isolation:** Call `publishedPastFaults(client, thread, 0, ...)` instead of bare `threadPublished` during grants reconciliation so one damaged thread never traps reconciliation in an infinite retry loop.
+4. **NATS `threadsMetaRev` write method:** Specify `client.writeAfter(SUBJECTS.threadsMetaRev, '', { of: SUBJECTS.threadsMetaRev, after: metaSeq })` (reading `metaSeq` first, returning early on `undefined`).
+5. **NATS `reconnecting.mjs` `boundReconnects` option:** Gate both reconnect `open()` bounding and `close()`'s `wasReached && isOver(untilReached.deadline)` check on `boundReconnects: !recordsItsEnd` so `board-receive --timeout` (`recordsItsEnd === true`) is unaffected.
+6. **Naming alignment:** Renamed `localVisibleThreads` to `classifyLocalCandidates` in the design to match the plan.
