@@ -191,3 +191,24 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   | a turn's end that writes `stopTold` alone, or is weighed against `told` | A12, a second request, and `{}` for the send-back |
   | an unreadable process taken for another run | A13, `none` for `runs` |
   | what was seen kept only where something is told | A9 in the core and at both hooks, a request for nothing |
+
+## 2026-12-29: Tasks 5 and 4 land, `--id`'s form and the version
+
+- **The held forms saw too little.** A reader made eight changes to the answers at once and the case that is to say "look at the version" stayed green: only the fullest form of each answer
+  was held, three values were held through another part than the one a board uses, and nothing ran a subcommand. Now each form marks which fields are not always there, the queued reasons are one list
+  that also keys their wording and is printed, and `board-command` holds what `show`, `members` and `post` print.
+- **The rule grew:** a field left out at times where it was always given raises the version, and so does a subcommand, an option or a refusal's code that is renamed or taken away. A program that runs the
+  one or acts on the other would be wrong as surely as one that reads a field.
+- **What stays outside:** a change of form inside a board's own port. The comment at `ANSWER_VERSION` says so. Lost: a port written for the held forms, a stand-in for a part of the board.
+- Seen red before the code: I1 (no example in the help), V1, V3, V5, V6 (`board printed a value with no version`), K1 (`does not take version`), K2.
+- Broken by hand, and what failed:
+
+  | Break | What failed |
+  | --- | --- |
+  | `U` allowed in a ULID | I2, no refusal of `…FAU` |
+  | a door's answer, and its contract, versioned | V2 |
+  | `lastFrom` renamed, `unread` as text or left out at 0, `successor` renamed, a value added to each closed set, and a field renamed, dropped or retyped in each other answer | V4, each its own form |
+  | an issued credential returned unchecked | K3, no refusal |
+  | `keep` refusing a field it does not know | K4 and the onboarding flow |
+  | a field renamed or dropped in the `run` of `show`, `members` and `post` | its `board-command` case |
+  | the sentence on unknown fields and codes cut from the help | V3 |

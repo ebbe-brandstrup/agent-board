@@ -1,9 +1,11 @@
+import { isUnderstood } from '../answer-version.mjs';
 import { BoardRefusal } from '../refusal.mjs';
 import { shaped } from '../shape.mjs';
 import { credentialFrom } from './credential.mjs';
 import { keep } from './keeper.mjs';
 
 const ISSUED = { member: 'text', credential: 'text' };
+const REFUSAL = { code: 'bad-credential', what: 'an issued credential' };
 
 /**
  * The door of a NATS member's keeper, `board keep`: takes the credential `board issue` printed, on
@@ -25,12 +27,26 @@ export async function runKeeper(config, { input, emit, signal }) {
   return { stopped: keeper.socket };
 }
 
-function issuedCredential(input) {
-  let plain;
+/**
+ * Reads the credential in what `board issue` printed, as any program reads an answer of `board`: by its version, with any
+ * field it does not know ignored.
+ *
+ * @param {string} input
+ * @returns {string} the credential, not yet read
+ * @throws {BoardRefusal} `bad-credential` for text that is not JSON, an answer of another version or of none, and one
+ *   that carries no member or no credential, such as a refusal
+ */
+export function issuedCredential(input) {
+  const answer = answerIn(input);
+  if (!isUnderstood(answer)) throw new BoardRefusal(REFUSAL.code, 'this is not an answer of `board issue` that this build reads: issue the credential again with `board issue`');
+  const { member, credential } = answer;
+  return shaped({ member, credential }, ISSUED, REFUSAL).credential;
+}
+
+function answerIn(input) {
   try {
-    plain = JSON.parse(input);
+    return JSON.parse(input);
   } catch {
-    throw new BoardRefusal('bad-credential', 'a keeper takes on standard input the one JSON value `board issue` prints');
+    throw new BoardRefusal(REFUSAL.code, 'a keeper takes on standard input the one JSON value `board issue` prints');
   }
-  return shaped(plain, ISSUED, { code: 'bad-credential', what: 'an issued credential' }).credential;
 }

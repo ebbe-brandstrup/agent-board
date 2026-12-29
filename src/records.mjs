@@ -26,10 +26,18 @@ export const MEMBER_STATES = Object.freeze(Object.keys(STATE_MEANINGS));
 /** What a member that is not present, neither working nor listening, means for a message posted to it, and what to do. */
 export const MEANING_OF_ABSENCE = "The member is neither in a turn nor listening, so a message posted to it waits on the board unread until its next session, run or listen takes it, and need not be posted again; `board state` says which state it is in and since when, and `board heartbeat` makes a member that no harness runs present.";
 
+/** Why a request waits queued: the board has no forwarder to decide it. */
+export const NO_FORWARDER = 'no-forwarder';
+/**
+ * Why a request waits queued where its outcome could not be checked once it was written: the board was
+ * lost, or it answered and refused every check. The last failure's reason goes beside it, as `why`.
+ */
+export const UNREACHABLE = 'unreachable';
+
 /** What is known of a request that waits queued, by why it waits (`forwarder/submission.mjs`). */
 const QUEUED_MEANINGS = Object.freeze({
-  'no-forwarder': 'The request is on the board, and no forwarder was found to take it.',
-  unreachable: 'The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives.',
+  [NO_FORWARDER]: 'The request is on the board, and no forwarder was found to take it.',
+  [UNREACHABLE]: 'The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives.',
 });
 
 /** The reasons a command answers that a request waits queued. */

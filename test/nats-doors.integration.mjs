@@ -23,7 +23,7 @@ import { silencingProxy } from './support/places/nats/silencing-proxy.mjs';
 import { natsInstallations } from './support/places/nats/installation.mjs';
 import { listenWaiting } from './support/places/nats/listen-waiting.mjs';
 import { commandPath } from './support/places/commands.mjs';
-import { runCommand, startWatched, textOf } from './support/places/run-board.mjs';
+import { runCommand, saidIn, startWatched, textOf } from './support/places/run-board.mjs';
 
 const { builder, critic, orchestrator } = MEMBERS;
 const installation = natsInstallations();
@@ -32,12 +32,12 @@ const installationOfAShorterLine = natsInstallations({ line: 64 * 1024 });
 /** A listen's `--timeout` past the watchdog, which fails the case where the listen's process stays for its own timeout rather than ending with its connection. */
 const LONGER_THAN_A_CASE_WAITS = String(10 * WATCHDOG_MS);
 
-test("an issued credential, kept by `board keep`, lets the member's commands post as that member, and the keeper's socket goes when it stops", async (t) => {
-  const { server, run, grants, forward, keep } = await installation(t);
+test("K4: what `board issue` prints, kept by `board keep`, lets the member's commands post as that member, and the keeper's socket goes when it stops", async (t) => {
+  const { server, run, forward, issued, keep } = await installation(t);
   await forward();
-  const issued = await run(['issue', '--as', builder, '--grants', grants], server.signingSeed);
-  assert.deepEqual([issued.status, issued.value.member], [0, builder]);
-  const kept = await keep(JSON.stringify(issued.value));
+  const line = await issued(builder, server.signingSeed);
+  assert.equal(JSON.parse(line).member, builder);
+  const kept = await keep(line);
   assert.equal(kept.first.keeping, builder);
   const posted = await run(['post', '--from', builder, '--to', critic, 'through the keeper'], '', { BOARD_KEEPER: kept.first.keeper });
   assert.deepEqual([posted.status, Object.keys(posted.value).sort()], [0, ['id', 'thread']]);
@@ -73,13 +73,13 @@ test('a forwarder stopped while the server leaves a read unanswered, over a conn
   await settles(t.signal, proxy.silence('$JS.API.STREAM.MSG.GET.'), 'the forwarder reads, and is not answered');
   forwarder.kill('SIGTERM');
   const output = await eventually(t.signal, () => readFile(forwarder.output, 'utf8'), (text) => text.includes('"stopped"'), 'the forwarder says it stopped');
-  assert.deepEqual(output.trimEnd().split('\n').map((line) => JSON.parse(line)), [{ forwarding: proxy.url }, { stopped: proxy.url }]);
+  assert.deepEqual(output.trimEnd().split('\n').map(saidIn), [{ forwarding: proxy.url }, { stopped: proxy.url }]);
 });
 
 test("revoking a member refuses every credential issued to it until then, and one issued after is honoured", async (t) => {
-  const { server, run, grants, keep } = await installation(t);
-  const issue = async () => (await run(['issue', '--as', builder, '--grants', grants], server.signingSeed)).value;
-  const [first, second] = [await keep(JSON.stringify(await issue())), await keep(JSON.stringify(await issue()))];
+  const { server, run, issued, keep } = await installation(t);
+  const keptAnew = async () => keep(await issued(builder, server.signingSeed));
+  const [first, second] = [await keptAnew(), await keptAnew()];
   for (const kept of [first, second]) assert.equal((await run(['present', critic], '', { BOARD_KEEPER: kept.first.keeper })).status, 0);
   const keys = JSON.stringify({ signingKey: server.signingSeed, operatorKey: server.operatorSeed, system: server.system });
   const revoked = await run(['revoke', '--as', builder], keys);
@@ -90,17 +90,17 @@ test("revoking a member refuses every credential issued to it until then, and on
     const post = await run(['post', '--from', builder, '--to', critic, 'after revoking'], '', { BOARD_KEEPER: kept.first.keeper });
     assert.deepEqual([post.status, post.value.refused, post.value.id], [1, 'not-granted', undefined]);
   }
-  const after = await keep(JSON.stringify(await issue()));
+  const after = await keptAnew();
   assert.deepEqual(await run(['present', critic], '', { BOARD_KEEPER: after.first.keeper }), { status: 0, value: { present: false, means: MEANING_OF_ABSENCE } });
 });
 
 test('provision makes the streams and buckets on a bare installation, which issuing needs, and leaves them as they are when run again', async (t) => {
-  const { server, run, grants, forward, keep } = await installation(t, { provisioned: false });
+  const { server, run, grants, forward, issued, keep } = await installation(t, { provisioned: false });
   const bare = await run(['issue', '--as', builder, '--grants', grants], server.signingSeed);
   assert.equal(bare.status, 1);
   assert.deepEqual(await run(['provision'], server.admin), { status: 0, value: { provisioned: server.url } });
   await forward();
-  const kept = await keep(JSON.stringify((await run(['issue', '--as', builder, '--grants', grants], server.signingSeed)).value));
+  const kept = await keep(await issued(builder, server.signingSeed));
   const asBuilder = { BOARD_KEEPER: kept.first.keeper };
   const posted = await run(['post', '--from', builder, '--to', critic, 'now'], '', asBuilder);
   assert.equal(posted.status, 0);
@@ -109,8 +109,8 @@ test('provision makes the streams and buckets on a bare installation, which issu
 });
 
 test("a member's listen waiting on the board is refused not-granted, exit 1, as soon as the member is revoked, its process ending long before its own timeout", async (t) => {
-  const { server, run, grants, keep } = await installation(t);
-  const kept = await keep(JSON.stringify((await run(['issue', '--as', critic, '--grants', grants], server.signingSeed)).value));
+  const { server, run, issued, keep } = await installation(t);
+  const kept = await keep(await issued(critic, server.signingSeed));
   const { waits } = await listenWaiting(t, server, critic);
   const listening = run(['listen', '--as', critic, '--timeout', LONGER_THAN_A_CASE_WAITS], '', { BOARD_KEEPER: kept.first.keeper });
   await waits(listening);
@@ -140,8 +140,8 @@ for (const [what, records] of [
   ['that names another form', { [SUBJECTS.form]: 'another', ...oneRefusal() }],
 ]) {
   test(`a board ${what} is refused whole as its forwarder starts, its members' posts answered no-forwarder, and the steps the refusals name make a board that delivers, under the same configuration`, async (t) => {
-    const { server, env, run, grants, keep } = await installation(t);
-    const keeperOf = async (member, signingSeed) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], signingSeed)).value))).first.keeper });
+    const { server, env, run, grants, issued, keep } = await installation(t);
+    const keeperOf = async (member, signingSeed) => ({ BOARD_KEEPER: (await keep(await issued(member, signingSeed))).first.keeper });
     await streamsMadeAgainHolding(await administratorOf(t, server), records);
     const forwarded = await run(['forward', '--watch', '20', '--grants', grants], server.signingSeed);
     assert.deepEqual([forwarded.status, forwarded.value.refused], [1, 'bad-record'], JSON.stringify(forwarded.value));
@@ -175,8 +175,8 @@ test('a board whose provisioning was cut short is refused as its forwarder start
 });
 
 test("what the forwarder cannot read, of a message, a request, a refusal or whom credentials were issued to, refuses at most the request that meets it, is said in its output, and the same forwarder goes on to deliver its members' posts", async (t) => {
-  const { server, run, grants, forward, keep } = await installation(t);
-  const keeperOf = async (member) => ({ BOARD_KEEPER: (await keep(JSON.stringify((await run(['issue', '--as', member, '--grants', grants], server.signingSeed)).value))).first.keeper });
+  const { server, run, forward, issued, keep } = await installation(t);
+  const keeperOf = async (member) => ({ BOARD_KEEPER: (await keep(await issued(member, server.signingSeed))).first.keeper });
   const [asBuilder, asCritic] = [await keeperOf(builder), await keeperOf(critic)];
   const [refusedBefore, damagedParent, absentParent] = Array.from({ length: 3 }, () => BoardId.fresh(systemClock));
   const addressOf = (id) => SUBJECTS.post({ to: MemberId.parse(critic), id, from: MemberId.parse(builder) });
@@ -195,15 +195,14 @@ test("what the forwarder cannot read, of a message, a request, a refusal or whom
   await js.publish(SUBJECTS.request(MemberId.parse(orchestrator), 0), 'x', { headers: UNREADABLE_HEADERS });
   const others = [await run(['post', '--from', builder, '--to', critic, 'under another id'], '', asBuilder), await run(['post', '--from', critic, '--to', builder, 'no reply'], '', asCritic)];
   for (const { status, value } of others) assert.deepEqual([status, Object.keys(value).sort()], [0, ['id', 'thread']], JSON.stringify(value));
-  const lines = (await readFile(output, 'utf8')).trimEnd().split('\n').map((line) => JSON.parse(line));
+  const lines = (await readFile(output, 'utf8')).trimEnd().split('\n').map(saidIn);
   const said = lines.flatMap(({ unreadable, failed }) => [unreadable?.record ?? failed?.at ?? []]).flat();
   assert.deepEqual(said.sort(), [addressOf(damagedParent), `the delivered fact of ${damagedParent}`, SUBJECTS.id(absentParent), '$KV.issued.no/member.=.UX', `a request of ${orchestrator}`].sort(), JSON.stringify(lines));
 });
 
 test('what a member is told of a message it may not read, as it replies to it, reads it, or asks for it or its facts, is the same whether the message is intact, damaged or absent, and its id is in use alike where the message is intact or damaged', async (t) => {
-  const { server, run, grants, forward, keep } = await installation(t);
-  const { value: issued } = await run(['issue', '--as', builder, '--grants', grants], server.signingSeed);
-  const asBuilder = { BOARD_KEEPER: (await keep(JSON.stringify(issued))).first.keeper };
+  const { server, run, forward, issued, keep } = await installation(t);
+  const asBuilder = { BOARD_KEEPER: (await keep(await issued(builder, server.signingSeed))).first.keeper };
   const [from, to] = [critic, orchestrator].map((id) => MemberId.parse(id));
   const js = jetstream(await administratorOf(t, server));
   const placed = async (recordsOf) => {
@@ -236,7 +235,7 @@ test('what a member is told of a message it may not read, as it replies to it, r
 });
 
 test('against a server that accepts and never answers a command with a --timeout ends long before its connection lease, its output whole: board-read telling its user in one sentence that the read is kept and the turn not recorded, a listen and a receiver refused no-board', async (t) => {
-  const { env, keep, run, grants, server } = await installation(t);
+  const { env, keep, issued, server } = await installation(t);
   const mute = createServer(() => {});
   mute.listen(0, '127.0.0.1');
   await once(mute, 'listening');
@@ -245,7 +244,7 @@ test('against a server that accepts and never answers a command with a --timeout
   t.after(() => rm(home, { recursive: true, force: true }));
   const config = path.join(home, 'config.json');
   await writeFile(config, JSON.stringify({ ...JSON.parse(await readFile(env.BOARD_CONFIG, 'utf8')), server: `nats://127.0.0.1:${mute.address().port}`, leases: { connection: 10 * WATCHDOG_MS } }));
-  const kept = await keep(JSON.stringify((await run(['issue', '--as', critic, '--grants', grants], server.signingSeed)).value));
+  const kept = await keep(await issued(critic, server.signingSeed));
   const shown = { id: BoardId.fresh(systemClock), from: builder, text: 'shown while the board is mute', verifiedBy: 'credential' };
   const prompt = `woken by ${frameShown({ id: shown.id, thread: shown.id }, shown)}`;
   const asCritic = { ...env, BOARD_CONFIG: config, BOARD_KEEPER: kept.first.keeper, XDG_STATE_HOME: home };
@@ -260,13 +259,13 @@ test('against a server that accepts and never answers a command with a --timeout
 });
 
 test('a forwarder, a watching recorder and a receiver told to stop while a server that accepts and never answers holds their connect say so and end', async (t) => {
-  const { env, keep, run, grants, server } = await installation(t);
-  const kept = await keep(JSON.stringify((await run(['issue', '--as', critic, '--grants', grants], server.signingSeed)).value));
+  const { env, keep, issued, grants, server } = await installation(t);
+  const kept = await keep(await issued(critic, server.signingSeed));
   const home = await mkdtemp(path.join(tmpdir(), 'board-nats-mute-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   const stoppedAt = (url) => ({ stopped: url });
   const COMMANDS = {
-    board: { args: ['forward', '--watch', '20', '--grants', grants], says: stoppedAt },
+    board: { args: ['forward', '--watch', '20', '--grants', grants], says: (url) => ({ version: 1, ...stoppedAt(url) }) },
     'board-recorder': { args: ['--as', critic, '--view', path.join(home, 'view.sqlite'), '--watch', '20'], says: stoppedAt },
     'board-receive': { args: ['--as', critic, '--harness', 'pi', '--session', 'a-pi-session'], says: () => ({ handedOver: [], failed: [], ended: 'stopped' }) },
   };

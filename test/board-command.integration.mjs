@@ -15,7 +15,7 @@ import { MemberId } from '../src/member-id.mjs';
 import { BEYOND_THE_WATCHDOG_MS } from './support/places/case-boards.mjs';
 import { commandPath } from './support/places/commands.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
-import { allInTurn } from './support/places/run-board.mjs';
+import { allInTurn, saidIn } from './support/places/run-board.mjs';
 import { GRANTS, MEMBERS } from './support/values/members.mjs';
 import { virtualClock } from './support/values/clock.mjs';
 import { systemClock } from '../src/system-clock.mjs';
@@ -34,7 +34,7 @@ writeFileSync(localConfig, JSON.stringify({ folder: path.join(scratch, 'board') 
 
 function runBoardWith(env, ...args) {
   const { status, stdout } = spawnSync(process.execPath, [board, ...args], { encoding: 'utf8', env: { ...process.env, BOARD_STATE: STATE, ...env } });
-  return { status, value: stdout === '' ? undefined : JSON.parse(stdout) };
+  return { status, value: stdout === '' ? undefined : saidIn(stdout) };
 }
 
 const refusedAs = (code) => (error) => error instanceof BoardRefusal && error.code === code;
@@ -100,7 +100,7 @@ describe('the board command on a board with members', () => {
     await onBoard.allowForwarders();
     const { status, stdout } = await onBoard.runText(['forward']);
     assert.equal(status, 0);
-    const lines = stdout.trimEnd().split('\n').map((line) => JSON.parse(line));
+    const lines = stdout.trimEnd().split('\n').map(saidIn);
     assert.deepEqual(lines[0], { forwarding: onBoard.folder });
     assert.equal(lines.length, 2);
   });
@@ -108,7 +108,7 @@ describe('the board command on a board with members', () => {
   test('each command reading or writing the record prints one JSON value, its answer, and nothing on standard error', async () => {
     await onBoard.start();
     const posted = await onBoard.runText(['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'quiet']);
-    const { id } = JSON.parse(posted.stdout);
+    const { id } = saidIn(posted.stdout);
     const answers = [
       [['facts', id, '--as', MEMBERS.critic], (value) => typeof value.delivered === 'string'],
       [['listen', '--as', MEMBERS.critic], (value) => value.id === id],
@@ -120,7 +120,7 @@ describe('the board command on a board with members', () => {
     for (const [args, answered] of answers) {
       const { status, stdout, stderr } = await onBoard.runText(args);
       const lines = stdout.trimEnd().split('\n');
-      assert.deepEqual([status, lines.length, stderr, answered(JSON.parse(lines[0]))], [0, 1, '', true], `${args.join(' ')}: ${stdout}`);
+      assert.deepEqual([status, lines.length, stderr, answered(saidIn(lines[0]))], [0, 1, '', true], `${args.join(' ')}: ${stdout}`);
     }
     assert.deepEqual([posted.status, posted.stderr], [0, '']);
   });

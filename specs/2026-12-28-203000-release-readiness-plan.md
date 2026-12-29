@@ -345,7 +345,7 @@ test('an agent that does as asked stays in reach through any run of posts, promp
 | K3 | a refusal of `board issue` piped in is refused `bad-credential` | `nats-keeping` | green; broken in the pass |
 | K4 | what `issue` prints, `keep` takes, through the real commands | `nats-doors.integration`, its existing first case; elsewhere, the onboarding flow included, it is setup | red once `issue` prints a version and `keep` does not read it |
 
-- [ ] **Step 1: write the failing unit cases.** V4's held forms are written by hand and name no constant of the source but the number:
+- [x] **Step 1: write the failing unit cases.** V4's held forms are written by hand and name no constant of the source but the number:
 
 ```js
 const RAISE_IT = 'the form of an answer changed: where a reader written for the number before could be wrong, raise ANSWER_VERSION in src/answer-version.mjs, and write the new form here';
@@ -394,13 +394,13 @@ const HELD = {
   `QUEUED_MEANINGS`, and `MEMBER_STATES`, those of `STATE_MEANINGS`. The answers are made from posts and facts by `newPost`, `newFact`, `threadFor`, `threadShown`, `threadsShown`,
   `factAnswer`, `factsAnswered`, `memberListOf`, `withStates`, `answerOfPost`, `answerOfRead`, `answerOfPresence`, `withRetirement` and the functions above. No port is written for the case. Where the source shows a field this list lacks, the list is what is wrong: correct it from the source's contract, once, before the first green run.
   K1 to K3 are cases of `issuedCredential` over text written by hand.
-- [ ] **Step 2: see them fail.** `node --test test/answer-version.test.mjs test/self-explaining.test.mjs test/nats-keeping.test.mjs`
-- [ ] **Step 3: extract the composed answers,** with the unit and port suites green, as a commit of its own.
-- [ ] **Step 4: add the version** in `runCommand`, in `issuedCredential` in the same commit, in the contracts, `keep`'s `bad-credential` included, and in `facts`' help: `{ version } alone for a message the board does not hold or <id> may not read`.
-- [ ] **Step 5: bring the tests' readers over.** `valueOf` and `linesSaid` first; then the unit cases that compare what `runCommand` answers whole. No integration case is added.
-- [ ] **Step 6: the reference.** Its output contract says that every value carries the version and how to read it, and that an unknown message's facts are the version alone. The rows go on showing what is particular to each command.
+- [x] **Step 2: see them fail.** `node --test test/answer-version.test.mjs test/self-explaining.test.mjs test/nats-keeping.test.mjs`
+- [x] **Step 3: extract the composed answers,** with the unit and port suites green, as a commit of its own.
+- [x] **Step 4: add the version** in `runCommand`, in `issuedCredential` in the same commit, in the contracts, `keep`'s `bad-credential` included, and in `facts`' help: `{ version } alone for a message the board does not hold or <id> may not read`.
+- [x] **Step 5: bring the tests' readers over.** `valueOf` and `linesSaid` first; then the unit cases that compare what `runCommand` answers whole. No integration case is added.
+- [x] **Step 6: the reference.** Its output contract says that every value carries the version and how to read it, and that an unknown message's facts are the version alone. The rows go on showing what is particular to each command.
   Upgrading says that a credential kept from a build whose answers carry another version, or none, is issued again.
-- [ ] **Step 7: run** the quick gate, `node --run check:docs`, and each integration file that imports a changed fixture, one at a time; then build,
+- [x] **Step 7: run** the quick gate, `node --run check:docs`, and each integration file that imports a changed fixture, one at a time; then build,
   `BOARD_COMMANDS_FROM=dist node --test test/flows/onboarding.flow.mjs`, commit, break pass.
 
 ### Task 5: `board post --help` says what form `--id` takes

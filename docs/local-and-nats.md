@@ -228,6 +228,8 @@ On a NATS board, the NATS server enforces each member's permissions by its crede
      | node /path/to/agent-board/dist/board.mjs keep
    ```
 
+   Where you keep what `board issue` printed, to start the keeper from later, keep the whole line: `board keep` reads its `version`, and refuses a credential from a build whose answers carry another one, or none. Issue that one again.
+
 **After changing a member's grants on NATS,** give it a new credential, as a credential carries the permissions it was made with:
 
 - **You only added permissions:** issue a new one. The old one can stay.

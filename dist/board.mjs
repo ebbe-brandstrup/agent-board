@@ -2264,6 +2264,20 @@ var require_nacl_fast = __commonJS({
   }
 });
 
+// src/answer-version.mjs
+var ANSWER_VERSION = 1;
+var VERSION_SAID = "Each value carries \"version\", a whole number that says which form board's answers have. It rises when a field is taken away, renamed, left out at times where it was always given, or changes type or meaning; a field with a closed set of values (a thread's `kind`, a member's `state`, `queued`, `verifiedBy`, `filedBy`) gets a new one; or a subcommand, an option or a refusal's code is renamed or taken away. It stays when something is only added. A program compares it for equality with the number it was written for, ignores a field it does not know, and takes a refusal's code it does not know as a refusal.";
+var VERSION_NOTED = "Each value carries `version`, which `board --help` explains.";
+function versioned(value) {
+  return Object.assign({ version: ANSWER_VERSION }, value, { version: ANSWER_VERSION });
+}
+function isUnderstood(answer) {
+  return answer?.version === ANSWER_VERSION;
+}
+function notingTheVersion(rows) {
+  return Object.fromEntries(Object.entries(rows).map(([name, row]) => [name, { ...row, prints: `${row.prints} ${VERSION_NOTED}` }]));
+}
+
 // src/forms.mjs
 import { parseArgs } from "node:util";
 
@@ -2874,9 +2888,11 @@ var STATE_MEANINGS = Object.freeze({
 });
 var MEMBER_STATES = Object.freeze(Object.keys(STATE_MEANINGS));
 var MEANING_OF_ABSENCE = "The member is neither in a turn nor listening, so a message posted to it waits on the board unread until its next session, run or listen takes it, and need not be posted again; `board state` says which state it is in and since when, and `board heartbeat` makes a member that no harness runs present.";
+var NO_FORWARDER = "no-forwarder";
+var UNREACHABLE = "unreachable";
 var QUEUED_MEANINGS = Object.freeze({
-  "no-forwarder": "The request is on the board, and no forwarder was found to take it.",
-  unreachable: "The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives."
+  [NO_FORWARDER]: "The request is on the board, and no forwarder was found to take it.",
+  [UNREACHABLE]: "The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives."
 });
 var QUEUED_REASONS = Object.freeze(Object.keys(QUEUED_MEANINGS));
 var QUEUED_REQUESTS = Object.freeze({
@@ -4005,9 +4021,7 @@ function releasedRecord(record, now, failed) {
 // src/forwarder/submission.mjs
 var POLL_MS = 20;
 var REACH_RETRY_MS = 500;
-var NO_FORWARDER = "no-forwarder";
 var TIME_LIMIT = "time-limit";
-var UNREACHABLE = "unreachable";
 function nextStep({ held, refused: refused2, hasForwarder: hasForwarder2, deadlineCome = false }) {
   if (held !== void 0) return { step: "delivered", held };
   if (refused2 !== void 0) return { step: "refused", refused: refused2 };
@@ -4730,7 +4744,7 @@ var INSTALLATION_REFUSALS = Object.freeze({
 });
 var BOARD = contractStated({
   does: "Posts messages to other agents, listens for and reads those sent to you, and shows what became of each. Run `board <subcommand> --help` for the whole contract of one subcommand.",
-  prints: 'One JSON value on standard output, exit 0; `forward` and `keep` print one a line while they run. A refusal prints { "refused": "<code>", "why" }, exit 1. A bad invocation prints { "refused": "bad-invocation", "why", "contract" }, exit 2. A subcommand that needs arguments, run with none, prints its contract, exit 2.',
+  prints: `One JSON value on standard output, exit 0; \`forward\` and \`keep\` print one a line while they run. A refusal prints { "refused": "<code>", "why" }, exit 1. A bad invocation prints { "refused": "bad-invocation", "why", "contract" }, exit 2. A subcommand that needs arguments, run with none, prints its contract, exit 2. ${VERSION_SAID}`,
   refuses: { "bad-invocation": "no subcommand, or one it does not have", "board-failed": "a fault no other code names; `why` says what" }
 });
 async function attached(port, { from, to, id, files }, io2) {
@@ -4741,7 +4755,7 @@ async function attached(port, { from, to, id, files }, io2) {
   await io2.copyFiles(folder, plan.map(({ copy: copy2 }) => copy2));
   return { id: post3, attachments: plan.map(({ seen }) => seen) };
 }
-var SUBCOMMANDS = commandTable({
+var SUBCOMMANDS = commandTable(notingTheVersion({
   post: {
     form: "--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... <text>",
     does: "Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --attach <file>, as often as needed, sends a file with it: the file is first copied into the folder the recipient has for files, under the id of the message, where the recipient reads it by the path the message names; the copy stays there whatever becomes of the post. --id is the id to post under, a ULID in capitals: 26 characters, the digits and the letters A to Z without I, L, O and U, the first no higher than 7, for example 01ARYZ6S41TSV4RRFFQ69G5FAV; without it the board makes one. Posting again under it with the same sender, recipient, parent, thread, fields, attachments and text is the same post, never a second one.",
@@ -4855,7 +4869,7 @@ var SUBCOMMANDS = commandTable({
   facts: {
     form: "<msg> --as <id>",
     does: "Shows what became of the message <msg>, to its sender or its recipient, or to a member that may read its sender's posts or its recipient's inbox.",
-    prints: "Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do. It is given with `returned`, or with `undeliverable` where the message is not returned, and with neither once the message is read. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { } for a message the board does not hold or <id> may not read.",
+    prints: "Each fact the board holds, with its time: { delivered, read, answered }, and `undeliverable`, { at, state, since, means }, where no session of the recipient was in reach to read it. `returned`, { at, successor, means }, where the recipient was retired with the message unread. `means` says what to do. It is given with `returned`, or with `undeliverable` where the message is not returned, and with neither once the message is read. `filed`, { thread, by, at }, where it was moved: the thread it is in now, and who moved it there last. { version } alone for a message the board does not hold or <id> may not read.",
     refuses: { ...BOARD_REFUSALS, "bad-record": "a fact of the message is held and cannot be read, or the board was made by another build" },
     run: async ({ msg, as }, io2) => (await io2.port()).facts(as, msg)
   },
@@ -4937,7 +4951,7 @@ var SUBCOMMANDS = commandTable({
     form: "",
     does: "Keeps a member's credential for that member's commands, until SIGTERM or SIGINT (NATS board only). It reads on standard input what `board issue` printed. Start the member's session with BOARD_KEEPER set to the socket it prints.",
     prints: "{ keeping, keeper }, the member and the socket, then { stopped }.",
-    refuses: { "not-supported": INSTALLATION_REFUSALS["not-supported"], "bad-credential": "standard input is not what `board issue` printed for this board", "bad-config": BOARD_REFUSALS["bad-config"] },
+    refuses: { "not-supported": INSTALLATION_REFUSALS["not-supported"], "bad-credential": "standard input is not what `board issue` printed for this board, or its `version` is not the one this build prints: issue the credential again with `board issue`", "bad-config": BOARD_REFUSALS["bad-config"] },
     run: async (_, io2) => {
       const { keep: keep2 } = await io2.board();
       if (keep2 === void 0) throw new BoardRefusal("not-supported", "a keeper runs on the NATS board only");
@@ -4965,7 +4979,7 @@ var SUBCOMMANDS = commandTable({
     refuses: { ...INSTALLATION_REFUSALS, "not-granted": "the user may not make streams and buckets", "bad-record": "the board holds another build's records; nothing was changed, and `why` gives the steps that start a new one" },
     run: async (_, io2) => (await installationOf(io2)).provision({ input: await io2.readStdin() })
   }
-});
+}));
 async function logged(io2, member, about, request) {
   return (await io2.port()).recordInTheLog(member, { about, request });
 }
@@ -4999,6 +5013,13 @@ var Answer = class {
   }
 };
 async function runCommand(args, io2) {
+  const outcome2 = await outcomeOf2(args, emittingVersioned(io2));
+  return { ...outcome2, value: versioned(outcome2.value) };
+}
+function emittingVersioned(io2) {
+  return Object.create(io2, { emit: { value: (value) => io2.emit(versioned(value)) } });
+}
+async function outcomeOf2(args, io2) {
   const [name, ...rest] = args;
   if (name === void 0) return { exitCode: EXIT.badInvocation, value: boardContract() };
   if (name === "--help") return { exitCode: EXIT.success, value: boardContract() };
@@ -6481,7 +6502,7 @@ async function readViews(folder, read2, { afterListing = async () => {
 } } = {}) {
   for (; ; ) {
     const began = await folderThere(folder.views.root);
-    const { startsAgain, comesTo } = await outcomeOf2(async () => {
+    const { startsAgain, comesTo } = await outcomeOf3(async () => {
       const mark = await readMark(folder);
       if (began === void 0 && mark !== NO_MARK) throw new ViewRemoved();
       return read2(viewsAt(folder, mark, afterListing));
@@ -6489,7 +6510,7 @@ async function readViews(folder, read2, { afterListing = async () => {
     if (!startsAgain && await folderThere(folder.views.root) === began) return comesTo();
   }
 }
-async function outcomeOf2(read2) {
+async function outcomeOf3(read2) {
   try {
     const answer = await read2();
     return { comesTo: () => answer };
@@ -23010,6 +23031,7 @@ function jsonOf(input) {
 
 // src/nats/keeping.mjs
 var ISSUED = { member: "text", credential: "text" };
+var REFUSAL15 = { code: "bad-credential", what: "an issued credential" };
 async function runKeeper(config, { input, emit: emit2, signal }) {
   const credential = await credentialFrom(issuedCredential(input), { account: config.issuer });
   const keeper = await keep(credential);
@@ -23019,13 +23041,17 @@ async function runKeeper(config, { input, emit: emit2, signal }) {
   return { stopped: keeper.socket };
 }
 function issuedCredential(input) {
-  let plain;
+  const answer = answerIn(input);
+  if (!isUnderstood(answer)) throw new BoardRefusal(REFUSAL15.code, "this is not an answer of `board issue` that this build reads: issue the credential again with `board issue`");
+  const { member, credential } = answer;
+  return shaped({ member, credential }, ISSUED, REFUSAL15).credential;
+}
+function answerIn(input) {
   try {
-    plain = JSON.parse(input);
+    return JSON.parse(input);
   } catch {
-    throw new BoardRefusal("bad-credential", "a keeper takes on standard input the one JSON value `board issue` prints");
+    throw new BoardRefusal(REFUSAL15.code, "a keeper takes on standard input the one JSON value `board issue` prints");
   }
-  return shaped(plain, ISSUED, { code: "bad-credential", what: "an issued credential" }).credential;
 }
 
 // src/recorder/view-file.mjs

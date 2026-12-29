@@ -8,6 +8,29 @@ board <subcommand> [arguments]
 
 Each invocation prints one JSON value on standard output and exits `0` on success, `1` on a refusal (`{ "refused": "<code>", "why": "..." }`), and `2` on a bad invocation (`1` from a command a harness runs as a hook).
 
+Every value `board` prints, an answer, a refusal, a contract or a line of a command that prints several, begins with `"version": 1`. The number says which form `board`'s answers have, and is not the package's version; the table of [subcommands](#subcommands) shows only what is particular to each command. A program that reads them:
+
+- **Compares `version` for equality** with the number it was written for. An answer with another number, or with none, is one it does not understand.
+- **Ignores a field it does not know,** and takes a refusal's code it does not know as a refusal. The number stays when a field, a subcommand, an option or a refusal's code is added.
+
+When the number rises, read this page again for what the program uses. The number rises when:
+
+- a field is taken away, renamed, left out at times where it was always given, or changes type or meaning;
+- a field with a closed set of values gets a new one;
+- a subcommand, an option or a refusal's code is renamed or taken away.
+
+These fields have a closed set of values:
+
+| Field | Where | Values |
+| --- | --- | --- |
+| `state` | a member's, in `members`, `threads` and `state`; what a recipient was doing, in a message's `undeliverable` | `working`, `listening`, `deaf`, `offline` |
+| `kind` | a thread's, in `threads`; a message has a `kind` too, always `post` | `conversation`, `unfiled`, `aside` |
+| `queued` | a request that waits, in `post`, `read`, `file`, `place`, `finish` and `reopen` | `no-forwarder`, `unreachable` |
+| `verifiedBy` | a message's | `os-user`, `credential`, `recorded`, `grants-alone` |
+| `filedBy` | a message's, where it was made from a session's turn | `agent`, `default`, `unfiled`, `aside` |
+
+What `board-recorder` and the commands a harness runs print carries no version.
+
 Every command explains itself: `board --help` lists all subcommands and what each does, and `--help` on any command or subcommand prints its whole contract (`{ "usage", "does", "prints", "refuses" }`). Running a command with no arguments where it needs some prints the same contract and exits `2` (`1` from a hook command), and a bad invocation includes `"contract"` beside `"why"`. An answer carrying a state or fact the caller must act on explains what it means and what to do in `"means"`.
 
 ## Subcommands
@@ -28,7 +51,7 @@ The table also includes `board-recorder`, which keeps [searchable views and trac
 | `board threads --as <id> [--open] [--kind <kind>]... [--project <line>] [--effort <line>] [--after <text>] [--limit <count>]` | `{ "threads": [...], "next", "total", "means" }`, a page of the threads `--as` has a message in, the latest first, each with what it is about, what is unread, whether it is finished and who else is in it with their state; `next` is what `--after` takes for the page after; `total`, on the first page with `--open`, counts the threads that match and those with something unread; asides are listed only for `--kind aside`; refused `bad-position` for an `--after` no page gave |
 | `board thread <thread> --as <id>` | `{ "posts": [...] }`, the messages to and from `--as` in the thread, oldest first, each whole with its `"facts"`; refused `unknown-thread` where there is none, exactly as for a thread the board does not hold |
 | `board heartbeat --as <id> [--ttl <ms>]` | `{ "present": true, "until" }`, or `{ "present": false, "means" }` where a `--ttl` of 0 ends the listening a heartbeat gave; a member whose receiver listens stays present; with `"retiredTo"`, the successor, where the member is retired |
-| `board facts <msg> --as <id>` | each fact the board holds about the message, with its time: `delivered`, `read`, `answered`; `"undeliverable": { "at", "state", "since", "means" }` where no session of the recipient was in reach to read it, `state` being what the recipient was doing then; `"returned": { "at", "successor", "means" }` where the recipient was retired with the message unread; and `"filed": { "thread", "by", "at" }` where the message was moved to another thread. `means` says what to do, and comes only with the fact that counts as the outcome: read before returned before undeliverable. Answers the sender, the recipient, and a member that may read the sender's posts or the recipient's inbox; `{}` for anyone else, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
+| `board facts <msg> --as <id>` | each fact the board holds about the message, with its time: `delivered`, `read`, `answered`; `"undeliverable": { "at", "state", "since", "means" }` where no session of the recipient was in reach to read it, `state` being what the recipient was doing then; `"returned": { "at", "successor", "means" }` where the recipient was retired with the message unread; and `"filed": { "thread", "by", "at" }` where the message was moved to another thread. `means` says what to do, and comes only with the fact that counts as the outcome: read before returned before undeliverable. Answers the sender, the recipient, and a member that may read the sender's posts or the recipient's inbox; the version alone, `{ "version": 1 }`, for anyone else, as for a message the board does not hold; refused `bad-record` where one of those facts is held and cannot be read |
 | `board present <id>` | `{ "present": true }`, or `{ "present": false, "means" }`, saying what that means for a message posted to the member and what to do; with `"retiredTo"`, the successor, where the member is retired |
 | `board state <id>` | `{ "state", "since", "means" }`: `working`, `listening`, `deaf` or `offline`, since when, where the board knows, and what the state means for a message posted to the member and what to do; with `"retiredTo"`, the successor, where the member is retired, and `means` then says to write to the successor |
 | `board members --as <id>` | `{ "members": [...], "means" }`, whom `--as` may post to, each `{ "id", "project", "effort", "role", "files", "recorded", "state", "since", "retiredTo" }` with what its grants entry gives, whether `--as` may record its messages, its state now, and its successor where it is retired, and what each state among them means; refused `not-granted` for a member the grants do not define, or, on a NATS board, before its forwarder has published the list |
@@ -126,6 +149,8 @@ A damaged message keeps its place: `board listen`, a session's wake, `board post
 A member's command is refused `outbox-full` rather than fill its outbox past a bound. The forwarder drains up to a larger bound, oldest first, and passes over only an outbox above that.
 
 ## Upgrading
+
+`board keep` takes only an answer of `board issue` in the form its own build prints. A credential kept, in a file for example, from a build whose answers carry another `version`, or none, is refused `bad-credential`: issue it again with `board issue`.
 
 Commands and forwarders of different versions do not share a board. Stop any forwarder you run, under a supervisor or in a terminal, before upgrading and start it again from the new build; a forwarder that a command started ends by itself after its idle length.
 

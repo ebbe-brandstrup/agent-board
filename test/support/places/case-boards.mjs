@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { eventually, WATCHDOG_MS } from '../values/watchdog.mjs';
+import { saidIn } from './run-board.mjs';
 
 /** The wake interval of a case's board where the case gives none: short, so cases with several wakes stay quick. */
 export const CASE_WAKE_INTERVAL_MS = 250;
@@ -21,7 +22,7 @@ export const LAPSES_ONLY_WHEN_TOLD = Object.freeze({ forwarder: BEYOND_THE_WATCH
  *
  * @param {string} output the file the forwarder prints to
  * @param {{ child: import('node:child_process').ChildProcess }} started the forwarder, as `startWatched` started it
- * @param {object} expected the line it must begin with, as a value
+ * @param {object} expected the line it must begin with, as a value without the version it carries
  * @param {AbortSignal} signal ends the wait
  * @throws {Error} where it exits first, or its first line is not `expected`
  */
@@ -30,5 +31,5 @@ export async function beganWith(output, started, expected, signal) {
   const text = await eventually(signal, () => readFile(output, 'utf8'), (written) => written.includes('\n') || ended(), 'the forwarder says what it forwards, or exits');
   if (!text.includes('\n')) throw new Error(`board forward exited ${started.child.exitCode ?? started.child.signalCode} before it started: ${text}`);
   const [line] = text.split('\n');
-  if (line !== JSON.stringify(expected)) throw new Error(`the forwarder began with ${line}, not ${JSON.stringify(expected)}`);
+  if (JSON.stringify(saidIn(line)) !== JSON.stringify(expected)) throw new Error(`the forwarder began with ${line}, not ${JSON.stringify(expected)}`);
 }

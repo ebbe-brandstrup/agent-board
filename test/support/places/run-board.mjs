@@ -74,12 +74,36 @@ function ignoringAnEndedReader(error) {
   if (!isAnEndedReader(error)) throw error;
 }
 
-/** @returns {{ status: number, value: unknown }} the run's exit status and the one JSON value it printed */
+/**
+ * @returns {{ status: number, value: object }} the run's exit status and the one JSON value `board` printed, without its version
+ * @throws {Error} where it printed no JSON value, or one that carries no version
+ */
 export function valueOf({ status, stdout, stderr }) {
   try {
-    return { status, value: JSON.parse(stdout) };
+    return { status, value: saidIn(stdout) };
+  } catch (error) {
+    throw new Error(`exit ${status}: ${error.message}${stderr}`);
+  }
+}
+
+/**
+ * What one value `board` printed says, without the version every such value carries.
+ *
+ * @param {string} printed the value's JSON
+ * @returns {object}
+ * @throws {Error} giving `printed`, where it is not JSON or carries no version
+ */
+export function saidIn(printed) {
+  const { version, ...said } = parsed(printed);
+  if (!Number.isInteger(version)) throw new Error(`board printed a value with no version: ${printed}`);
+  return said;
+}
+
+function parsed(printed) {
+  try {
+    return JSON.parse(printed);
   } catch {
-    throw new Error(`board printed no JSON value (exit ${status}): ${stdout}${stderr}`);
+    throw new Error(`board printed no JSON value: ${printed}`);
   }
 }
 

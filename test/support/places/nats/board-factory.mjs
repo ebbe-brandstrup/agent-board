@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import { afterAPass } from '../pass-marker.mjs';
 import { beganWith, CASE_WAKE_INTERVAL_MS } from '../case-boards.mjs';
 import { commandPath } from '../commands.mjs';
 import { NO_CASE } from '../../values/watchdog.mjs';
+import { linesSaid } from '../local/forwarder-output.mjs';
 import { allInTurn, runBoard, startWatched, stopAll, valueOf } from '../run-board.mjs';
 import { asTheAccount, patientTiming } from './administrator.mjs';
 import { startNatsServer } from './server.mjs';
@@ -140,7 +141,7 @@ export async function newNatsBoard({ wakeInterval = CASE_WAKE_INTERVAL_MS, lease
       forwarders.push(await startForwarder({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(home, 'state') }, home, { grantsFolder, signingSeed: server.signingSeed, url: server.url }));
     },
     forwarderPids: () => forwarders.map(({ pid }) => pid),
-    forwarderLines: async () => (await readFile(forwarders[0].output, 'utf8')).split('\n').filter((line) => line !== '').map((line) => JSON.parse(line)),
+    forwarderLines: async () => linesSaid(forwarders[0].output),
     stop: async () => {
       const stopping = forwarders;
       forwarders = [];
