@@ -3481,12 +3481,20 @@ function receiverCommand({ pluginRoot, member }) {
   const parts = ["--as", member, "--harness", "agy"];
   return ["node", singleQuoted(path2.join(pluginRoot, RECEIVER_FILE)), ...parts.map(shellWord)].join(" ");
 }
-function stopInstruction(command) {
-  return `Start the agent board's receiver now: use run_command to run exactly this command line, in the background, with WaitMsBeforeAsync ${RECEIVER_WAIT_MS}, and do not wait for it, so that a message posted to you wakes you. Run it nowhere else and change nothing in it:
+function startInstruction(command) {
+  return `${toStart(command)}
 
-${command}
+Then go on with what you were doing.`;
+}
+function stopInstruction(command) {
+  return `${toStart(command)}
 
 Then end your turn.`;
+}
+function toStart(command) {
+  return `Start the agent board's receiver now: use run_command to run exactly this command line, in the background, with WaitMsBeforeAsync ${RECEIVER_WAIT_MS}, and do not wait for it, so that a message posted to you wakes you. Run it nowhere else and change nothing in it:
+
+${command}`;
 }
 var SAFE_WORD = /^[\w@%+=:,./-]+$/;
 function shellWord(word) {
@@ -3522,7 +3530,7 @@ End of message <id>.
 - Output of the receiver that holds no frame, such as a short line saying it ended, holds no message and needs nothing
   from you.
 - When you are asked to start the receiver, run exactly the command line you were given in the background, do not wait
-  for it, and end your turn. Run no other command in its place.
+  for it, and then do as the request says. Run no other command in its place.
 `;
 function frameWording() {
   return FRAME_WORDING;
@@ -4985,9 +4993,9 @@ var SUBCOMMANDS = commandTable({
     prints: "{ keeping, keeper }, the member and the socket, then { stopped }.",
     refuses: { "not-supported": INSTALLATION_REFUSALS["not-supported"], "bad-credential": "standard input is not what `board issue` printed for this board", "bad-config": BOARD_REFUSALS["bad-config"] },
     run: async (_, io2) => {
-      const { keep: keep2 } = await io2.board();
-      if (keep2 === void 0) throw new BoardRefusal("not-supported", "a keeper runs on the NATS board only");
-      return keep2({ input: await io2.readStdin(), emit: io2.emit, signal: io2.stopSignal?.() });
+      const { keep: keep3 } = await io2.board();
+      if (keep3 === void 0) throw new BoardRefusal("not-supported", "a keeper runs on the NATS board only");
+      return keep3({ input: await io2.readStdin(), emit: io2.emit, signal: io2.stopSignal?.() });
     }
   },
   issue: {
@@ -5903,11 +5911,12 @@ var TURN_EVENTS = Object.freeze({
 });
 
 // src/agy/receiver-task.mjs
-function receiverRuns(steps) {
+function lastStarted(steps) {
   const startedAt = steps.findLastIndex(({ content = "" }) => startedTask(content) !== void 0);
-  if (startedAt === -1) return false;
+  if (startedAt === -1) return void 0;
   const task = startedTask(steps[startedAt].content);
-  return !steps.slice(startedAt + 1).some(({ source, content = "" }) => source === "SYSTEM" && content.includes(`Task id "${task}"`));
+  const toldOfItsEnd = steps.slice(startedAt + 1).some(({ source, content = "" }) => source === "SYSTEM" && content.includes(`Task id "${task}"`));
+  return { task, runs: !toldOfItsEnd };
 }
 function startedTask(content) {
   const [, task, description] = /^Tool is running as a background task with task id: (\S+)\r?\nTask Description: (.*)$/m.exec(content) ?? [];
@@ -7046,31 +7055,74 @@ function serialiseAgyAnswer(eventName, composed) {
 }
 
 // src/agy/reach-decision.mjs
-var REACH_TRIGGERS = Object.freeze(["session-start", "first-model-call", "turn-end"]);
+var REACH_TRIGGERS = Object.freeze(["session-start", "first-model-call", "later-model-call", "turn-end", "failed-turn-end"]);
+var ASKED_AT = Object.freeze({
+  runs: [],
+  "ended-untold": ["session-start", "first-model-call", "later-model-call", "failed-turn-end"],
+  none: REACH_TRIGGERS
+});
+var AT_A_TURNS_END = Object.freeze(["turn-end", "failed-turn-end"]);
+function reachNow(kept, { trigger, presence, here, started, prompts }) {
+  const { task = null, runs = false } = started ?? {};
+  const armed = presence.receiver?.toString() ?? null;
+  const seen = seenNow(kept?.seen, { run: runOf(here), task, armed });
+  const now = { trigger, armed, prompts, runKey: seen.run };
+  const endsATurn = AT_A_TURNS_END.includes(trigger);
+  const last = endsATurn ? kept?.stopTold : kept?.told;
+  const briefs = !endsATurn && kept?.briefRunKey !== seen.run;
+  const asks = reachDecision({ presence, here, trigger, now, last, seen, runs }) === "start";
+  return {
+    briefs,
+    asks,
+    keeps: {
+      ...kept,
+      ...briefs ? { briefRunKey: seen.run } : {},
+      seen,
+      ...asks ? { told: now } : {},
+      ...asks && endsATurn ? { stopTold: now } : {}
+    }
+  };
+}
+function runOf({ conversation, harness }) {
+  return harness === void 0 ? null : `${conversation}@${harness.host}:${harness.pid}:${harness.startedAt}`;
+}
 function countsAsPrompted({ trigger, begunByAPrompt: begunByAPrompt2 }) {
   return trigger === "session-start" || trigger === "first-model-call" && begunByAPrompt2;
 }
-function reachDecision({ presence, here, trigger, now, last, receiverRuns: receiverRuns2 = false }) {
+function seenNow(kept, { run: run2, task, armed }) {
+  if (kept === void 0 || isAnotherRun(kept.run, run2)) return { run: run2, inherited: task, task, armed, before: null };
+  const seen = { ...kept, run: run2 ?? kept.run, armed };
+  return task === kept.task ? seen : { ...seen, task, before: kept.armed };
+}
+var isAnotherRun = (kept, run2) => kept !== null && run2 !== null && kept !== run2;
+function lastReceiver({ presence, here, seen, runs }) {
+  if (!runs || seen.task === seen.inherited) return "none";
+  const endOnRecord = presence.session === here.conversation && presence.receiverEnded;
+  return endOnRecord && seen.armed !== seen.before ? "ended-untold" : "runs";
+}
+function reachDecision({ presence, here, trigger, now, last, seen, runs }) {
   if (!REACH_TRIGGERS.includes(trigger)) {
     throw new BoardRefusal("bad-invocation", `unknown reach trigger ${JSON.stringify(trigger)}; the triggers are ${REACH_TRIGGERS.join(", ")}`);
   }
   if (!needsItsOwnReceiver(presence, { session: here.conversation, harness: here.harness })) return "nothing";
-  if (receiverRuns2 && isAnotherConversation(presence, { session: here.conversation, harness: here.harness })) return "nothing";
-  if (last === void 0) return "start";
-  if (now.runKey !== void 0 && now.runKey !== last.runKey) return "start";
-  return now.armed !== last.armed || now.prompts > last.prompts ? "start" : "nothing";
+  if (!ASKED_AT[lastReceiver({ presence, here, seen, runs })].includes(trigger)) return "nothing";
+  return isAnotherCause(now, last) ? "start" : "nothing";
+}
+function isAnotherCause(now, last) {
+  if (last === void 0) return true;
+  return now.runKey !== last.runKey || now.armed !== last.armed || now.prompts > last.prompts;
 }
 
 // src/agy/hooks.mjs
 var HOOKS = {
   "session-start": { event: "SessionStart", answers: { receiver: startConversation } },
-  "pre-invocation": { event: "PreInvocation", answers: { receiver: preInvocationReach, conversation: tellOfThePrompt }, recordsTurnAfterAnswer: true },
+  "pre-invocation": { event: "PreInvocation", answers: { receiver: preInvocationReach, conversation: tellOfThePrompt } },
   "post-invocation": { event: "PostInvocation", answers: { turn: markFramedMessagesRead }, recordsTurnInItsReadStep: true },
   stop: { event: "Stop", answers: { conversation: fileTheTurn, receiver: sendBackToStartReceiver } }
 };
 async function agyHook(name, { env, input, io: io2 }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal("bad-invocation", `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(", ")}`);
-  const { event: eventName, answers, recordsTurnInItsReadStep = false, recordsTurnAfterAnswer = false } = HOOKS[name];
+  const { event: eventName, answers, recordsTurnInItsReadStep = false } = HOOKS[name];
   const emptyStdout = serialiseAgyAnswer(eventName, composeEventAnswer([]));
   try {
     const member = sessionMember({ env });
@@ -7096,10 +7148,9 @@ async function agyHook(name, { env, input, io: io2 }) {
         ...turnRecorded.gaveUp === true ? { gaveUp: true } : {}
       };
     };
-    const turnBefore = recordsTurnInItsReadStep || recordsTurnAfterAnswer ? void 0 : await recordTurnNow();
+    const turnContribution = recordsTurnInItsReadStep ? void 0 : await recordTurnNow();
     const contributions = [];
     for (const [part, answer] of Object.entries(answers)) contributions.push(...await answeredOrFailure(name, part, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2, turn: turn2, until })));
-    const turnContribution = recordsTurnAfterAnswer ? await recordTurnNow() : turnBefore;
     const composed = composeEventAnswer([turnContribution, ...contributions]);
     return {
       stdout: serialiseAgyAnswer(eventName, composed),
@@ -7152,14 +7203,13 @@ async function fileTheTurn({ input, io: io2 }) {
   return { part: "conversation", stderr };
 }
 async function startConversation(context) {
-  return reachOnStart({ ...context, trigger: "session-start" });
+  return tellBesideTheNextCall({ ...context, trigger: "session-start" });
 }
 async function preInvocationReach(context) {
-  if (context.event.invocationNum !== 0) return [];
-  return reachOnStart({ ...context, trigger: "first-model-call" });
+  return tellBesideTheNextCall({ ...context, trigger: context.event.invocationNum === 0 ? "first-model-call" : "later-model-call" });
 }
-async function reachOnStart({ name, event, member, pluginRoot, io: io2, until, trigger }) {
-  const record = sendBackRecordOf(event);
+async function tellBesideTheNextCall({ name, event, member, pluginRoot, io: io2, until, trigger }) {
+  const file = toldRecordOf(event);
   const harness = await io2.harnessProcess();
   const read2 = await byDeadline(io2.port().then(async (port2) => ({ port: port2, presence: await port2.ownPresence(member) })), until, io2.clock);
   if (read2.late) return { part: "receiver", stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
@@ -7167,32 +7217,12 @@ async function reachOnStart({ name, event, member, pluginRoot, io: io2, until, t
   const session = SessionId.parse(event.conversationId);
   const steps = await io2.entriesOf(event.transcriptPath)();
   if (countsAsPrompted({ trigger, begunByAPrompt: begunByAPrompt(await keptTurnStarts(event, io2), steps) })) await recordAsPrompted({ port, member, session, harness, until, clock: io2.clock });
-  const prompts = await promptsSoFar(io2, event.transcriptPath);
-  const runKey = runKeyOf(event.conversationId, harness);
-  const now = { armed: presence.receiver?.toString() ?? null, prompts, runKey };
-  const last = await lastSendBack(io2, record);
-  const lastStartTold = last?.startTold;
-  const needBrief = last?.briefRunKey !== runKey;
-  const needReceiver = reachDecision({ presence, here: { conversation: event.conversationId, harness }, trigger, now, last: lastStartTold, receiverRuns: wasTold(last, runKey) && receiverRuns(steps) }) === "start";
-  if (!needBrief && !needReceiver) return [];
-  const root = requirePluginRoot(pluginRoot);
+  const kept = await keptOf(io2, file);
+  const { briefs, asks, keeps } = reachNow(kept, { trigger, presence, here: { conversation: event.conversationId, harness }, started: lastStarted(steps), prompts: await promptsSoFar(io2, event.transcriptPath) });
   const contributions = [];
-  if (needBrief) {
-    contributions.push({
-      part: "brief",
-      text: memberIdentity({ member, boardCommand: path5.join(root, "board.mjs") })
-    });
-  }
-  if (needReceiver) {
-    const command = receiverCommand({ pluginRoot: root, member: member.toString() });
-    contributions.push({ part: "receiver", text: stopInstruction(command) });
-  }
-  const next = {
-    ...needBrief ? { briefRunKey: runKey } : last?.briefRunKey === void 0 ? {} : { briefRunKey: last.briefRunKey },
-    ...needReceiver ? { startTold: { ...now, trigger } } : lastStartTold === void 0 ? {} : { startTold: lastStartTold },
-    ...last?.stopTold === void 0 ? {} : { stopTold: last.stopTold }
-  };
-  await io2.writeFile(record, JSON.stringify(next));
+  if (briefs) contributions.push({ part: "brief", text: memberIdentity({ member, boardCommand: path5.join(requirePluginRoot(pluginRoot), "board.mjs") }) });
+  if (asks) contributions.push({ part: "receiver", text: startInstruction(receiverCommandOf(pluginRoot, member)) });
+  await keep(io2, file, kept, keeps);
   return contributions;
 }
 async function recordAsPrompted({ port, member, session, harness, until, clock }) {
@@ -7203,29 +7233,19 @@ async function recordAsPrompted({ port, member, session, harness, until, clock }
   }
 }
 async function sendBackToStartReceiver({ name, event, member, pluginRoot, io: io2, until }) {
-  const record = sendBackRecordOf(event);
+  const file = toldRecordOf(event);
   const harness = await io2.harnessProcess();
   const read2 = await byDeadline(io2.port().then((port) => port.ownPresence(member)), until, io2.clock);
   if (read2.late) return { part: "receiver", stderr: failureLine(name, `its event was not answered, as ${GIVEN_UP}`), gaveUp: true };
-  const presence = read2.value;
-  const here = { conversation: event.conversationId, harness };
-  const runKey = runKeyOf(event.conversationId, harness);
-  const now = { armed: presence.receiver?.toString() ?? null, prompts: timesPrompted(await io2.readFile(event.transcriptPath)), runKey };
-  const last = await lastSendBack(io2, record);
-  if (reachDecision({ presence, here, trigger: "turn-end", now, last: last?.stopTold, receiverRuns: wasTold(last, runKey) && receiverRuns(await io2.entriesOf(event.transcriptPath)()) }) === "nothing") return void 0;
-  const command = receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString() });
-  const next = {
-    ...last?.briefRunKey === void 0 ? {} : { briefRunKey: last.briefRunKey },
-    ...last?.startTold === void 0 ? {} : { startTold: last.startTold },
-    stopTold: now
-  };
-  await io2.writeFile(record, JSON.stringify(next));
-  return { part: "receiver", decision: "continue", text: stopInstruction(command) };
+  const steps = await io2.entriesOf(event.transcriptPath)();
+  const prompts = timesPrompted(await io2.readFile(event.transcriptPath));
+  const kept = await keptOf(io2, file);
+  const { asks, keeps } = reachNow(kept, { trigger: event.error ? "failed-turn-end" : "turn-end", presence: read2.value, here: { conversation: event.conversationId, harness }, started: lastStarted(steps), prompts });
+  const contribution = asks ? { part: "receiver", decision: "continue", text: stopInstruction(receiverCommandOf(pluginRoot, member)) } : void 0;
+  await keep(io2, file, kept, keeps);
+  return contribution;
 }
-function runKeyOf(conversationId, harness) {
-  return harness ? `${conversationId}@${harness.host}:${harness.pid}:${harness.startedAt}` : conversationId;
-}
-var wasTold = (told, runKey) => runKey !== void 0 && [told?.startTold, told?.stopTold].some((telling) => telling?.runKey === runKey);
+var receiverCommandOf = (pluginRoot, member) => receiverCommand({ pluginRoot: requirePluginRoot(pluginRoot), member: member.toString() });
 async function promptsSoFar(io2, transcriptPath) {
   if (typeof transcriptPath !== "string" || transcriptPath === "") return 0;
   try {
@@ -7235,26 +7255,23 @@ async function promptsSoFar(io2, transcriptPath) {
     throw error;
   }
 }
-function sendBackRecordOf({ artifactDirectoryPath }) {
+function toldRecordOf({ artifactDirectoryPath }) {
   if (typeof artifactDirectoryPath !== "string" || artifactDirectoryPath === "") {
-    throw new BoardRefusal("bad-invocation", "the event names no artifactDirectoryPath, the conversation's folder where the plugin remembers sending the agent back");
+    throw new BoardRefusal("bad-invocation", "the event names no artifactDirectoryPath, the conversation's folder where the plugin keeps what it told the agent");
   }
   return `${artifactDirectoryPath}/scratch/agent-board-send-back.json`;
 }
-async function lastSendBack(io2, record) {
+async function keptOf(io2, file) {
   try {
-    const parsed = JSON.parse(await io2.readFile(record));
-    if (parsed && typeof parsed === "object" && Object.hasOwn(parsed, "armed") && !Object.hasOwn(parsed, "startTold") && !Object.hasOwn(parsed, "stopTold")) {
-      return {
-        ...parsed.briefRunKey === void 0 ? {} : { briefRunKey: parsed.briefRunKey },
-        stopTold: { armed: parsed.armed, prompts: parsed.prompts, ...parsed.runKey === void 0 ? {} : { runKey: parsed.runKey } }
-      };
-    }
-    return parsed;
+    return JSON.parse(await io2.readFile(file));
   } catch (error) {
     if (error?.code === "ENOENT") return void 0;
     throw error;
   }
+}
+async function keep(io2, file, kept, keeps) {
+  const next = JSON.stringify(keeps);
+  if (next !== JSON.stringify(kept)) await io2.writeFile(file, next);
 }
 function requirePluginRoot(pluginRoot) {
   if (!pluginRoot) throw new BoardRefusal("bad-invocation", "PLUGIN_ROOT, the plugin's folder, is not set, so the receiver command cannot be named");
@@ -7264,7 +7281,7 @@ function requirePluginRoot(pluginRoot) {
 // src/agy/commands.mjs
 var AGY_HOOK = new Command({
   form: "<name>",
-  does: "Answers one hook of the board's agy plugin: <name> is `session-start`, `pre-invocation`, `post-invocation` or `stop`, and agy gives its event on standard input. Each records what the event means for the turn of the member BOARD_MEMBER names. `session-start` and a conversation's first `pre-invocation` record the conversation as the process's newest where a prompt began its turn, tell the agent its member identity once per run, and ask it to start the board's receiver where the member has none; every `pre-invocation` tells the agent the message id of each prompt newly typed; `post-invocation` also marks read each message the model was newly shown; and `stop` has the turn posted once agy has ended it (`board-turn`), and asks the agent to start the board's receiver where the member has none. Neither asks it in a conversation whose receiver runs, standing by for another of the same process.",
+  does: "Answers one hook of the board's agy plugin: <name> is `session-start`, `pre-invocation`, `post-invocation` or `stop`, and agy gives its event on standard input. Each records what the event means for the turn of the member BOARD_MEMBER names. `session-start` and a turn's first `pre-invocation` record the conversation as the process's newest where a prompt began the turn; `session-start` and every `pre-invocation` tell the agent its member identity once per run, and ask it to start the board's receiver, and then go on with its work, where none is attached for the conversation; every `pre-invocation` tells the agent the message id of each prompt newly typed; `post-invocation` also marks read each message the model was newly shown; and `stop` has the turn posted once agy has ended it (`board-turn`), and sends the agent back to start the board's receiver where none is attached for the conversation and either agy has already told the agent that its last receiver ended or the agent started none in this agy process, and after a turn that failed also where that receiver has ended and agy has yet to tell the agent. None asks it while a receiver the agent started runs, about to attach or standing by for another conversation of the same process. Once one has asked, `session-start` and `pre-invocation` do not repeat the request and `stop` makes it once more; each asks anew once a receiver was attached, a prompt typed, a message answered or agy started again.",
   prints: "What agy takes for that event and nothing else: { } where the hook has nothing to say, or where it failed, which it then reports on standard error, exit 0. A refusal is its reason on standard error, exit 1, with this contract after it for a bad invocation; --help goes there too.",
   refuses: { "bad-invocation": "no <name>, or one that is no hook of the plugin" },
   forHarness: true,
@@ -8328,8 +8345,8 @@ var newStartOutputName = () => startOutputName(randomBytes3(6).toString("hex"));
 async function keptOnClaim(root, sayFault) {
   try {
     const names = await readdir4(root);
-    const { keep: keep2, remove } = onClaim({ own: await ownAmong(root, names), names });
-    if (keep2 !== void 0) await renameIfPresent(path14.join(root, keep2), path14.join(root, FORWARDER_LOG));
+    const { keep: keep3, remove } = onClaim({ own: await ownAmong(root, names), names });
+    if (keep3 !== void 0) await renameIfPresent(path14.join(root, keep3), path14.join(root, FORWARDER_LOG));
     for (const name of remove) await removeIfPresent(path14.join(root, name));
   } catch (error) {
     sayFault("the output files of the forwarders started on the board", error);
@@ -9282,12 +9299,12 @@ function isRunOf(record, session, holder) {
   return isSameProcess(record.holders[session.toString()], holder);
 }
 function runAsHeldBy(record, session, process2) {
-  return mayBeSameProcess(record.holders[session.toString()], process2) ? runOf(record, session) : {};
+  return mayBeSameProcess(record.holders[session.toString()], process2) ? runOf2(record, session) : {};
 }
 var withHandOverReleased = change((record, { session, ids, holder }) => {
   const run2 = runAsHeldBy(record, session, holder);
   const released = Object.fromEntries(ids.filter((id) => run2[id] !== void 0).map((id) => [id, { state: "released", since: run2[id].since }]));
-  return frozenRecord(record.last, { ...record.runs, [session.toString()]: { ...runOf(record, session), ...released } }, record.holders, record.prompted);
+  return frozenRecord(record.last, { ...record.runs, [session.toString()]: { ...runOf2(record, session), ...released } }, record.holders, record.prompted);
 });
 var WAKE_RECORD_CHANGES = Object.freeze({ withWake, withRunStarted, withHandOverReleased });
 function serialiseWakeRecord(record) {
@@ -9323,7 +9340,7 @@ function messageId(id) {
 function checkedHandOver({ session, ids, ...rest }) {
   return { ...rest, session: requireSessionId(session), ...ids === void 0 ? {} : { ids: ids.map((id) => BoardId.parse(String(id)).toString()) } };
 }
-function runOf(record, session) {
+function runOf2(record, session) {
   return record.runs[session.toString()] ?? {};
 }
 function stillUnread(record, noLongerUnread) {
@@ -20162,8 +20179,8 @@ var StreamAPIImpl = class extends BaseApiClientImpl {
   }
   async purge(name, opts) {
     if (opts) {
-      const { keep: keep2, seq } = opts;
-      if (typeof keep2 === "number" && typeof seq === "number") {
+      const { keep: keep3, seq } = opts;
+      if (typeof keep3 === "number" && typeof seq === "number") {
         throw InvalidArgumentError.format(["keep", "seq"], "are mutually exclusive");
       }
     }
@@ -23197,7 +23214,7 @@ import { mkdtemp, rm as rm6 } from "node:fs/promises";
 import { createConnection as createConnection2, createServer as createServer2 } from "node:net";
 import { tmpdir } from "node:os";
 import path22 from "node:path";
-async function keep(credential) {
+async function keep2(credential) {
   const folder = await mkdtemp(path22.join(tmpdir(), "board-keeper-"));
   const socket = path22.join(folder, "keeper.sock");
   const server = createServer2({ allowHalfOpen: true }, (connection) => answerOn(connection, credential));
@@ -25296,7 +25313,7 @@ function jsonOf(input) {
 var ISSUED = { member: "text", credential: "text" };
 async function runKeeper(config, { input, emit: emit2, signal }) {
   const credential = await credentialFrom(issuedCredential(input), { account: config.issuer });
-  const keeper = await keep(credential);
+  const keeper = await keep2(credential);
   emit2({ keeping: credential.member.toString(), keeper: keeper.socket });
   if (signal !== void 0 && !signal.aborted) await new Promise((resolve2) => signal.addEventListener("abort", resolve2, { once: true }));
   await keeper.close();

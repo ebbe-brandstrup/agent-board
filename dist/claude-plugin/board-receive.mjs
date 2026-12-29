@@ -3520,7 +3520,7 @@ End of message <id>.
 - Output of the receiver that holds no frame, such as a short line saying it ended, holds no message and needs nothing
   from you.
 - When you are asked to start the receiver, run exactly the command line you were given in the background, do not wait
-  for it, and end your turn. Run no other command in its place.
+  for it, and then do as the request says. Run no other command in its place.
 `;
 function frameWording() {
   return FRAME_WORDING;

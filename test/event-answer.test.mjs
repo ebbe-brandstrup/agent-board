@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { CONTRIBUTION_ORDER, composeEventAnswer, serialiseAgyAnswer } from '../src/agy/event-answer.mjs';
 import { agyHook } from '../src/agy/hooks.mjs';
 import { memberIdentity } from '../src/agy/member-brief.mjs';
-import { receiverCommand, stopInstruction } from '../src/agy/receiver-command.mjs';
+import { receiverCommand, startInstruction, stopInstruction } from '../src/agy/receiver-command.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -147,7 +147,7 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
   const port = {
     recordLayer: async () => {},
     members: async () => [],
-    ownPresence: async () => ({ present: false }),
+    ownPresence: async () => ({ present: false, receiverAttached: false, receiverEnded: false }),
     startRun: async () => {},
     conversationsUnder: async () => ({ prompted: [], holding: [] }),
     markRead: async (messageId, member) => { markedRead.push([messageId.toString(), member.toString()]); return { recorded: true }; },
@@ -174,7 +174,7 @@ test('A7 agyHook answers pre-invocation, post-invocation and stop with their exp
   const brief = memberIdentity({ member: critic, boardCommand: `${pluginRoot}/board.mjs` });
 
   const pre = await agyHook('pre-invocation', { env, input: JSON.stringify({ ...baseEvent, hookEventName: 'PreInvocation', initialNumSteps: 0, invocationNum: 0 }), io });
-  assert.deepEqual([JSON.parse(pre.stdout), pre.stderr], [{ injectSteps: [{ systemMessage: { systemMessage: `${brief}\n\n${stopInstruction(command)}` } }] }, '']);
+  assert.deepEqual([JSON.parse(pre.stdout), pre.stderr], [{ injectSteps: [{ systemMessage: { systemMessage: `${brief}\n\n${startInstruction(command)}` } }] }, '']);
 
   const preLater = await agyHook('pre-invocation', { env, input: JSON.stringify({ ...baseEvent, hookEventName: 'PreInvocation', initialNumSteps: 1, invocationNum: 1 }), io });
   assert.deepEqual(preLater, { stdout: '{}', stderr: '' });

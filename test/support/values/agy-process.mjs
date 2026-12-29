@@ -1,4 +1,4 @@
-import { countsAsPrompted, reachDecision } from '../../../src/agy/reach-decision.mjs';
+import { countsAsPrompted, reachNow } from '../../../src/agy/reach-decision.mjs';
 import { BoardId } from '../../../src/ids.mjs';
 import { applyBaseline, applyLayer } from '../../../src/member-events.mjs';
 import { armedReceiverOf } from '../../../src/member-record.mjs';
@@ -38,7 +38,7 @@ export const AT_THE_DEFAULT_LEASES = Object.freeze({ agyOffersItsWord: true, pre
 
 /**
  * One agy process on a board, on a clock of its own: each conversation's receivers run the real walk (`receiverWalk`),
- * its hooks take the real decisions (`countsAsPrompted`, `reachDecision`), and the member's record, its wake record and the
+ * its hooks take the real decisions (`countsAsPrompted`, `reachNow`), and the member's record, its wake record and the
  * messages are kept by the board's own rules. What is modelled is agy: a turn asks the hooks as it begins and as it ends,
  * its agent starts a receiver where it is told to, and reads what the turn showed it a step later; a background command's
  * end begins a turn in the conversation that started it; an aborted turn runs no further hook; and a dismissed or deleted
@@ -128,7 +128,7 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
     ids += 1;
     const receiver = BoardId.parse(`01JDQ0000000000000000R${String(ids).padStart(4, '0')}`);
     const walk = receiverWalk({ member: critic, harness: HARNESS_ROWS.agy, session: conversation.session, runStart: { keptForItsHolder: true }, interval: LEASES.interval, presence: presenceLease, turnLease, harnessEnd: LEASES.harnessEnd, receiver });
-    const started = { of: conversation, walk };
+    const started = { of: conversation, walk, task: `task-${ids}` };
     receivers.add(started);
     conversation.lastStarted = started;
     run(started);
@@ -136,13 +136,12 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
 
   /** Whether a hook of the conversation tells its agent to start a receiver, by what the transcript shows by then. */
   function told(conversation, trigger, { endShown }) {
-    const last = conversation.told[trigger === 'turn-end' ? 'stop' : 'start'];
-    const state = { armed: armedReceiverOf(record)?.toString() ?? null, prompts: conversation.prompts, runKey: String(agy.pid) };
-    const receiverRuns = conversation.lastStarted !== undefined && (receivers.has(conversation.lastStarted) || !endShown);
+    const { lastStarted, prompts } = conversation;
+    const started = lastStarted && { task: lastStarted.task, runs: receivers.has(lastStarted) || !endShown };
     const here = { conversation: conversation.session.toString(), harness: agy };
-    if (reachDecision({ presence: presence(), here, trigger, now: state, last, receiverRuns }) === 'nothing') return false;
-    conversation.told[trigger === 'turn-end' ? 'stop' : 'start'] = state;
-    return true;
+    const { asks, keeps } = reachNow(conversation.kept, { trigger, presence: presence(), here, started, prompts });
+    conversation.kept = keeps;
+    return asks;
   }
 
   const layer = (conversation, kind) => { record = applyLayer(record, { kind, session: conversation.session, at: now, turnLease, harness: agy }); };
@@ -156,14 +155,14 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
     conversation.turn = turn;
     const step = (ms, next) => later(ms, () => { if (conversation.turn === turn) next(); });
     if (by === 'prompt') Object.assign(conversation, { prompts: conversation.prompts + 1, promptedAt: now });
-    const triggers = conversation.told.start === undefined && conversation.firesStart ? ['session-start', 'first-model-call'] : ['first-model-call'];
+    layer(conversation, 'turn-started');
+    const triggers = conversation.kept?.told === undefined && conversation.firesStart ? ['session-start', 'first-model-call'] : ['first-model-call'];
     const tells = triggers.map((trigger) => {
       const claims = conversation.claims && countsAsPrompted({ trigger, begunByAPrompt: by === 'prompt' });
       if (claims) conversation.recordedAt = now;
       if (claims) wakes = withRunStarted(wakes, { session: conversation.session, holder: agy, keptForItsHolder: true, prompted: true }, read());
       return told(conversation, trigger, { endShown: by === 'prompt' });
     });
-    layer(conversation, 'turn-started');
     const ends = () => {
       layer(conversation, 'turn-ended');
       if (told(conversation, 'turn-end', { endShown: true })) {
@@ -195,7 +194,7 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
     turns,
     /** Types the first prompt of a new conversation; `firesStart` is false for `/btw` and `/fork`, of which agy runs no `SessionStart`, `claims` where the board does not take that it was prompted, and `listed` for `/btw`, which agy's list does not hold. */
     opens: (name, { firesStart = true, claims = true, listed = true } = {}) => {
-      const conversation = { name, session: SessionId.parse(`conversation-${name}`), firesStart, claims, listed, prompts: 0, told: {}, waiting: [], neverReads: new Set(), gone: false };
+      const conversation = { name, session: SessionId.parse(`conversation-${name}`), firesStart, claims, listed, prompts: 0, waiting: [], neverReads: new Set(), gone: false };
       conversations.push(conversation);
       begins(conversation, 'prompt');
     },
@@ -216,7 +215,7 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
       agy = { ...agy, pid: agy.pid + 1 };
       receivers.clear();
       conversations.forEach(stops);
-      for (const each of conversations) Object.assign(each, { gone: each.name !== name, told: {}, lastStarted: undefined, firesStart: false });
+      for (const each of conversations) Object.assign(each, { gone: each.name !== name, lastStarted: undefined, firesStart: false });
       begins(named(name), 'prompt');
     },
     posts: () => {

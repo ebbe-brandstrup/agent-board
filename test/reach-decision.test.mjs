@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { countsAsPrompted, reachDecision } from '../src/agy/reach-decision.mjs';
+import { countsAsPrompted, lastReceiver, reachDecision, reachNow, seenNow } from '../src/agy/reach-decision.mjs';
 
 const THIS_PROCESS = Object.freeze({ host: 'the-host', pid: 4242, startedAt: '1797064718.853488' });
 const ANOTHER_PROCESS = Object.freeze({ ...THIS_PROCESS, pid: 4343 });
@@ -11,59 +11,201 @@ const absentFor = (session) => ({ ...presentFor(session), present: false, receiv
 const ABSENT = { present: false, receiverAttached: false };
 const at = (armed, prompts, runKey) => (runKey === undefined ? { armed, prompts } : { armed, prompts, runKey });
 
-test('A8 reachDecision on session-start returns start when absent or when presence belongs to another conversation of the same process (e.g. /new), and nothing when already present for this conversation or another process', () => {
-  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'session-start', now: at(null, 0, 'run-1'), last: undefined }), 'start', 'absent on new conversation');
-  assert.equal(reachDecision({ presence: presentFor('conversation-a'), here, trigger: 'session-start', now: at('r1', 0, 'run-1'), last: undefined }), 'start', 'new conversation in same process (/new)');
-  assert.equal(reachDecision({ presence: presentFor('conversation-b'), here, trigger: 'session-start', now: at('r2', 0, 'run-1'), last: undefined }), 'nothing', 'already present for this conversation');
-  assert.equal(reachDecision({ presence: presentFor('conversation-a', ANOTHER_PROCESS), here, trigger: 'session-start', now: at('r1', 0, 'run-1'), last: undefined }), 'nothing', 'present for another process');
-  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'session-start', now: at(null, 0, 'run-1'), last: at(null, 0, 'run-1') }), 'nothing', 'already told for this exact run');
+/** Every moment one of agy's hooks may ask at, in the order of the columns of `ASKED`. */
+const TRIGGERS = ['session-start', 'first-model-call', 'later-model-call', 'turn-end', 'failed-turn-end'];
+/** What the hooks have seen where the record's receiver is the one the agent started last. */
+const OF_THE_ONE_STARTED_LAST = { run: 'run-1', inherited: null, task: 't2', armed: 'r2', before: 'r1' };
+const NOTHING_STARTED = { seen: { run: 'run-1', inherited: null, task: null, armed: null, before: null }, runs: false };
+
+const ASKED = {
+  runs: ['nothing', 'nothing', 'nothing', 'nothing', 'nothing'],
+  'ended-untold': ['start', 'start', 'start', 'nothing', 'start'],
+  none: ['start', 'start', 'start', 'start', 'start'],
+};
+const own = { present: true, receiverAttached: false, session: 'conversation-b', harness: THIS_PROCESS };
+const LAST_RECEIVER = {
+  runs: { presence: { ...own, receiverEnded: false }, runs: true },
+  'ended-untold': { presence: { ...own, receiverEnded: true }, runs: true },
+  none: { presence: { ...own, receiverEnded: true }, runs: false },
+};
+
+/** What each trigger is answered for a conversation prompted, and with a receiver attached, since it was last asked. */
+const answersOf = (facts) => TRIGGERS.map((trigger) => reachDecision({ here, trigger, now: at('r2', 2, 'run-1'), last: at('r1', 1, 'run-1'), seen: OF_THE_ONE_STARTED_LAST, ...facts }));
+
+test('A1 agy is asked for a receiver by what its last one does and the moment its hook runs at', () => {
+  for (const [does, facts] of Object.entries(LAST_RECEIVER)) assert.deepEqual(answersOf(facts), ASKED[does], does);
 });
 
-test('A8 reachDecision on first-model-call returns start on resume when absent and nothing when a receiver is already present for this conversation', () => {
-  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'first-model-call', now: at(null, 1, 'run-2'), last: undefined }), 'start', 'resumed conversation with no receiver');
-  assert.equal(reachDecision({ presence: presentFor('conversation-a'), here, trigger: 'first-model-call', now: at('r1', 1, 'run-2'), last: undefined }), 'start', 'same process, receiver serves old conversation');
-  assert.equal(reachDecision({ presence: presentFor('conversation-b'), here, trigger: 'first-model-call', now: at('r2', 1, 'run-2'), last: undefined }), 'nothing', 'typed turn with receiver present never tells');
-  assert.equal(reachDecision({ presence: presentFor('conversation-a', ANOTHER_PROCESS), here, trigger: 'first-model-call', now: at('r1', 1, 'run-2'), last: undefined }), 'nothing', 'present for another process');
+test('A2 a receiver whose lease lapsed with no end recorded counts as running, its member present or not', () => {
+  for (const present of [true, false]) assert.deepEqual(answersOf({ presence: { ...own, present, receiverEnded: false }, runs: true }), ASKED.runs, `present: ${present}`);
 });
 
-test('A8 reachDecision on turn-end tells the agent where the turn left its conversation without a receiver, and once for the same run, armed receiver and prompt count', () => {
-  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at(null, 1, 'run-1'), last: undefined }), 'start');
-  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at(null, 1, 'run-1'), last: at(null, 1, 'run-1') }), 'nothing');
-  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at('r1', 1, 'run-1'), last: at('r1', 1, 'run-1') }), 'nothing');
-  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at('r1', 1, 'run-1'), last: at(null, 1, 'run-1') }), 'start', 'the receiver it was told to start has armed and ended');
-  assert.equal(reachDecision({ presence: presentFor('conversation-b'), here, trigger: 'turn-end', now: at('r2', 1, 'run-1'), last: undefined }), 'nothing');
+test('A3 a receiver that ended before it attached counts as running until agy says it ended, and is then asked for', () => {
+  const opened = seenNow(undefined, { run: 'run-1', task: null, armed: null });
+  const seen = seenNow(opened, { run: 'run-1', task: 't1', armed: null });
+  const presence = { ...own, present: false, receiverEnded: false };
+  assert.deepEqual(answersOf({ presence, seen, runs: true }), ASKED.runs, 'agy has not told of the end');
+  assert.deepEqual(answersOf({ presence, seen, runs: false }), ASKED.none, 'agy has told of the end');
 });
 
-test('A8 reachDecision returns start again when runKey changes, a new receiver was armed, or prompts increased', () => {
-  for (const trigger of ['session-start', 'first-model-call', 'turn-end']) {
-    assert.equal(reachDecision({ presence: ABSENT, here, trigger, now: at('r1', 1, 'run-2'), last: at('r1', 1, 'run-1') }), 'start', `${trigger}: new runKey`);
-    assert.equal(reachDecision({ presence: ABSENT, here, trigger, now: at('r2', 1, 'run-1'), last: at('r1', 1, 'run-1') }), 'start', `${trigger}: new armed receiver`);
-    assert.equal(reachDecision({ presence: ABSENT, here, trigger, now: at('r1', 2, 'run-1'), last: at('r1', 1, 'run-1') }), 'start', `${trigger}: higher prompt count`);
-    assert.equal(reachDecision({ presence: ABSENT, here, trigger, now: at('r1', 1, 'run-1'), last: at('r1', 2, 'run-1') }), 'nothing', `${trigger}: prompts not higher`);
+test('A8 A9 whose end the record holds is told by which receiver was attached while an earlier one was the last started', () => {
+  const ended = (armed, seen) => lastReceiver({ presence: { ...own, receiverEnded: true, receiver: armed }, here, seen, runs: true });
+  const run = 'run-1';
+  const opened = seenNow(undefined, { run, task: null, armed: null });
+  const first = seenNow(opened, { run, task: 't1', armed: 'r1' });
+  const again = seenNow(first, { run, task: 't1', armed: 'r1' });
+  const next = seenNow(again, { run, task: 't2', armed: 'r1' });
+  const attached = seenNow(next, { run, task: 't2', armed: 'r2' });
+  assert.deepEqual([ended('r1', first), ended('r1', again), ended('r1', next), ended('r2', attached)], ['ended-untold', 'ended-untold', 'runs', 'ended-untold']);
+  const takenUp = seenNow(attached, { run: 'run-2', task: 't2', armed: 'r2' });
+  assert.deepEqual([ended('r2', takenUp), ended('r2', seenNow(takenUp, { run: 'run-2', task: 't2', armed: 'r2' }))], ['none', 'none']);
+});
+
+test("A8 a call asked while its receiver's end was still untold, which then fails before agy shows that end, is sent back once", () => {
+  const facts = { run: 'run-1', task: 't1', armed: 'r1' };
+  const presence = { ...own, receiverEnded: true };
+  const atTheCall = seenNow(seenNow(undefined, { run: 'run-1', task: null, armed: null }), facts);
+  const now = at('r1', 1, 'run-1');
+  assert.equal(reachDecision({ presence, here, trigger: 'later-model-call', now, last: at(null, 1, 'run-1'), seen: atTheCall, runs: true }), 'start');
+  const failed = { presence, here, trigger: 'failed-turn-end', now, seen: seenNow(atTheCall, facts), runs: true };
+  assert.deepEqual([undefined, now].map((last) => reachDecision({ ...failed, last })), ['start', 'nothing']);
+});
+
+test('A9 a receiver started and not yet attached is not asked for again at any moment, though the record holds the end of the one before it', () => {
+  const run = 'run-1';
+  const before = seenNow(seenNow(undefined, { run, task: null, armed: null }), { run, task: 't1', armed: 'r1' });
+  const started = seenNow(before, { run, task: 't2', armed: 'r1' });
+  for (const seen of [started, seenNow(started, { run, task: 't2', armed: 'r1' })]) assert.deepEqual(answersOf({ presence: { ...own, receiverEnded: true }, seen, runs: true }), ASKED.runs);
+});
+
+test('A11 a receiver an earlier agy process started counts as none though nothing tells its end: asked for at the first call, at the end of the turn, failed or not, and after the next prompt', () => {
+  const leftBy = (presence) => {
+    const facts = { task: 't1', armed: 'r1' };
+    const kept = seenNow(seenNow(undefined, { run: 'run-1', task: null, armed: null }), { run: 'run-1', ...facts });
+    const takenUp = seenNow(kept, { run: 'run-2', ...facts });
+    const later = seenNow(takenUp, { run: 'run-2', ...facts });
+    const asked = (trigger, seen, prompts, last) => reachDecision({ presence, here, trigger, now: at('r1', prompts, 'run-2'), last, seen, runs: true });
+    const askedAtTheCall = at('r1', 2, 'run-2');
+    return [
+      asked('first-model-call', takenUp, 2, at('r1', 1, 'run-1')),
+      asked('turn-end', later, 2, at('r1', 1, 'run-1')),
+      asked('failed-turn-end', later, 2, at('r1', 1, 'run-1')),
+      asked('later-model-call', later, 2, askedAtTheCall),
+      asked('first-model-call', later, 3, askedAtTheCall),
+    ];
+  };
+  for (const receiverEnded of [true, false]) assert.deepEqual(leftBy({ ...own, receiverEnded }), ['start', 'start', 'start', 'nothing', 'start'], `its end recorded: ${receiverEnded}`);
+});
+
+test('A13 a look that cannot read its agy process leaves a running receiver running, in that look and in the next, whichever look failed first', () => {
+  const run = 'run-1';
+  const facts = { task: 't1', armed: 'r1' };
+  const doesAfter = (...runs) => {
+    let seen;
+    return runs.map((each, index) => {
+      seen = seenNow(seen, { run: each, ...(index === 0 ? { task: null, armed: null } : facts) });
+      return lastReceiver({ presence: { ...own, receiverEnded: false }, here, seen, runs: index > 0 });
+    });
+  };
+  assert.deepEqual(doesAfter(run, run, null, run), ['none', 'runs', 'runs', 'runs']);
+  assert.deepEqual(doesAfter(null, run, run), ['none', 'runs', 'runs']);
+  assert.deepEqual(doesAfter(run, null, run), ['none', 'runs', 'runs']);
+});
+
+/** What the hooks of one conversation tell its agent in turn, each a later model call unless it says otherwise, and given what the one before it kept, as its file holds it. */
+function toldInTurn(...hooks) {
+  let kept;
+  return hooks.map((facts) => {
+    const { briefs, asks, keeps } = reachNow(kept, { trigger: 'later-model-call', here, started: undefined, prompts: 1, ...facts });
+    kept = JSON.parse(JSON.stringify(keeps));
+    return [...(briefs ? ['brief'] : []), ...(asks ? ['request'] : [])];
+  });
+}
+const UNREAD = { here: { conversation: here.conversation } };
+const NONE_STARTED = { presence: { ...own, receiverEnded: false } };
+const FIRST_ATTACHED = { presence: { ...own, receiverAttached: true, receiverEnded: false, receiver: 'r1' }, started: { task: 't1', runs: true } };
+const FIRST_ENDED = { presence: { ...own, receiverEnded: true, receiver: 'r1' }, started: { task: 't1', runs: true } };
+const SECOND_STARTED = { ...FIRST_ENDED, started: { task: 't2', runs: true } };
+const TOLD_OF_THE_END = { ...FIRST_ENDED, started: { task: 't1', runs: false } };
+
+test('A13 a look that cannot read its agy process repeats neither the brief nor a request, and neither does the next that can', () => {
+  assert.deepEqual(toldInTurn(FIRST_ATTACHED, FIRST_ENDED, { ...FIRST_ENDED, ...UNREAD }, FIRST_ENDED), [['brief'], ['request'], [], []]);
+  assert.deepEqual(toldInTurn(FIRST_ATTACHED, { ...FIRST_ATTACHED, ...UNREAD }, FIRST_ATTACHED), [['brief'], [], []]);
+});
+
+test('A13 a conversation whose agy process no look could read is told its member and asked for its receiver, once', () => {
+  assert.deepEqual(toldInTurn({ ...NONE_STARTED, ...UNREAD }, { ...NONE_STARTED, ...UNREAD }), [['brief', 'request'], []]);
+});
+
+test('A9 a hook that asks for nothing keeps what it saw, so a receiver started since and about to attach is not asked for', () => {
+  assert.deepEqual(toldInTurn(NONE_STARTED, FIRST_ATTACHED, SECOND_STARTED), [['brief', 'request'], [], []]);
+  assert.deepEqual(toldInTurn(NONE_STARTED, { ...FIRST_ATTACHED, trigger: 'turn-end' }, SECOND_STARTED), [['brief', 'request'], [], []]);
+});
+
+test("A12 a model call repeats no request, whichever hook made it, and a turn's end asks once more for one a call left undone", () => {
+  for (const trigger of ['turn-end', 'failed-turn-end']) {
+    const end = { ...TOLD_OF_THE_END, trigger };
+    assert.deepEqual(toldInTurn(FIRST_ATTACHED, end, TOLD_OF_THE_END), [['brief'], ['request'], []], `a call after ${trigger}`);
+    assert.deepEqual(toldInTurn(FIRST_ATTACHED, FIRST_ENDED, end, end, TOLD_OF_THE_END), [['brief'], ['request'], ['request'], [], []], `${trigger} after a call`);
   }
 });
 
-test("A25 a conversation whose receiver runs is told to start none at any trigger while another of its process holds the member's record, present or not, and is told where its receiver has ended or its member is absent for it", () => {
-  for (const trigger of ['session-start', 'first-model-call', 'turn-end']) {
+test("a turn's end gives no brief, and leaves it to the next model call", () => {
+  assert.deepEqual(toldInTurn({ ...FIRST_ATTACHED, trigger: 'turn-end' }, FIRST_ATTACHED), [[], ['brief']]);
+});
+
+test('A8 reachDecision on session-start returns start when absent or when presence belongs to another conversation of the same process (e.g. /new), and nothing when already present for this conversation or another process', () => {
+  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'session-start', now: at(null, 0, 'run-1'), last: undefined, ...NOTHING_STARTED }), 'start', 'absent on new conversation');
+  assert.equal(reachDecision({ presence: presentFor('conversation-a'), here, trigger: 'session-start', now: at('r1', 0, 'run-1'), last: undefined, ...NOTHING_STARTED }), 'start', 'new conversation in same process (/new)');
+  assert.equal(reachDecision({ presence: presentFor('conversation-b'), here, trigger: 'session-start', now: at('r2', 0, 'run-1'), last: undefined, ...NOTHING_STARTED }), 'nothing', 'already present for this conversation');
+  assert.equal(reachDecision({ presence: presentFor('conversation-a', ANOTHER_PROCESS), here, trigger: 'session-start', now: at('r1', 0, 'run-1'), last: undefined, ...NOTHING_STARTED }), 'nothing', 'present for another process');
+  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'session-start', now: at(null, 0, 'run-1'), last: at(null, 0, 'run-1'), ...NOTHING_STARTED }), 'nothing', 'already told for this exact run');
+});
+
+test('A8 reachDecision on first-model-call returns start on resume when absent and nothing when a receiver is already present for this conversation', () => {
+  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'first-model-call', now: at(null, 1, 'run-2'), last: undefined, ...NOTHING_STARTED }), 'start', 'resumed conversation with no receiver');
+  assert.equal(reachDecision({ presence: presentFor('conversation-a'), here, trigger: 'first-model-call', now: at('r1', 1, 'run-2'), last: undefined, ...NOTHING_STARTED }), 'start', 'same process, receiver serves old conversation');
+  assert.equal(reachDecision({ presence: presentFor('conversation-b'), here, trigger: 'first-model-call', now: at('r2', 1, 'run-2'), last: undefined, ...NOTHING_STARTED }), 'nothing', 'typed turn with receiver present never tells');
+  assert.equal(reachDecision({ presence: presentFor('conversation-a', ANOTHER_PROCESS), here, trigger: 'first-model-call', now: at('r1', 1, 'run-2'), last: undefined, ...NOTHING_STARTED }), 'nothing', 'present for another process');
+});
+
+test('A8 reachDecision on turn-end tells the agent where the turn left its conversation without a receiver, and once for the same run, armed receiver and prompt count', () => {
+  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at(null, 1, 'run-1'), last: undefined, ...NOTHING_STARTED }), 'start');
+  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at(null, 1, 'run-1'), last: at(null, 1, 'run-1'), ...NOTHING_STARTED }), 'nothing');
+  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at('r1', 1, 'run-1'), last: at('r1', 1, 'run-1'), ...NOTHING_STARTED }), 'nothing');
+  assert.equal(reachDecision({ presence: ABSENT, here, trigger: 'turn-end', now: at('r1', 1, 'run-1'), last: at(null, 1, 'run-1'), ...NOTHING_STARTED }), 'start', 'the receiver it was told to start has armed and ended');
+  assert.equal(reachDecision({ presence: presentFor('conversation-b'), here, trigger: 'turn-end', now: at('r2', 1, 'run-1'), last: undefined, ...NOTHING_STARTED }), 'nothing');
+});
+
+test('A5 A8 reachDecision returns start again when runKey changes, a new receiver was armed, or prompts increased, and not otherwise', () => {
+  for (const trigger of TRIGGERS) {
+    assert.equal(reachDecision({ presence: ABSENT, here, trigger, now: at('r1', 1, 'run-2'), last: at('r1', 1, 'run-1'), ...NOTHING_STARTED }), 'start', `${trigger}: new runKey`);
+    assert.equal(reachDecision({ presence: ABSENT, here, trigger, now: at('r2', 1, 'run-1'), last: at('r1', 1, 'run-1'), ...NOTHING_STARTED }), 'start', `${trigger}: new armed receiver`);
+    assert.equal(reachDecision({ presence: ABSENT, here, trigger, now: at('r1', 2, 'run-1'), last: at('r1', 1, 'run-1'), ...NOTHING_STARTED }), 'start', `${trigger}: higher prompt count`);
+    assert.equal(reachDecision({ presence: ABSENT, here, trigger, now: at('r1', 1, 'run-1'), last: at('r1', 2, 'run-1'), ...NOTHING_STARTED }), 'nothing', `${trigger}: prompts not higher`);
+  }
+});
+
+test("A4 A25 a conversation whose receiver runs is told to start none at any trigger, whichever conversation the member's record is about, present or not, and is told where agy says its receiver ended", () => {
+  for (const trigger of TRIGGERS) {
     for (const last of [undefined, at('r1', 1, 'run-1')]) {
-      const told = (presence, receiverRuns) => reachDecision({ presence, here, trigger, now: at('r2', 2, 'run-1'), last, receiverRuns });
-      for (const presence of [presentFor('conversation-a'), absentFor('conversation-a')]) {
+      const told = (presence, runs) => reachDecision({ presence, here, trigger, now: at('r2', 2, 'run-1'), last, seen: OF_THE_ONE_STARTED_LAST, runs });
+      for (const presence of [presentFor('conversation-a'), { ...presentFor('conversation-a'), receiverAttached: false, receiverEnded: true }, absentFor('conversation-a'), absentFor('conversation-b'), ABSENT]) {
         assert.deepEqual([told(presence, true), told(presence, false)], ['nothing', 'start'], `${trigger}, ${JSON.stringify({ presence, last })}`);
       }
-      assert.deepEqual([told(absentFor('conversation-b'), true), told(ABSENT, true)], ['start', 'start'], `${trigger}, ${JSON.stringify(last)}`);
     }
   }
 });
 
 test('A25 a conversation becomes the newest of its process as it starts and as its user types into it, and not by a turn that a background command\'s end began or by the end of any turn', () => {
   const becoming = (trigger) => [true, false].map((begunByAPrompt) => countsAsPrompted({ trigger, begunByAPrompt }));
-  assert.deepEqual([becoming('session-start'), becoming('first-model-call'), becoming('turn-end')], [[true, true], [true, false], [false, false]]);
+  assert.deepEqual(TRIGGERS.map(becoming), [[true, true], [true, false], [false, false], [false, false], [false, false]]);
 });
 
 test('A8 reachDecision refuses an unknown trigger as a bad invocation', () => {
   for (const trigger of ['unknown', 'stop', '', undefined, 'toString']) {
     assert.throws(
-      () => reachDecision({ presence: ABSENT, here, trigger, now: at(null, 0), last: undefined }),
+      () => reachDecision({ presence: ABSENT, here, trigger, now: at(null, 0), last: undefined, ...NOTHING_STARTED }),
       (error) => error instanceof BoardRefusal && error.code === 'bad-invocation',
       String(trigger),
     );

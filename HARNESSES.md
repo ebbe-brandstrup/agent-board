@@ -209,9 +209,9 @@ row's map gives it, and `check:docs` fails where the two disagree.
 | Event | Meaning |
 | --- | --- |
 | `SessionStart` | tells the agent its member and asks it to start the receiver; records the conversation as the process's newest, which serves the member first |
-| `PreInvocation` | turn-started; tells the agent of its prompt; on the first model call (`invocationNum: 0`), tells the agent its member and asks it to start the receiver if not yet told for this run, and records the conversation as the process's newest where a prompt began the turn |
+| `PreInvocation` | turn-started; tells the agent of its prompt, and its member where not yet told for this run; before any model call, asks it to start the receiver where none is attached for this conversation and none it started still runs, and then go on; on the first model call (`invocationNum: 0`), records the conversation as the process's newest where a prompt began the turn |
 | `PostInvocation` | in-turn; writes the read for what the model call was newly shown |
-| `Stop` | turn-ended; has the turn posted, and asks the agent to start the receiver where none is attached for this conversation |
+| `Stop` | turn-ended; has the turn posted, and sends the agent back to start the receiver where none is attached for this conversation, and either agy has already told the agent that its last receiver ended or the agent started none in this agy process; after a turn that failed, also where that receiver has ended and agy has yet to tell the agent, and never where it may still run |
 
 - **Hand-over:** the receiver runs as a background command and exits 0 having printed the message alone on standard
   output; agy shows the model what its background command printed, on standard output and standard error alike, so a
@@ -220,6 +220,13 @@ row's map gives it, and `check:docs` fails where the two disagree.
   then as the call's result, and all of it in the notice of its end. Seen on agy 1.6.4 with a command that prints once,
   and with a receiver that printed 1 ms before it ended. So the agent is told to give the least wait, and the receiver
   hands nothing over in its first second.
+- **When a receiver's end reaches the agent:** agy adds the notice of a background command's end to the conversation only after it
+  asked its hooks about the model call that shows it, so the hook reads from the member's record that the receiver ended. A
+  message that arrives while a turn runs joins that turn as another model call, and one that arrives as it ends begins a
+  turn. After a turn that failed, agy holds the notice until its user types.
+- **Sending the agent back:** a `Stop` hook answering `{"decision":"continue"}` has agy ask its model again in the same turn. agy
+  allows ten of these in one turn, and then ends the turn whatever the hook answers. A request made before a model call
+  counts towards none, so the door asks there, and at a turn's end only where nothing else will.
 - **Session and run:** the conversation id, read from `ANTIGRAVITY_SOURCE_METADATA`'s `conversationId` in the
   command's environment, so the receiver command takes no `--session` and is identical across conversations. A run is
   the agy process holding the conversation:
@@ -302,7 +309,8 @@ row's map gives it, and `check:docs` fails where the two disagree.
   undeliverable fact one undeliverable lease after the turn lease. Where the agy process holds another conversation whose
   receiver runs, that one serves instead once the stopped one has left.
 - **A model error:** a turn whose model call fails runs `Stop` and no `PostInvocation`, so the member listens and the
-  call reads nothing; a wake it carried is read by the next call that is answered.
+  call reads nothing; a wake it carried is read by the next call that is answered. `Stop` then names the failure in `error`,
+  which is empty at any other end, and the door sends the agent back where its receiver has ended.
 - **Sandbox:** agy serves a language server on a loopback port, and runs each command in a terminal it opens.
 - **Measured on:** agy 1.6.3 (with launch, resume, environment propagation, `/new`, permission rules and `/swarm`
   measured on agy 1.6.1, and `injectSteps` `systemMessage` hook output and A22–A25 verified on agy 1.6.4).

@@ -170,3 +170,24 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   Lost: asking at every failed end, which would send a failing model back ten times, and accepting it.
 - Every hole so far sat in what a remembered request stood for. So the hooks are to keep the requests by the trigger that made each, and a table to say which of them hold a trigger back,
   in place of one more memory beside the two.
+
+## 2026-12-29: Task 2 lands, agy's agent is asked at any model call
+
+- An agy process that cannot be read is given as `null`, where the plan says undefined: what the hooks keep is JSON, which drops undefined, and the brief would then repeat at every hook.
+  Where the first look in a process fails, one repeat can still follow, as before.
+- What the hooks keep in the older form is no longer read. The board has no upgrade path, and it costs one more request at the most.
+- Seen red before the code: A1 (no such trigger), A6 (`{}` for the request), A7 (sent back), A10 (the other order), and the repeat after a failed look.
+- Broken by hand, and what failed:
+
+  | Break | What failed |
+  | --- | --- |
+  | `failed-turn-end` out of the `ended-untold` row | A1's row; A7, `{}` for the send-back; A8 |
+  | a detached receiver read as ended | A2, `start` for `nothing` |
+  | `before` left out | A3, A8 and A9, `start` for `nothing` |
+  | the `runs` row asking everywhere | A4; the hook's A25 |
+  | a later call that ignores the cause, or a prompt count compared for difference | A5, "prompts not higher" |
+  | a later call counted as prompted | A6, a run recorded as started |
+  | `inherited` left out | A11, `nothing` for `start` |
+  | a turn's end that writes `stopTold` alone, or is weighed against `told` | A12, a second request, and `{}` for the send-back |
+  | an unreadable process taken for another run | A13, `none` for `runs` |
+  | what was seen kept only where something is told | A9 in the core and at both hooks, a request for nothing |

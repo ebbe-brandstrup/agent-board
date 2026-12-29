@@ -195,7 +195,7 @@ const ASKED_AT = Object.freeze({
 | A9 | a receiver the agent has started and that has not attached yet is not asked for again, though the record holds the end of the one before it | `reach-decision`, over `seenNow` | red first, as A8 |
 | A10 | the hook records the turn's start and then reads the member's record, and still asks where no receiver is attached | `agy-hooks` | red first: the order is the other |
 
-- [ ] **Step 1: write the failing cases.** A1 is one table written by hand, not computed from `ASKED_AT`:
+- [x] **Step 1: write the failing cases.** A1 is one table written by hand, not computed from `ASKED_AT`:
 
 ```js
 const TRIGGERS = ['session-start', 'first-model-call', 'later-model-call', 'turn-end', 'failed-turn-end'];
@@ -236,17 +236,17 @@ test('whose end the record holds is told by which receiver was attached while an
   The existing A25 case of `reach-decision` keeps the presences of another conversation, and moves its own absent conversation with a running receiver to
   `'nothing'`. The hook cases build a transcript with `receiverStarted()`, and give `Stop` an `error` field for a failed turn. The A11 case that a later call reads nothing, and the
   case that presence is read before the turn is recorded, state rules that no longer hold: A6 and A10 take their places.
-- [ ] **Step 2: see them fail.** `node --test test/reach-decision.test.mjs test/agy-hooks.test.mjs test/agy-receiver-command.test.mjs`
-- [ ] **Step 3: implement `reach-decision.mjs`,** then the two instructions, then the brief's last bullet: run the command in the background, do not wait
+- [x] **Step 2: see them fail.** `node --test test/reach-decision.test.mjs test/agy-hooks.test.mjs test/agy-receiver-command.test.mjs`
+- [x] **Step 3: implement `reach-decision.mjs`,** then the two instructions, then the brief's last bullet: run the command in the background, do not wait
   for it, then do as the request says.
-- [ ] **Step 4: implement the hooks.** `preInvocationReach` gives `first-model-call` for `invocationNum` 0 and `later-model-call` above it.
+- [x] **Step 4: implement the hooks.** `preInvocationReach` gives `first-model-call` for `invocationNum` 0 and `later-model-call` above it.
   `sendBackToStartReceiver` gives `failed-turn-end` where the event carries a non-empty `error`. `recordsTurnAfterAnswer` and its comment go. The hooks hold no other condition.
-- [ ] **Step 5: see them pass,** with `test/agy-conversations.test.mjs`, whose every case must still hold.
-- [ ] **Step 6: update what says when the agent is asked:** the help of `board-agy-hook`, `docs/harnesses.md` and `HARNESSES.md`. Each says that any model call can ask, that a turn's end asks only
+- [x] **Step 5: see them pass,** with `test/agy-conversations.test.mjs`, whose every case must still hold.
+- [x] **Step 6: update what says when the agent is asked:** the help of `board-agy-hook`, `docs/harnesses.md` and `HARNESSES.md`. Each says that any model call can ask, that a turn's end asks only
   where agy has nothing more to tell, or the turn failed, and that the need is judged by the receiver attached for the conversation. Then search the repository for `send-back`, `sent back`, `sends the agent back` and `start its receiver`, and
   set right each text the change makes false. In `HARNESSES.md`, state what agy does: ten send-backs in one turn, and the turn then ends; a message that arrives in a turn joins it as a model call; the
   end notice is added after the hooks are asked; after a failed turn it is held until its user types.
-- [ ] **Step 7: `node --test test/board-agy-hook-command.integration.mjs`, build, quick gate, `node --run check:docs`, commit, break pass.**
+- [x] **Step 7: `node --test test/board-agy-hook-command.integration.mjs`, build, quick gate, `node --run check:docs`, commit, break pass.**
 
 ### Task 3: Messages without a pause, simulated and on the real agy
 
