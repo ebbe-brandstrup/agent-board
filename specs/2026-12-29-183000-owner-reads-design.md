@@ -132,9 +132,12 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
   - For reusable entries where `M !== reader`, adjusts the label to `state: 'open', unread: false` (and the parsed
     thread to `unread: 0, finished: false`).
   - For needs-compute threads, `publishedMessage` (`src/local/view-answers.mjs`) exposes each fact's `place` (`seq`)
-    alongside its post's `place` so the local adapter loads `views.postsEverIn(id)`, sorts all posts and facts by
-    `place` in board record order, and runs `threadFor(reader, { id, records, maySee })` so no ungranted post is ever
-    seen and `isFinishedFor` sees exact record order.
+    alongside its post's `place`. The local adapter loads `views.postsEverIn(id)`, reads `msg.post()` and post-level
+    facts (`filed`, unread-ending facts) only where `mayShow(grants, reader, msg.address)` (omitting individual
+    `unreadableMessage` records just as `entriesOf` does rather than failing the listing), still reads thread-level
+    facts (`placed`, `finished`, `reopened`) from `views.message(id)`'s log even when the head post is ungranted, sorts
+    all posts and facts by `place` in board record order, and runs `threadFor(reader, { id, records, maySee })` so no
+    ungranted post is ever seen and `subjectOf`/`isFinishedFor` match NATS.
   - When `of` is given, narrows candidates to threads present in `views.threadEntries(of)` and verifies `of` is in the
     visible `participants` (or `of.equals(reader)` for a thread `reader` is in) for **every** candidate thread
     (reusable and computed alike) before including it in the page or in `total`.
@@ -150,7 +153,11 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
   thread-index filters.
 - `threadsPublished(client, { grants, sayFault, progressed })`:
   - Computes `entriesOf(thread, records, grants, { existingReaders })` where `existingReaders` comes from `held` entries
-    on `SUBJECTS.entriesOfThread(thread)` so revoked readers receive an `emptied` entry.
+    on `SUBJECTS.entriesOfThread(thread)` ONLY when `areReadWhole(grants)` is true (when `!areReadWhole(grants)`,
+    non-participant `existingReaders` are omitted so a transient grants fault during normal fact publishing never strips
+    observer entries).
+  - Guards `threadPublished`'s staleness retry with `recordedAt > 0 && isWhole && records.every(({ place }) => place < recordedAt)`
+    so reconciliation calls with `recordedAt = 0` on empty `records` do not retry 8 times and fail.
   - Breaks out of the facts loop (`if (facts.length === 0) break;`) so grants reconciliation still runs on passes with no
     new facts.
   - Grants reconciliation: when `areReadWhole(grants)`, compares the current `read`/`inbox` map against
@@ -176,11 +183,12 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
     or all permitted filters on fallback).
 - `nats/threads.mjs`:
   - `threads(client, given, lookUps)`: validates `publishedListFor(client)` (refusing `not-granted` tombstones) before
-    comparing `ifChanged`. Lists `thread.<reader>.<label>` as today. When `of` is given, reads entries in descending
-    `place` order (batched by `READ_AT_ONCE`), skips `StandIn` entries (no `participants`), and filters to entries where
-    `participants` includes `of` (or `client.member` when `of.equals(client.member)`). When `asked.counted && asked.of
-    !== undefined`, scans all matching open entries to compute exact `total` (even when `limit === 0`); when
-    `!asked.counted && asked.of !== undefined`, scans until `limit + 1` matching entries are found (or labels are
+    comparing `ifChanged`. Lists `thread.<reader>.<label>` as today. When `of` is given, drives a pure walk
+    (`src/walk.mjs`) in `src/thread-listing.mjs` that batches entry reads in descending `place` order, skips `StandIn`
+    entries (no `participants`), and filters to entries where `participants` includes `of` (or `client.member` when
+    `of.equals(client.member)`): when `!asked.counted && asked.limit === 0`, returns `{ given: [], next: undefined }`
+    with no scan; when `asked.counted`, scans all matching open entries for exact `total` (even when `limit === 0`);
+    when `!asked.counted && asked.limit > 0`, scans until `limit + 1` matching entries are found (or labels are
     exhausted) and emits `next` only when a `(limit + 1)`-th match exists. Without `of`, `total` remains label-only.
   - `thread(client, id)`: first fetches `entryOf(client, id)` (1 direct get on `THREADS`). Uses
     `threadIndexFilters(client.permissions, id, participants)` where `participants` is `entry.participants` when `entry`
@@ -261,14 +269,17 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
     - **Local:** `byTheDeadline(starter, timing)` bounds forwarder startup; `writtenAndDecided` / `decided` bound the
       wait. Even `--timeout 0` writes the request, kicks off a forwarder if needed, and returns `{ id, pending: true,
       means }` (or `{ id, thread }` if already delivered).
-    - **NATS:** `reconnecting.mjs` already bounds initial `connect()` by `timing.deadline`. For a server that accepts
-      `connect()` and then hangs mid-post (`door.posted()`, `door.write()`, `door.held()`, `door.hasForwarder()`),
-      `board-client.mjs` and `request-slots.mjs` bound per-request timeouts, `reasking`, `writeOnce`, and `lastMessages`
-      (`requestStored`) by `timing.deadline` ONLY when `timing.deadline < Infinity && !recordsItsEnd`, leaving
-      `patienceOf` (for `finishingStop` / `board-read`) and `askingOnce`/`stateConsumer`/`pullOne` (for `take` /
-      `listen --timeout 0` reachability and `LEAST_PULL_MS`) untouched. If the deadline arrives before connecting,
-      `post` refuses `no-board` (nothing written); if during an unconfirmed write, refuses `unconfirmed` with `id`; if
-      after the write landed, returns `{ id, pending: true, means }`.
+    - **NATS:** `reconnecting.mjs` bounds initial `connect()` by `timing.deadline` and also bounds reconnect `open()` by
+      `timing.deadline` when `timing.deadline < Infinity && !recordsItsEnd` (so a dropped socket followed by a hanging
+      reconnect cannot overrun `--timeout`). For a server that accepts `connect()` and then hangs mid-post
+      (`door.posted()`, `door.write()`, `door.held()`, `door.hasForwarder()`), `board-client.mjs` and
+      `request-slots.mjs` bound per-request timeouts, `reasking`, `writeOnce`, and `lastMessages` (`requestStored`) by
+      `timing.deadline` ONLY when `timing.deadline < Infinity && !recordsItsEnd`, leaving `patienceOf` (for
+      `finishingStop` / `board-receive`) and `askingOnce`/`stateConsumer`/`pullOne` (for `take` / `listen --timeout 0`
+      reachability and `LEAST_PULL_MS`) untouched. (`board-read --timeout`, which has `!recordsItsEnd`, also benefits
+      from this clamp and still yields `kept` on a hanging server.) If the deadline arrives before connecting, `post`
+      refuses `no-board` (nothing written); if during an unconfirmed write, refuses `unconfirmed` with `id`; if after
+      the write landed, returns `{ id, pending: true, means }`.
 
 ### P-QUIET-READ: a read that starts nothing
 
@@ -308,11 +319,12 @@ Every existing flow that meets the interfaces changed by this effort:
    `read: [owner]` or `inbox: [other]`, it could match a post from `owner` to `other`. Guard `latestFrom` with
    `from.equals(owner) && to.equals(member)`. Also guard `answerAboutPost` (`queued === undefined && pending ===
    undefined`) defensively so a timed-out `pending` post is never misclassified as `taken`.
-4. **NATS request deadline (`src/nats/board-client.mjs`, `src/nats/request-slots.mjs`):** Bounding per-request timeouts,
-   `reasking`, `writeOnce`, and `lastMessages` (`requestStored`) by `timing.deadline` ONLY when
-   `timing.deadline < Infinity && !recordsItsEnd` keeps `take`'s `askingOnce`/`stateConsumer`/`pullOne` (`listen
-   --timeout 0`, 5 s reachability, `LEAST_PULL_MS`) and `finishingStop` (`board-read --timeout`) completely untouched.
-   Verify against `nats-doors.integration.mjs` and `nats-adapter.integration.mjs`.
+4. **NATS request and reconnect deadline (`src/nats/board-client.mjs`, `src/nats/request-slots.mjs`, `src/nats/reconnecting.mjs`):**
+   Bounding per-request timeouts, `reasking`, `writeOnce`, `lastMessages` (`requestStored`), and reconnect `open()` by
+   `timing.deadline` ONLY when `timing.deadline < Infinity && !recordsItsEnd` keeps `take`'s
+   `askingOnce`/`stateConsumer`/`pullOne` (`listen --timeout 0`, 5 s reachability, `LEAST_PULL_MS`) and `finishingStop`
+   (`board-receive`) untouched, while `board-read --timeout` (`!recordsItsEnd`) uses the clamp and still yields `kept`
+   when a server hangs mid-read. Verify against `nats-doors.integration.mjs` and `nats-adapter.integration.mjs`.
 5. **Local `afterOpening` (`test/local-started-forwarder.integration.mjs`):** One existing test asserts that
    `memberState` starts a forwarder. Update it to assert that `post` / `take` starts a forwarder while `memberState`,
    `threads`, `thread`, `members`, and `heartbeat` start none.

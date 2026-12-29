@@ -57,3 +57,13 @@ Fresh Reviewer R2 surfaced 7 concrete findings; all 7 were verified and incorpor
 5. **NATS grants reconciliation paging & early return:** Page directional single-subject filters (`fromMemberInThread('*', target)` for `read` diffs, `toMemberInThread('*', target)` for `inbox` diffs) with `client.page`, and return without updating `thread.=.grants` / `thread.=.meta-rev` if `threadPublished` returns `false`.
 6. **NATS `--of` pagination lookahead:** Scan until `limit + 1` matching entries are found (when `!asked.counted`) so `next` is emitted if and only if another matching thread follows.
 7. **Codebase alignment:** Guard `queued === undefined && pending === undefined` in `answerAboutPost` (`src/turn-door.mjs`), update `postMessage` JSDoc in `src/adapter.mjs`, and reference the repo's exact existing test filenames in the plan.
+
+## 2026-12-29 — Review R3 incorporated
+
+Fresh Reviewer R3 surfaced 6 concrete findings; all 6 were verified and incorporated:
+1. **NATS grants-fault preservation in facts loop:** Only pass non-participant `existingReaders` for emptying when `areReadWhole(grants)` is true, so a transient grants fault during normal fact publishing never strips observer entries.
+2. **Local `needs-compute` thread-level facts:** Read `msg.post()` only where `mayShow(grants, reader, msg.address)` (omitting unreadable records like `entriesOf`), while still reading thread-level facts (`placed`, `finished`, `reopened`) from `views.message(id)`'s log and post-level facts for visible posts, all sorted by `place`.
+3. **NATS `threadPublished` `recordedAt = 0` guard:** Guard staleness retry with `recordedAt > 0 && isWhole && records.every(...)` so empty `records` during grants reconciliation does not retry 8x and abort.
+4. **Pure walk for NATS `--of` pagination + `limit === 0`:** Put the batched `--of` scan/pagination decision in a pure walk (`src/walk.mjs`) in `src/thread-listing.mjs` (unit-tested in `test/thread-listing.test.mjs`); when `!asked.counted && asked.limit === 0`, return `{ given: [], next: undefined }` with no scan.
+5. **NATS reconnect deadline & `board-read` accuracy:** Acknowledge that `board-read` (`!recordsItsEnd`) also uses the deadline clamp (verified to still yield `kept` on a hanging server), and bound reconnect `open()` in `src/nats/reconnecting.mjs` by `timing.deadline` when `!recordsItsEnd`.
+6. **Plan/test details:** Add `src/nats/published-keys.mjs` to T5 (`publish` returns whether any key changed); add a whitespace-only head post in `test/answer-version.test.mjs` so `firstLine?:text` is guarded as optional; extend `test/flows/owner-threads.flow.mjs` in T8.
