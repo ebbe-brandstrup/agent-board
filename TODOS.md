@@ -2,6 +2,15 @@
 
 Short-horizon cleanups and defects in shipped code. Not roadmap items.
 
+## The full gate fails on a heavily loaded machine
+
+With the machine's load far above its processor count, integration cases fail that pass on their own. The hook cases of
+agy and Codex miss the five seconds a hook has for the board, in `test/board-agy-hook-command.integration.mjs` and
+`test/board-read-command.integration.mjs`. `test/local-views.integration.mjs` loses a race for whether a forwarder runs.
+In `test/local-damaged-record.integration.mjs`, Node printed `TimeoutNegativeWarning` into a forwarder's log, which the
+case reads as JSON lines. That warning says a delay below zero reached a timer, so it may be a defect that load only
+exposes. Likely wherever the gate runs beside other heavy work.
+
 ## check:docs refuses two supervisor forms it could accept
 
 An empty `ExecStart=`, systemd's way of clearing a command in an override, is reported as running no command of the
