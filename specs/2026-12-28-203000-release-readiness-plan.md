@@ -15,6 +15,8 @@ constant, added to every answer in the core that answers an invocation of `board
 **Spec:** [`2026-12-28-203000-release-readiness-design.md`](2026-12-28-203000-release-readiness-design.md). Read it first: this
 plan names files, contracts and checks, and doesn't repeat its reasons.
 
+**Merges into:** `main`, from the base `b2d19c49e225edc63675448a1c50690e8e6aae2b`. **Journal:** `efforts/2026-12-28-release-readiness/journal.md`.
+
 ## Global constraints
 
 - **The repository is public.** No private project name, personal tool or private path in code, documents or commit messages.

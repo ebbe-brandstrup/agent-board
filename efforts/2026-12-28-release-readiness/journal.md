@@ -125,3 +125,9 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
 - Two small limits it named are now worded in the design and the plan; neither differs from today's board.
 - **What let the holes in:** the rule was measured with sessions that go well, and each hole was in one that goes wrong (a failed call, a process that ends, a request
   left undone). The simulated runs the plan asks for hold those.
+
+## 2026-12-29: the plan is approved, and the work is split over two checkouts
+
+- The owner approved the plan and the change it made to the design.
+- Tasks 1, 2 and 3 build on each other and are built in one checkout, in order. Tasks 5 and 4 share only `dist/` with them and are built in another beside
+  it. Each task lands here as its own diff, with `dist/` built again here, after two fresh readers have read it.
