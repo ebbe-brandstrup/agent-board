@@ -141,10 +141,14 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
     `entriesOf` does rather than failing the listing), still reads thread-level raw facts (`placed`, `finished`,
     `reopened`) from `views.message(id)` even when the head post is ungranted, sorts all raw posts and facts by `place`
     in board record order, and runs `threadFor(reader, { id, records, maySee })` so no ungranted post is ever seen and
-    `subjectOf`/`isFinishedFor` match NATS.
-  - When `of` is given, narrows candidates to threads present in `views.threadEntries(of)` and verifies `of` is in the
-    visible `participants` (or `of.equals(reader)` for a thread `reader` is in) for **every** candidate thread
-    (reusable and computed alike) before including it in the page or in `total`.
+    `subjectOf`/`isFinishedFor` match NATS. The computation is wrapped in
+    `unlessTheViewsCannotBeRead(..., threadStandIn(id))` (matching reusable entries and NATS parity so a damaged view
+    never fails the whole listing).
+  - When `of` is given, narrows **candidate thread IDs** to those present in `views.threadEntries(of)` *after*
+    collecting `entriesByMember` across all granted members `{ reader } ∪ mayRead ∪ mayReadInbox` (never narrowing the
+    member set to `[of]`, so multi-candidate threads are not misclassified as single-candidate reusable), and verifies
+    `of` is in the visible `participants` (or `of.equals(reader)` for a thread `reader` is in) for **every** candidate
+    thread (reusable and computed alike) before including it in the page or in `total`.
 
 **NATS adapter (`src/nats/thread-entries.mjs`, `src/nats/threads.mjs`, `src/nats/permissions.mjs`, `src/nats/subjects.mjs`, `src/nats/pass-plan.mjs`):**
 
@@ -158,27 +162,30 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
   thread-index filters.
 - `threadsPublished(client, { grants, sayFault, progressed })`:
   - Computes `entriesOf(thread, records, grants, { existingReaders })` where `existingReaders` comes from `held` entries
-    on `SUBJECTS.entriesOfThread(thread)` ONLY when `areReadWhole(grants)` is true (when `!areReadWhole(grants)`,
-    non-participant `existingReaders` are omitted so a transient grants fault during normal fact publishing never strips
-    observer entries).
+    on `SUBJECTS.entriesOfThread(thread)` (filtering `entry.subject !== undefined` before calling `SUBJECTS.memberIn`)
+    ONLY when `areReadWhole(grants)` is true (when `!areReadWhole(grants)`, non-participant `existingReaders` are
+    omitted so a transient grants fault during normal fact publishing never strips observer entries).
   - Guards `threadPublished`'s staleness retry with `recordedAt > 0 && isWhole && records.every(({ place }) => place < recordedAt)`
     so reconciliation calls with `recordedAt = 0` on empty `records` do not retry 8 times and fail.
   - Breaks out of the facts loop (`if (facts.length === 0) break;`) so grants/retirement reconciliation still runs on
     passes with no new facts.
   - Grants & retirement reconciliation: when `areReadWhole(grants)`, compares the current `{ members, retired }` snapshot
-    against `SUBJECTS.threadsGrants`. For each member `target` added to or removed from any reader's `read` set, pages
-    `SUBJECTS.fromMemberInThread('*', target)` with `client.page`, and for each `target` added to or removed from any
-    reader's `inbox` set, pages `SUBJECTS.toMemberInThread('*', target)` with `client.page` (each a single subject
-    string, since `forwarderPermissions` uses `client.page` rather than `client.list`), republishing each found thread
-    via `threadPublished`. If `threadPublished` returns `false` on any thread, returns early without updating
+    against `SUBJECTS.threadsGrants` (treating an absent or unreadable `SUBJECTS.threadsGrants` as `{ members: {},
+    retired: {} }` so the first pass initializes it and a lost/damaged record self-heals). For each member `target`
+    added to or removed from any reader's `read` set, pages `SUBJECTS.fromMemberInThread('*', target)` with
+    `client.page`, and for each `target` added to or removed from any reader's `inbox` set, pages
+    `SUBJECTS.toMemberInThread('*', target)` with `client.page` (each a single subject string, since
+    `forwarderPermissions` uses `client.page` rather than `client.list`), republishing each found thread via
+    `threadPublished`. If `threadPublished` returns `false` on any thread, returns early without updating
     `SUBJECTS.threadsMetaRev` or `SUBJECTS.threadsGrants` so the next pass retries it. Otherwise, if either `members` or
     `retired` changed, writes `SUBJECTS.threadsMetaRev` *before* updating `SUBJECTS.threadsGrants` with `writeAfter`
     (so a crash between the two causes at most one extra full read rather than a permanently stalled `--if-changed`).
     While `!areReadWhole(grants)`, skips reconciliation so a transient grants fault never strips entries.
 - `permissionsFor(grants, member)` and pure helpers in `src/nats/permissions.mjs`:
-  - Adds `STREAM` listing filters `board.thread.*.*.${digest(whose)}.*` for each `whose` in `inboxes` and
-    `board.thread.*.*.*.${digest(from)}` for each `from` in `sources` (enabling `board thread <id>` on observed
-    threads).
+  - Replaces `...SUBJECTS.ofMemberInThread('*', member)` with `STREAM` listing filters
+    `board.thread.*.*.${digest(whose)}.*` for each `whose` in `inboxes` and `board.thread.*.*.*.${digest(from)}` for
+    each `from` in `sources` (since `inboxes` and `sources` already include `member`, avoiding duplicate lines while
+    enabling `board thread <id>` on observed threads).
   - Adds `${API}.DIRECT.GET.${THREADS}.${SUBJECTS.threadsFollowed}` and
     `${API}.DIRECT.GET.${THREADS}.${SUBJECTS.threadsMetaRev}` (two static lines, O(1) credential impact; no member
     access to `thread.=.grants`).
@@ -190,12 +197,14 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
 - `nats/threads.mjs`:
   - `threads(client, given, lookUps)`: validates `publishedListFor(client)` (refusing `not-granted` tombstones) before
     comparing `ifChanged`. Lists `thread.<reader>.<label>` as today. When `of` is given, drives a pure walk
-    (`src/walk.mjs`) in `src/thread-listing.mjs` that batches entry reads in descending `place` order, skips `StandIn`
-    entries (no `participants`), and filters to entries where `participants` includes `of` (or `client.member` when
-    `of.equals(client.member)`): when `!asked.counted && asked.limit === 0`, returns `{ given: [], next: undefined }`
-    with no scan; when `asked.counted`, scans all matching open entries for exact `total` (even when `limit === 0`);
-    when `!asked.counted && asked.limit > 0`, scans until `limit + 1` matching entries are found (or labels are
-    exhausted) and emits `next` only when a `(limit + 1)`-th match exists. Without `of`, `total` remains label-only.
+    (`src/walk.mjs`) in `src/thread-listing.mjs` that batches entry reads in descending `place` order, skips both
+    `undefined` (emptied after `labelsListed`) and `StandIn` entries (no `participants`), and filters to entries where
+    `participants` includes `of` (or `client.member` when `of.equals(client.member)`): when `!asked.counted &&
+    asked.limit === 0`, returns `{ given: [], next: undefined }` with no scan; when `asked.counted`, scans all matching
+    open entries for exact `total` (even when `limit === 0`, emitting `given: []` and `next: undefined`), passing the
+    `--of`-matched labels into `listingGiven` instead of the unfiltered `labels`; when `!asked.counted && asked.limit >
+    0`, scans until `limit + 1` matching entries are found (or labels are exhausted) and emits `next` only when a
+    `(limit + 1)`-th match exists. Without `of`, `total` remains label-only.
   - `thread(client, id)`: first fetches `entryOf(client, id)` (1 direct get on `THREADS`). Uses
     `threadIndexFilters(client.permissions, id, participants)` where `participants` is
     `[...entry.participants, client.member]` when `entry` is present and not a `StandIn` (`!isStandIn(entry)` — always
@@ -337,14 +346,21 @@ Every existing flow that meets the interfaces changed by this effort:
    `askingOnce`/`stateConsumer`/`pullOne` (`listen --timeout 0`, 5 s reachability, `LEAST_PULL_MS`) and `finishingStop`
    (`board-receive`) untouched, while `board-read --timeout` (`!recordsItsEnd`) uses the clamp and still yields `kept`
    when a server hangs mid-read. Verify against `nats-doors.integration.mjs` and `nats-adapter.integration.mjs`.
-5. **Local `afterOpening` (`test/local-started-forwarder.integration.mjs`):** One existing test asserts that
-   `memberState` starts a forwarder. Update it to assert that `post` / `take` starts a forwarder while `memberState`,
-   `threads`, `thread`, `members`, and `heartbeat` start none.
+5. **Local `afterOpening` and `post` deadline integration tests:**
+   - `test/local-started-forwarder-deadline.integration.mjs` asserts `queued === 'time-limit'` on a timed-out `post`;
+     update to assert `pending === true`.
+   - `test/local-started-forwarder.integration.mjs` has six cases relying on `memberState` or `present` starting a
+     forwarder or creating the board folder; update them to use `NEEDS_FORWARDER` operations (`post` / `take`) and add
+     assertions that `memberState`, `present`, `threads`, `thread`, `members`, and `heartbeat` start none.
+   - `test/local-damaged-record.integration.mjs` (`forwarderStartedAndFailed`) calls `present(critic)` to start a
+     forwarder and observe its failed lease; update it to use a `NEEDS_FORWARDER` operation so the `UNSERVABLE_RECORDS`
+     cases still start the forwarder.
 6. **NATS credential size (`test/nats-connection.integration.mjs`):** Adding thread-index filters for `read` and `inbox`
    adds 8 lines (~900 bytes) per member granted both `read` and `inbox` (`2 filters × VIEWS=4`), ~180 KiB for 200 agents.
    Verify 200+ granted members still fit well within the 1 MiB credential limit (`MAX_CONTROL_LINE`).
-7. **`BOARD_FORM` (`src/board-form.mjs`):** Changing to `'9-owner-reads'` updates every stored-form test and
-   `docs/cli-reference.md` / `test/board-form.test.mjs`.
+7. **`BOARD_FORM` (`src/board-form.mjs`):** Changing to `'9-owner-reads'` updates `docs/cli-reference.md` and the three
+   form tests: `test/stored-records-form.test.mjs`, `test/nats-record-form.test.mjs`, and
+   `test/local-board-form.integration.mjs`.
 
 ## 5. Acceptance criteria
 
