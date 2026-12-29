@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { runCommand, runSingleCommand } from '../src/command.mjs';
 import { Command, commandTable } from '../src/contract.mjs';
 import { formOf, requiresSomething } from '../src/forms.mjs';
+import { BoardId } from '../src/ids.mjs';
 import { READ, RECEIVE, STATE } from '../src/receiver/commands.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { SUBCOMMANDS } from '../src/subcommands.mjs';
@@ -73,6 +74,16 @@ test('A33 board --help prints its own contract and names every subcommand with i
   assertWholeContract(own, 'board <subcommand> [arguments]');
   assert.deepEqual(subcommands, Object.fromEntries(Object.entries(SUBCOMMANDS).map(([name, command]) => [name, { arguments: command.arguments, does: command.does }])));
   assert.deepEqual(await runCommand([], REACHES_NOTHING), { exitCode: 2, value });
+});
+
+test('I1, I2: board post --help says what form --id takes, with an example the board takes', async () => {
+  const { value: { does } } = await runCommand(['post', '--help'], REACHES_NOTHING);
+  const [, example] = /for example ([0-9A-Z]+)/.exec(does) ?? [];
+  assert.equal(BoardId.parse(example).toString(), example);
+  assert.match(does, /a ULID in capitals: 26 characters, the digits and the letters A to Z without I, L, O and U, the first no higher than 7/);
+  for (const wrong of [...'ILOU'].map((letter) => example.slice(0, -1) + letter).concat(`8${example.slice(1)}`, example.slice(1), example.toLowerCase())) {
+    assert.throws(() => BoardId.parse(wrong), (error) => error.code === 'bad-record', wrong);
+  }
 });
 
 test('A33 an unknown subcommand is refused bad-invocation with what board --help prints beside why', async () => {
