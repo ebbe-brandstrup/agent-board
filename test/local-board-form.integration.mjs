@@ -34,7 +34,7 @@ const newScratch = scratchFolders('board-form-');
 
 /** The tables, indexes and trigger of a local board's record, as a board of the form `8-prompted` holds them: written by hand, so no change to what makes them changes these. */
 const HELD_RECORD = {
-  form: '8-prompted',
+  form: '9-owner-reads',
   statements: [
     'CREATE INDEX acknowledged ON posts (acknowledged_in, recipient) WHERE acknowledged_in IS NOT NULL',
     'CREATE INDEX acknowledged_by ON posts (recipient, acknowledged_in)',
@@ -85,7 +85,7 @@ const FACT_LINE = `{"seq":2,"record":{"kind":"fact","id":"${POST_ID}.delivered",
 const UNDELIVERABLE_LINE = `{"seq":3,"record":{"kind":"fact","id":"${POST_ID}.undeliverable","fact":"undeliverable","about":"${POST_ID}","by":"run/critic","at":"${AT}","state":"deaf"}}\n`;
 const FACTS_PAGE = PAGE(ENTRY('delivered', 282, 185, 2), ENTRY('undeliverable', 468, 207, 3));
 
-const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","first":"${POST_ID}","last":"${POST_ID}","lastFrom":"run/builder","unread":${unread},"finished":false,"filings":{"agent":0,"default":0,"unfiled":0,"aside":0},"kind":"conversation","participants":["run/builder","run/critic"]}`;
+const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","firstLine":"a question","first":"${POST_ID}","last":"${POST_ID}","lastFrom":"run/builder","unread":${unread},"finished":false,"filings":{"agent":0,"default":0,"unfiled":0,"aside":0},"kind":"conversation","participants":["run/builder","run/critic"]}`;
 
 /**
  * Every file a local board of the form `8-prompted` holds once a forwarder claims its lease, a post from the
@@ -96,9 +96,9 @@ const THREAD_ENTRY = (unread) => `{"id":"${POST_ID}","first":"${POST_ID}","last"
  * random, so each is held as its shape.
  */
 const HELD_FOLDER = {
-  form: '8-prompted',
+  form: '9-owner-reads',
   files: {
-    'form': '8-prompted',
+    'form': '9-owner-reads',
     'forwarders': 'folder',
     'forwarders/lease': 'folder',
     'forwarders/lease/0': 'folder',

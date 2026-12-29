@@ -262,8 +262,8 @@ export function asPort(implementation) {
  * @param {{ from: MemberId, to: MemberId, text: string, replyTo?: BoardId, id?: BoardId, thread?: BoardId, fields?: object, attachments?: readonly string[],
  *   filedBy?: string, recordedBy?: MemberId }} message the message as the port's `post` takes it; `id` is the
  *   caller's own id for the post, which makes posting again after an uncertain answer safe
- * @returns {Promise<{ id: string, thread: string } | { id: string, queued: string, why?: string }>} the post's id and thread
- *   once the board holds it, or its id and why it waits queued
+ * @returns {Promise<{ id: string, thread: string } | { id: string, queued: string, why?: string, means?: string } | { id: string, pending: true, means: string }>} the post's id and thread
+ *   once the board holds it, its id and why it waits queued, or `pending: true` where a time limit came first
  * @throws {BoardRefusal} `too-large` for a text over the limit; any refusal of the port's `post`
  */
 export async function postMessage(port, message) {

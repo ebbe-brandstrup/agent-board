@@ -1,10 +1,12 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { grantsFrom } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
-import { STREAM } from '../src/nats/layout.mjs';
+import { STREAM, THREADS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { entriesToWrite, labelsHeld, publishedThrough, threadsPublished } from '../src/nats/thread-entries.mjs';
+import { grantsSnapshotHash } from '../src/thread-listing.mjs';
 import { askCounter } from './support/values/nats/ask-counter.mjs';
 
 const [owner, agent] = ['owner', 'run/agent'].map((id) => MemberId.parse(id));
@@ -91,4 +93,57 @@ test('a report of progress that fails while a thread is read ends the publishing
   const progressed = async () => { reports += 1; if (reports > 1) throw failure; };
   await assert.rejects(threadsPublished(clientOfThreads({ facts: 1, posts: 1, inThreads: [thread], asked: (answer) => answer }), { sayFault: (at) => said.push(at), progressed }), failure);
   assert.deepEqual(said, []);
+});
+
+test('A70: entriesToWrite skips emptied entries and ignores held records with no subject', () => {
+  const ofOwner = entry(owner, LATER);
+  const emptied = entry(agent, `emptied.read.conversation.=.=.2.${thread}`, '');
+  assert.deepEqual(entriesToWrite(thread, [emptied, ofOwner], [{ seq: 2, subject: undefined, text: '' }, held(4, ofOwner)]), {
+    writes: [],
+    superseded: [],
+  });
+});
+
+test('A70: threadsPublished returns without touching the streams when grants are not read whole', async () => {
+  let called = 0;
+  const client = {
+    clock: { sleep: async () => {} },
+    get: async () => { called += 1; return null; },
+    first: async () => { called += 1; return null; },
+    page: async () => { called += 1; return []; },
+    lastMessages: async () => { called += 1; return []; },
+    writeAfter: async () => { called += 1; return 1; },
+  };
+  await threadsPublished(client, { grants: { members: new Map(), faults: [{ file: 'broken.json', why: 'bad json' }] }, sayFault: () => {} });
+  assert.equal(called, 0);
+});
+
+test('A70, A72: a changed grants snapshot hash re-walks from sequence 0 and writes threadsFollowed and threadsGrants', async () => {
+  const grants = grantsFrom({ members: { owner: { read: ['run/agent'] }, 'run/agent': {} } });
+  const writes = [];
+  const pageFroms = [];
+  const client = {
+    clock: { sleep: async () => {} },
+    get: async (stream, subject) => {
+      if (stream === THREADS && subject === SUBJECTS.threadsFollowed) return { seq: 5, string: () => '100' };
+      if (stream === THREADS && subject === SUBJECTS.threadsGrants) return { seq: 6, string: () => 'old-hash' };
+      return null;
+    },
+    first: async () => null,
+    page: async (stream, filter, page) => {
+      if (filter === 'board.fact.>') pageFroms.push(page.from);
+      return [];
+    },
+    lastMessages: async (stream) => (stream === STREAM ? [{ subject: undefined, seq: undefined }] : []),
+    writeAfter: async (subject, text, { of, after }) => {
+      writes.push({ subject, text, of, after });
+      return after + 1;
+    },
+  };
+  await threadsPublished(client, { grants, sayFault: () => {} });
+  assert.deepEqual(pageFroms, [1]);
+  assert.deepEqual(writes, [
+    { subject: SUBJECTS.threadsFollowed, text: '0', of: SUBJECTS.threadsFollowed, after: 5 },
+    { subject: SUBJECTS.threadsGrants, text: grantsSnapshotHash(grants), of: SUBJECTS.threadsGrants, after: 6 },
+  ]);
 });

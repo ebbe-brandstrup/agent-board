@@ -35,15 +35,17 @@ export class NeverAnswered extends BoardRefusal {
  *   is closed; `NeverAnswered` once `within` has passed; the reason of `signal` as it aborts, or,
  *   where it had aborted before the work was asked for, after one ask left unanswered
  */
-export async function askedAgain(nc, work, { unanswered = () => {}, signal, clock, within = Infinity } = {}) {
-  const until = within === Infinity ? Infinity : clock.now() + within;
+export async function askedAgain(nc, work, { unanswered = () => {}, signal, clock, within = Infinity, deadline = Infinity } = {}) {
+  const started = clock?.now() ?? 0;
+  const until = Math.min(within === Infinity ? Infinity : started + within, deadline);
   for (;;) {
+    if (deadline !== Infinity && clock.now() >= deadline) throw new NeverAnswered(Math.max(0, clock.now() - started));
     try {
       return await unlessStopped(work, signal);
     } catch (error) {
       if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
       if (signal?.aborted) throw stopOfTheRun(signal.reason);
-      if (until !== Infinity && clock.now() >= until) throw new NeverAnswered(within);
+      if (until !== Infinity && clock.now() >= until) throw new NeverAnswered(within === Infinity ? Math.max(0, clock.now() - started) : within);
       unanswered();
     }
   }

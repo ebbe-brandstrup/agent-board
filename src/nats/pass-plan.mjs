@@ -48,6 +48,6 @@ export function* forwardingPass() {
   yield { ask: PASS_ASKS.publishRetirements, grants };
   yield { ask: PASS_ASKS.return, grants };
   yield { ask: PASS_ASKS.undeliverable };
-  yield { ask: PASS_ASKS.publishThreads };
+  yield { ask: PASS_ASKS.publishThreads, grants };
   return { faults: grants.faults };
 }

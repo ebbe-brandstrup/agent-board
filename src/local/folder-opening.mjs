@@ -26,6 +26,17 @@ export async function boardFolderInThisForm(root, now) {
   if (folderFormDecision(root, { ...(await seenInFormOrder(folder)), user: userInfo().uid }) === 'name') await madeNamingItsForm(folder, now);
 }
 
+/**
+ * Checks a board folder's form for a read-only operation without creating directories or writing
+ * `form` when the folder is absent or unmade by its owner. Still refuses `bad-record` for a folder
+ * naming another form or holding unformed data, and `no-board` for another user's unmade folder.
+ *
+ * @param {string} root the board folder
+ */
+export async function boardFolderFormChecked(root) {
+  folderFormDecision(root, { ...(await seenInFormOrder(boardFolder(root))), user: userInfo().uid });
+}
+
 /** What is at each place of the board's data, then the form, then the folder's owner. */
 async function seenInFormOrder(folder) {
   const data = [];

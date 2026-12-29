@@ -1,7 +1,7 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { answerOfPost, answerOfRead } from '../src/forwarder/submission.mjs';
-import { NO_FORWARDER, UNREACHABLE } from '../src/records.mjs';
+import { answerOfPost, answerOfRead, TIME_LIMIT } from '../src/forwarder/submission.mjs';
+import { MEANING_OF_PENDING, NO_FORWARDER, UNREACHABLE } from '../src/records.mjs';
 
 test("a post's answer is its id and thread once the board holds it, and otherwise its id and why it waits, with the board's own reason where there is one", () => {
   assert.deepEqual(answerOfPost('M', { held: { thread: 'T' } }), { id: 'M', thread: 'T' });
@@ -37,4 +37,8 @@ test('a queued post says that posting it again makes a second message unless und
     for (const part of [/need not be asked for again/, /`board facts`.*`read`/]) assert.match(read, part, queued);
     assert.doesNotMatch(read, /posted again/, queued);
   }
+});
+
+test('A76: a post whose time limit arrives while on the board answers pending: true with means and no queued field', () => {
+  assert.deepEqual(answerOfPost('M', { queued: TIME_LIMIT }), { id: 'M', pending: true, means: MEANING_OF_PENDING });
 });

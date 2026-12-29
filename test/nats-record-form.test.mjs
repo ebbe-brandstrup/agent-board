@@ -12,7 +12,7 @@ const CHANGE_THE_FORM = 'the form of the records on a NATS board changed, so a b
 
 /** The records of one board, one of each kind, as a board of the form `8-prompted` holds them: written by hand, so no change to what writes them changes these. */
 const HELD = {
-  form: '8-prompted',
+  form: '9-owner-reads',
   records: {
     'board.id.01JDQ0000000000000000000P1': 'run/critic.01JDQ0000000000000000000P1.run.builder',
     'board.post.run/critic.01JDQ0000000000000000000P1.run.builder': '{"kind":"post","id":"01JDQ0000000000000000000P1","from":"run/builder","to":"run/critic","text":"a question","verifiedBy":"credential","at":"2026-12-08T10:00:00.000Z","thread":"01JDQ0000000000000000000P1"}',

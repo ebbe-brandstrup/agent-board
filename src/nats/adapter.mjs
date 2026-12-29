@@ -89,7 +89,7 @@ const LOOK_PACE_MS = 500;
 export function openNatsBoard(config, env, timing, { harnessLives = harnessLivesHere, connect = connectBoard } = {}) {
   const recordsItsEnd = timing.finishingStop !== undefined;
   const patience = patienceOf({ ...timing, signal: timing.signal ?? timing.finishingStop, deadline: recordsItsEnd ? timing.deadline : Infinity });
-  const connection = reconnecting(() => patience.asking(() => connect(config, env.BOARD_KEEPER, timing, patience)).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.finishingStop, deadline: timing.deadline, clock: timing.clock } });
+  const connection = reconnecting(() => patience.asking(() => connect(config, env.BOARD_KEEPER, timing, patience)).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.finishingStop, deadline: timing.deadline, clock: timing.clock }, boundReconnects: !recordsItsEnd });
   const finishing = recordsItsEnd ? finishingBy(patience, config.server, timing.requestWait) : (work) => work;
   /** An operation that settles as a whole once the connection closes. `reachedBy(...args)` is how long it waits for the first connection, where that is not until the command's deadline. */
   const as = (operation, reachedBy = () => undefined) => async (...args) => {
@@ -119,7 +119,7 @@ export function openNatsBoard(config, env, timing, { harnessLives = harnessLives
     memberState: members.memberState,
     successorOf,
     members: asCaller(async (client) => withStates(await publishedListFor(client), lookUps)),
-    threads: asCaller((client, _reader, asked) => threads(client, asked, lookUps)),
+    threads: asCaller((client, _reader, asked) => threads(client, asked, lookUps, config.server)),
     thread: asCaller((client, _reader, id) => thread(client, id)),
     facts: asCaller(facts),
     present: members.present,

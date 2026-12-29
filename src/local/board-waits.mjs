@@ -1,5 +1,5 @@
 import { untilSettledOrDeadline } from '../deadline.mjs';
-import { boardFolderInThisForm } from './folder-opening.mjs';
+import { boardFolderFormChecked, boardFolderInThisForm } from './folder-opening.mjs';
 import { forwarderAskDue, leaseSlice } from '../forwarder/liveness.mjs';
 import { ForwarderFailed } from './forwarder-starter.mjs';
 import { unlessTheViewsCannotBeRead } from './view-reads.mjs';
@@ -36,14 +36,26 @@ export function byTheDeadline(starter, { clock, deadline }) {
  *   no launch of one is under way, so a board found with no forwarder has had one launched, whatever the
  *   command's time limit
  */
-export function afterOpening(root, starter, now, operations) {
-  let opening;
+export function afterOpening(root, starter, now, { needingForwarder = {}, ownWrites = {}, reads = {} }) {
+  let checked;
+  let formed;
+  let started;
+  let startedInvoked = false;
   let asked = Promise.resolve();
-  const open = async () => {
+  const ensureChecked = () => (checked ??= boardFolderFormChecked(root).catch((error) => {
+    checked = undefined;
+    throw error;
+  }));
+  const ensureFormed = () => (formed ??= boardFolderInThisForm(root, now).catch((error) => {
+    formed = undefined;
+    throw error;
+  }));
+  const start = async () => {
+    startedInvoked = true;
     const asking = Promise.withResolvers();
     asked = asking.promise;
     try {
-      await boardFolderInThisForm(root, now);
+      await ensureFormed();
       const answer = starter.ensure();
       asking.resolve();
       await answer.catch(unlessTheForwarderFailed);
@@ -51,17 +63,18 @@ export function afterOpening(root, starter, now, operations) {
       asking.resolve();
     }
   };
-  const opened = () => (opening ??= open().catch((error) => {
-    opening = undefined;
+  const ensureStarted = () => (started ??= start().catch((error) => {
+    started = undefined;
     throw error;
   }));
-  const afterIt = Object.entries(operations).map(([name, operation]) => [name, async (...args) => {
-    await opened();
+  const wrap = (group, gate) => Object.entries(group).map(([name, operation]) => [name, async (...args) => {
+    await gate();
     return operation(...args);
   }]);
   return {
-    operations: Object.fromEntries(afterIt),
+    operations: Object.fromEntries([...wrap(needingForwarder, ensureStarted), ...wrap(ownWrites, ensureFormed), ...wrap(reads, ensureChecked)]),
     launched: async () => {
+      if (!startedInvoked) return;
       await asked;
       await starter.launched();
     },

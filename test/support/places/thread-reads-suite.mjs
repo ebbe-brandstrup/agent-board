@@ -52,11 +52,13 @@ export function threadReadsSuite(openBoard) {
       const answer = await post('the first one', { from: owner, to: builder, recordedBy: builder, thread: ask });
       const plan = await post('a plan to read', { from: planner });
       const aside = await post('the build is green', { filedBy: 'aside' });
-      const all = await listed(signal, { open: true }, areExactly(plan, ask), 'both threads are listed');
+      const { revision, ...all } = await listed(signal, { open: true }, areExactly(plan, ask), 'both threads are listed');
+      assert.equal(typeof revision, 'string');
+      assert.ok(revision.length > 0);
       assert.deepEqual(all, {
         threads: [
-          { id: `${plan}`, project: PROJECT, effort: INBOX, first: `${plan}`, last: `${plan}`, lastFrom: 'plan/planner', unread: 1, finished: false, filings: { agent: 0, default: 0, unfiled: 0, aside: 0 }, kind: 'conversation', participants: [PLANNER] },
-          { id: `${ask}`, project: PROJECT, effort: THREADS, first: `${ask}`, last: `${answer}`, lastFrom: 'owner', unread: 1, finished: false, filings: { agent: 0, default: 0, unfiled: 0, aside: 0 }, kind: 'conversation', participants: [BUILDER] },
+          { id: `${plan}`, project: PROJECT, effort: INBOX, first: `${plan}`, firstLine: 'a plan to read', last: `${plan}`, lastFrom: 'plan/planner', unread: 1, finished: false, filings: { agent: 0, default: 0, unfiled: 0, aside: 0 }, kind: 'conversation', participants: [PLANNER] },
+          { id: `${ask}`, project: PROJECT, effort: THREADS, first: `${ask}`, firstLine: 'which of the two?', last: `${answer}`, lastFrom: 'owner', unread: 1, finished: false, filings: { agent: 0, default: 0, unfiled: 0, aside: 0 }, kind: 'conversation', participants: [BUILDER] },
         ],
         total: { threads: 2, unread: 2 },
       });
@@ -71,7 +73,8 @@ export function threadReadsSuite(openBoard) {
       await listed(signal, { open: true, limit: 0 }, ({ total }) => total.unread === 1, 'the read is counted');
       await board.portAs(owner).recordInTheLog(owner, { about: plan, request: placeRequest({ effort: THREADS }) });
       await listed(signal, { open: true, effort: THREADS }, areExactly(plan, ask), 'the placed thread is listed under its new effort');
-      assert.deepEqual([await listing({ open: true, limit: 0, effort: INBOX }), idsIn(await listing({ effort: INBOX }))], [{ threads: [], total: { threads: 0, unread: 0 } }, []]);
+      const emptyInbox = await listing({ open: true, limit: 0, effort: INBOX });
+      assert.deepEqual([emptyInbox.threads, emptyInbox.total, idsIn(await listing({ effort: INBOX }))], [[], { threads: 0, unread: 0 }, []]);
       await board.portAs(owner).recordInTheLog(owner, { about: plan, request: finishRequest() });
       const open = await listed(signal, { open: true }, areExactly(ask), 'the finished thread is not listed among the open');
       assert.deepEqual([open.total, idsIn(await listing({}))], [{ threads: 1, unread: 1 }, [plan, ask].map(String)]);
@@ -90,6 +93,41 @@ export function threadReadsSuite(openBoard) {
       const given = await listed(signal, { open: true }, (page) => areExactly(ask)(page) && page.threads[0].last === `${other}`, 'the move is listed in both threads');
       assert.deepEqual(given.total, { threads: 1, unread: 1 });
       for (const [reader, id] of [[owner, other], [planner, ask]]) await assert.rejects(board.portAs(reader).thread(reader, id), (error) => error instanceof BoardRefusal && error.code === 'unknown-thread');
+    });
+
+    test('A70, A71, A72: a reader with cross-agent grants lists agent-to-agent threads beside its own with firstLine, filters by --of, reads them, and sees unchanged on matching revision', async ({ signal }) => {
+      await board.grant({
+        members: {
+          [owner]: { address: ['run/*', `${planner}`], read: [`${builder}`], inbox: [`${planner}`] },
+          [builder]: { address: [`${owner}`, `${planner}`], record: [`${owner}`], project: PROJECT, effort: THREADS, role: 'builder' },
+          [planner]: { address: [`${owner}`, `${builder}`], record: [`${owner}`], project: PROJECT, effort: INBOX },
+        },
+      });
+      await board.start();
+      const own = await post('owner ask');
+      const peer = await post('\n  peer review please  \nsecond line', { from: builder, to: planner });
+      await post('looks good', { from: planner, to: builder, replyTo: peer });
+      const page = await listed(signal, {}, areExactly(peer, own), 'both peer and own threads are listed');
+      assert.equal(page.threads[0].firstLine, 'peer review please');
+      assert.equal(page.threads[0].unread, 0);
+      assert.equal(page.threads[0].finished, false);
+      assert.equal(page.threads[1].firstLine, 'owner ask');
+      assert.equal(page.threads[1].unread, 1);
+
+      const onlyPlanner = await listing({ of: planner });
+      assert.deepEqual(idsIn(onlyPlanner), [`${peer}`]);
+      const onlyOwner = await listing({ of: owner });
+      assert.deepEqual(idsIn(onlyOwner), [`${own}`]);
+
+      const peerPosts = await board.portAs(owner).thread(owner, peer);
+      assert.deepEqual(peerPosts.map(({ text }) => text), ['\n  peer review please  \nsecond line']);
+
+      const same = await listing({ ifChanged: page.revision });
+      assert.deepEqual(same, { unchanged: true, revision: page.revision });
+
+      const newer = await post('follow-up', { from: builder, to: planner, thread: peer });
+      const after = await listed(signal, { ifChanged: page.revision }, (given) => given.unchanged !== true && given.threads?.[0]?.last === `${newer}`, 'revision advances after a new peer post');
+      assert.notEqual(after.revision, page.revision);
     });
   });
 }

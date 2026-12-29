@@ -99,46 +99,52 @@ export function openLocalBoard(root, timing, { running, env, harnessLives = harn
   const waiting = { ...timing, askForForwarder: forwarderAskedForEachSlice(starter, timing) };
   const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives });
   const { operations, launched } = afterOpening(root, starter, timing.clock.now, {
-    post: (message) => post(folder, message, timingAndStarter),
-    take: (member, { timeout } = {}) => take(folder, member, timeout, waiting),
-    markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
-    recordInTheLog: (member, asked) => recordInTheLog(folder, member, asked, timingAndStarter),
-    heartbeat: async (member, ttl) => {
-      await tidyOutbox(folder, await ownFoldersOf(folder, member), timing);
-      return members.heartbeat(member, ttl);
+    needingForwarder: {
+      post: (message) => post(folder, message, timingAndStarter),
+      take: (member, { timeout } = {}) => take(folder, member, timeout, waiting),
+      markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
+      recordInTheLog: (member, asked) => recordInTheLog(folder, member, asked, timingAndStarter),
+      nextUnread: (member, { session, holder, timeout, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout, new Set(except.map(String)), waiting),
     },
-    recordBaseline: members.recordBaseline,
-    recordLayer: members.recordLayer,
-    memberState: members.memberState,
-    successorOf: async (member) => successorOf(await readGrants(folder.grants), member),
-    members: async (reader) => {
-      const { listed, lookUps } = await membersShownTo(folder, reader, members.memberState);
-      return withStates(listed, lookUps);
+    ownWrites: {
+      heartbeat: async (member, ttl) => {
+        await tidyOutbox(folder, await ownFoldersOf(folder, member), timing);
+        return members.heartbeat(member, ttl);
+      },
+      recordBaseline: members.recordBaseline,
+      recordLayer: members.recordLayer,
+      startRun: async (member, session, { holder, keptForItsHolder, prompted } = {}) => {
+        await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session, holder, keptForItsHolder, prompted }, read), timing);
+      },
+      commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session, ids, at, follows, holder }, read), timing),
+      releaseHandOver: async (member, { session, ids, holder }) => {
+        await changeWakeRecord(folder, member, (record, read) => withHandOverReleased(record, { session, ids, holder }, read), timing);
+      },
+      changeTurn: (member, change) => TURN_RECORDS.change(folder, member, change, timing),
     },
-    facts: (reader, id) => facts(folder, reader, id),
-    present: members.present,
-    ownPresence: members.ownPresence,
-    posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
-    inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
-    nextUnread: (member, { session, holder, timeout, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout, new Set(except.map(String)), waiting),
-    startRun: async (member, session, { holder, keptForItsHolder, prompted } = {}) => {
-      await changeWakeRecord(folder, member, (record, read) => withRunStarted(record, { session, holder, keptForItsHolder, prompted }, read), timing);
+    reads: {
+      memberState: members.memberState,
+      successorOf: async (member) => successorOf(await readGrants(folder.grants), member),
+      members: async (reader) => {
+        const { listed, lookUps } = await membersShownTo(folder, reader, members.memberState);
+        return withStates(listed, lookUps);
+      },
+      facts: (reader, id) => facts(folder, reader, id),
+      present: members.present,
+      ownPresence: members.ownPresence,
+      posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
+      inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
+      conversationsUnder: async (member, holder) => conversationsUnder((await readWakeRecord(await ownFoldersOf(folder, member))).record, holder),
+      show: (reader, id) => show(folder, reader, id),
+      armedReceiver: members.armedReceiver,
+      unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder }),
+      lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
+      turn: async (member) => (await TURN_RECORDS.read(await ownFoldersOf(folder, member))).record,
+      threads: (reader, asked) => threads(folder, reader, asked, members.memberState),
+      thread: (reader, id) => threadGiven(folder, reader, id),
+      records: (reader, { after } = {}) => readRecords(folder, reader, after),
+      mayPost: (member) => grantedToPost(folder, member),
     },
-    conversationsUnder: async (member, holder) => conversationsUnder((await readWakeRecord(await ownFoldersOf(folder, member))).record, holder),
-    commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read) => withWake(record, { session, ids, at, follows, holder }, read), timing),
-    releaseHandOver: async (member, { session, ids, holder }) => {
-      await changeWakeRecord(folder, member, (record, read) => withHandOverReleased(record, { session, ids, holder }, read), timing);
-    },
-    show: (reader, id) => show(folder, reader, id),
-    armedReceiver: members.armedReceiver,
-    unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder }),
-    lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
-    turn: async (member) => (await TURN_RECORDS.read(await ownFoldersOf(folder, member))).record,
-    changeTurn: (member, change) => TURN_RECORDS.change(folder, member, change, timing),
-    threads: (reader, asked) => threads(folder, reader, asked, members.memberState),
-    thread: (reader, id) => threadGiven(folder, reader, id),
-    records: (reader, { after } = {}) => readRecords(folder, reader, after),
-    mayPost: (member) => grantedToPost(folder, member),
   });
   return { port: asPort(operations), close: launched };
 }

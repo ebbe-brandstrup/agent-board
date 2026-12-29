@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
+import { mayShow } from './grants.mjs';
 import { BoardId } from './ids.mjs';
-import { MemberId } from './member-id.mjs';
+import { MemberId, requireMemberId } from './member-id.mjs';
+import { memberListOf } from './member-list.mjs';
 import { FILED_BY } from './records.mjs';
 import { BoardRefusal } from './refusal.mjs';
 import { holding, parsedJson, shaped } from './shape.mjs';
-import { threadFor, THREAD_KINDS } from './threads.mjs';
+import { isPartyTo, threadFor, THREAD_KINDS } from './threads.mjs';
 
 /** How many threads a page of a listing gives where its reader does not say, and the most it gives whatever the reader says. */
 export const DEFAULT_THREADS = 50;
@@ -25,7 +27,7 @@ export const LABEL_PARTS = Object.freeze(['state', 'unread', 'kind', 'project', 
 const REFUSAL = { code: 'bad-record', what: 'what the board keeps of a thread' };
 const EMPTIED = { id: 'text', emptied: 'boolean' };
 const THREAD = {
-  id: 'text', project: 'line?', effort: 'line?', first: 'text', last: 'text', lastFrom: 'text', unread: 'count', finished: 'boolean', filings: 'object', kind: 'text', participants: 'list',
+  id: 'text', project: 'line?', effort: 'line?', firstLine: 'line?', first: 'text', last: 'text', lastFrom: 'text', unread: 'count', finished: 'boolean', filings: 'object', kind: 'text', participants: 'list',
 };
 const FILINGS = Object.fromEntries(FILED_BY.map((mark) => [mark, 'count']));
 
@@ -49,24 +51,76 @@ const FILINGS = Object.fromEntries(FILED_BY.map((mark) => [mark, 'count']));
  */
 
 /**
- * The entries of one thread, one for each member a post that was ever in it is from or to.
+ * The entries of one thread: one for each participant when `grants` is omitted, or, when `grants` is
+ * given, one for each participant, each defined member whose grants admit at least one post in `held`,
+ * and each member in `existingReaders` (which receives an `emptied` entry if it can no longer see any
+ * post in the thread).
  *
  * @param {BoardId} id
  * @param {{ place: number, address?: { from?: MemberId, to?: MemberId }, record?: import('./records.mjs').Post | import('./records.mjs').Fact | import('./records.mjs').RecurringFact }[]} held
- *   every post that was ever in the thread, each fact of one that ends its being unread and every fact
- *   in their logs, each with its place in the board's order; for a post, whom it is between; and no
- *   `record` where it cannot be read, which leaves it out of the thread
+ * @param {import('./grants.mjs').Grants} [grants]
+ * @param {{ existingReaders?: Iterable<MemberId> }} [options]
  * @returns {{ member: MemberId, label: string, text: string }[]}
  */
-export function entriesOf(id, held) {
+export function entriesOf(id, held, grants, { existingReaders = [] } = {}) {
   const inOrder = held.filter(({ record }) => record !== undefined).sort((one, other) => one.place - other.place);
   const records = inOrder.map(({ record }) => record);
   const placeOf = (post) => inOrder.find(({ record }) => record.kind === 'post' && record.id.equals(post)).place;
   const members = new Map(held.flatMap(({ address }) => [address?.from, address?.to]).filter((member) => member !== undefined).map((member) => [member.toString(), member]));
+  if (grants !== undefined) {
+    const addresses = held.map(({ address }) => address).filter((address) => address !== undefined);
+    for (const key of grants.members.keys()) {
+      const candidate = MemberId.parse(key);
+      if (addresses.some((address) => mayShow(grants, candidate, address))) members.set(key, candidate);
+    }
+    for (const reader of existingReaders) members.set(reader.toString(), reader);
+  }
   return [...members.values()].map((member) => {
-    const thread = threadFor(member, { id, records });
+    const maySee = grants === undefined ? undefined : (post) => isPartyTo(member, post) || mayShow(grants, member, post);
+    const thread = threadFor(member, { id, records, ...(maySee === undefined ? {} : { maySee }) });
     return { member, label: threadLabel({ id, thread, place: thread === undefined ? 0 : placeOf(thread.last) }), text: serialiseThread(id, thread) };
   });
+}
+
+/**
+ * Deterministic opaque revision token for a reader's view of threads (`--if-changed`).
+ *
+ * @param {unknown} parts canonical inputs representing everything that can change a reader's threads
+ * @returns {string} 32-character hex digest
+ */
+export function threadRevision(parts) {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, DIGEST_LENGTH);
+}
+
+/**
+ * Canonical digest of the grants affecting one reader's thread listing on a local board: its `read`
+ * and `inbox` sets, the descriptions of members it may address, and all retirements.
+ *
+ * @param {import('./grants.mjs').Grants} grants
+ * @param {MemberId} reader
+ * @returns {string}
+ */
+export function readerGrantsDigest(grants, reader) {
+  const permissions = grants.members.get(reader.toString());
+  const read = [...(permissions?.mayRead ?? [])].sort();
+  const inbox = [...(permissions?.mayReadInbox ?? [])].sort();
+  const addressable = memberListOf(grants, reader).map(({ id, project, effort, role }) => ({ id: id.toString(), project, effort, role }));
+  const retired = [...grants.retired].sort(([a], [b]) => a.localeCompare(b)).map(([member, successor]) => [member, successor.toString()]);
+  return threadRevision({ read, inbox, addressable, retired });
+}
+
+/**
+ * Canonical SHA-256 hex digest of every member's `read`/`inbox` grants and every retirement on the
+ * board, used by the NATS forwarder to detect when thread entries must be republished.
+ *
+ * @param {import('./grants.mjs').Grants} grants
+ * @returns {string}
+ */
+export function grantsSnapshotHash(grants) {
+  const members = [...grants.members].sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, permissions]) => [id, [...permissions.mayRead].sort(), [...permissions.mayReadInbox].sort()]);
+  const retired = [...grants.retired].sort(([a], [b]) => a.localeCompare(b)).map(([member, successor]) => [member, successor.toString()]);
+  return createHash('sha256').update(JSON.stringify({ members, retired })).digest('hex');
 }
 
 /** @param {string | undefined} line @returns {string} what a label holds of a thread's project or effort */
@@ -131,16 +185,51 @@ export function parseThread(text) {
  * @returns {ListingAsked}
  * @throws {BoardRefusal} `bad-position` for an `after` no page gives
  */
-export function listingAsked({ open = false, kinds = [], project, effort, after, limit = DEFAULT_THREADS } = {}) {
+export function listingAsked({ open = false, kinds = [], project, effort, of, ifChanged, after, limit = DEFAULT_THREADS } = {}) {
   return Object.freeze({
     ...(open ? { state: 'open' } : {}),
     kinds: kinds.length === 0 ? LISTED_KINDS : [...new Set(kinds)],
     ...(project === undefined ? {} : { project: tokenOf(project) }),
     ...(effort === undefined ? {} : { effort: tokenOf(effort) }),
+    ...(of === undefined ? {} : { of: requireMemberId(of) }),
+    ...(ifChanged === undefined ? {} : { ifChanged }),
     before: after === undefined ? Infinity : placeIn(after),
     limit: Math.min(limit, MAX_THREADS),
     counted: open && after === undefined,
   });
+}
+
+/**
+ * Pure walk (`src/walk.mjs`) that scans precomputed thread entries in descending `place` order when
+ * filtering by `--of <member>`, yielding `{ ask: 'entries', ids }` batches and returning the page,
+ * its `next` cursor, and (when `asked.counted`) the matching labels for `totalOf`.
+ *
+ * @param {ThreadLabel[]} labels
+ * @param {ListingAsked & { of: MemberId }} asked
+ * @param {number} batchSize
+ * @returns {Generator<{ ask: 'entries', ids: string[] }, { given: Thread[], next: string | undefined, matchedLabels: ThreadLabel[] }, (Thread | { id: unknown, unreadable: string } | undefined)[]>}
+ */
+export function* filteredPageWalk(labels, asked, batchSize) {
+  if (!asked.counted && asked.limit === 0) return { given: [], next: undefined, matchedLabels: [] };
+  const of = asked.of;
+  const candidates = labels
+    .filter((label) => isListed(label, asked) && (asked.counted || label.place < asked.before))
+    .sort((one, other) => other.place - one.place);
+  const matched = [];
+  for (let at = 0; at < candidates.length; at += batchSize) {
+    const slice = candidates.slice(at, at + batchSize);
+    const entries = yield { ask: 'entries', ids: slice.map(({ id }) => id) };
+    for (let index = 0; index < slice.length; index += 1) {
+      const entry = entries[index];
+      if (entry === undefined || entry.unreadable !== undefined) continue;
+      if (entry.participants.some((member) => member.equals(of))) matched.push({ label: slice[index], entry });
+    }
+    if (!asked.counted && matched.length > asked.limit) break;
+  }
+  const pageMatches = asked.counted ? matched.filter(({ label }) => label.place < asked.before) : matched;
+  const given = pageMatches.slice(0, asked.limit);
+  const next = given.length > 0 && pageMatches.length > given.length ? String(given.at(-1).label.place) : undefined;
+  return { given: given.map(({ entry }) => entry), next, matchedLabels: matched.map(({ label }) => label) };
 }
 
 /**

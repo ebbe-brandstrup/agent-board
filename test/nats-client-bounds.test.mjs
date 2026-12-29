@@ -1,8 +1,9 @@
 import { settles, test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { TimeoutError } from '@nats-io/nats-core';
-import { NeverAnswered } from '../src/nats/asking-again.mjs';
-import { clientOver } from '../src/nats/board-client.mjs';
+import { askedAgain, NeverAnswered } from '../src/nats/asking-again.mjs';
+import { boundedConnection, clientOver } from '../src/nats/board-client.mjs';
+import { reconnecting } from '../src/nats/reconnecting.mjs';
 import { settlingEveryRequest } from '../src/nats/settled-requests.mjs';
 import { timingOf } from '../src/timing.mjs';
 import { boundedClock } from './support/values/clock.mjs';
@@ -49,3 +50,46 @@ for (const [what, ask] of Object.entries({ ...READS, ...WRITES })) {
     await assert.rejects(settles(t.signal, waiting, 'the ask ends with the run'), (error) => error === stop.signal.reason);
   });
 }
+
+test('A76: boundedConnection clamps both request timeout and requestStored within by deadline and rejects past deadline', async () => {
+  const clock = boundedClock();
+  const seen = [];
+  const raw = {
+    isClosed: () => false,
+    request: async (_s, _d, opts) => { seen.push(['request', Object.fromEntries(Object.entries(opts))]); return 'ok'; },
+    requestStored: async (_s, _d, opts) => { seen.push(['stored', opts.within]); return []; },
+  };
+  const bounded = boundedConnection(raw, { clock, deadline: clock.now() + 250, requestWait: 5000 });
+  await bounded.request('a', undefined, { timeout: 5000 });
+  await bounded.requestStored('b', undefined, { within: 5000 });
+  assert.deepEqual(seen, [['request', { timeout: 250 }], ['stored', 250]]);
+  await clock.sleep(250);
+  await assert.rejects(() => bounded.request('a', undefined, { timeout: 5000 }), TimeoutError);
+  await assert.rejects(() => bounded.requestStored('b', undefined, { within: 5000 }), TimeoutError);
+});
+
+test('A76: askedAgain fails fast past an absolute deadline without issuing another request', async () => {
+  const clock = boundedClock();
+  const deadline = clock.now() + 100;
+  await clock.sleep(100);
+  let calls = 0;
+  await assert.rejects(askedAgain({ isClosed: () => false }, async () => { calls += 1; return 'ok'; }, { clock, deadline }), NeverAnswered);
+  assert.equal(calls, 0);
+});
+
+test('A76: reconnecting with boundReconnects bounds reconnect open() and close() without rejecting an already-open connection', async () => {
+  const clock = boundedClock();
+  let isClosed = false;
+  let connects = 0;
+  const conn = reconnecting(async () => {
+    connects += 1;
+    if (connects === 1) return { isClosed: () => isClosed, close: async () => {}, whileOpen: (p) => p };
+    return new Promise(() => {});
+  }, 'nats://stub', { untilReached: { deadline: clock.now() + 100, clock }, boundReconnects: true });
+  await conn.open();
+  await clock.sleep(100);
+  await conn.open(); // already-open connection succeeds even at deadline
+  isClosed = true;
+  await assert.rejects(conn.open(), (error) => error.code === 'no-board');
+  await conn.close(); // does not hang waiting for abandoned reconnect
+});

@@ -15,11 +15,11 @@ Read the current implementation across the six items in the ROADMAP entry:
 5. **A bound on `post`:** `src/forwarder/submission.mjs` already supports `timing.deadline` and returns `queued: 'time-limit'` internally (used by `board-read`), but `board post` exposes no `--timeout <ms>`. Contract conflict: `queued` is a closed set (`no-forwarder`, `unreachable`) under `ANSWER_VERSION = 1` — adding a third value to `queued` would bump `ANSWER_VERSION` to `2`, whereas a separate field (or a different shape) keeps `version: 1`.
 6. **A read that starts nothing:** `src/local/board-waits.mjs` (`afterOpening`) calls `starter.ensure()` on every local port operation, including read-only ones (`threads`, `thread`, `members`, `state`, `present`, `show`, `facts`, `posts`, `inbox`).
 
-Opened brainstorming with the captain on the primary shape choice for listing threads between agents (unified reader view vs per-member `--of`).
+Opened brainstorming with the project owner on the primary shape choice for listing threads between agents (unified reader view vs per-member `--of`).
 
 ## 2026-12-29 — Design decisions
 
-- **Captain's pick on cross-agent threads:** One unified listing on `board threads --as <reader>` of every thread the reader may see (`mayShow`), newest first, paginated, with an optional `--of <member>` filter to one member.
+- **Owner's pick on cross-agent threads:** One unified listing on `board threads --as <reader>` of every thread the reader may see (`mayShow`), newest first, paginated, with an optional `--of <member>` filter to one member.
 - **`unread` and `finished` for threads the reader is not a party to:**
   - `unread` stays "visible messages to `<reader>` that are unread" -> `0` for observed threads. Keeps `ANSWER_VERSION = 1` (always a number) and prevents un-clearable unread counts on `total.unread` (since `<reader>` cannot `board read` another member's messages).
   - `finished` stays "whether `<reader>` marked the thread finished with no own post since" -> `false` for observed threads (since `<reader>` cannot `board finish` a thread it is not a party to). Keeps `ANSWER_VERSION = 1` (always a boolean).
@@ -135,11 +135,11 @@ Grouping R1–R9 findings by mechanism shows three repeating clusters:
    - *Root cause:* Four call sites (`reasking`, `writing`, `lastMessages`, `reconnecting`) each independently managed timeouts.
    - *Simpler shape:* ONE deadline-bounded `nc` wrapper (`boundedConnection`) clamping every `nc.request` dynamically by `deadline - clock.now()` and failing fast past `deadline`, shared by `jsm`, `js`, `writing`, and `requestStored` whenever `deadline < Infinity && !recordsItsEnd` (leaving `take` on raw `nc` and `finishingStop` on `patienceOf`), plus `boundReconnects: !recordsItsEnd` in `reconnecting.mjs`. No trade-off; strictly simpler.
 
-Putting the trade-offs of (1) and (2) to the captain before rewriting the design and plan.
+Putting the trade-offs of (1) and (2) to the project owner before rewriting the design and plan.
 
-## 2026-12-29 — Captain picked option 1; simplified design & plan rewritten
+## 2026-12-29 — Owner picked option 1; simplified design & plan rewritten
 
-Captain picked option 1 (simplify both local and NATS to single-path designs) and asked us to verify that keeping local readers without cross-agent grants on `views.threadEntries(reader)` is not the same split by another name.
+Project owner picked option 1 (simplify both local and NATS to single-path designs) and asked us to verify that keeping local readers without cross-agent grants on `views.threadEntries(reader)` is not the same split by another name.
 
 Check:
 - The old split was *per-thread inside a cross-agent reader* (mixing reused entries of other members with computed threads in the same listing), creating seams around candidate counting, `emptied` entries, `--of` narrowing order, `finished` parity, and `ViewNotRead` labels.
@@ -156,3 +156,9 @@ Fresh reviewer on `9656726` confirmed the simplified single-path architecture is
 1. `boundedConnection` wraps both `nc.request` (`opts.timeout`) and `nc.requestStored` (`opts.within`), passed into `pageFrom` and `lastMessages` in `board-client.mjs` with `deadline` in `askedFor`.
 2. `reconnecting.mjs` `open()` short-circuits `isOpen()` (`closed || isOpen() || (wasReached && !boundReconnects)`) so `firstReached` bounds only initial connects and actual reconnects.
 3. `threadsPublished` explicitly `break`s on `facts.length === 0` while `return`ing early on `!publishedPastFaults(...)` or `revision === undefined` so `thread.=.grants` is never advanced after an incomplete re-walk.
+
+## 2026-12-29 — Effort closed
+
+- **What shipped:** Cross-agent `board threads` and `board thread` (with `--of <id>`, `firstLine`, `revision`, and `--if-changed <token>`), `BOARD_FORM = '9-owner-reads'`, optional `--timeout <ms>` on `board post` returning `{ version: 1, id, pending: true, means }` without changing `ANSWER_VERSION = 1` or the closed `queued` set, three-tier local `afterOpening` so reads start no forwarder and create no absent folder, and stated `0.N.x` / `0.x` / `1.x.y` release-line compatibility promises in `docs/cli-reference.md` and `README.md`.
+- **What went wrong getting there:** Early design rounds accumulated three multi-path heuristics (local entry reuse, NATS incremental grants diffing, and scattered NATS timeout clamps) that produced repeating review findings across R1–R9 until we grouped the root causes and replaced all three with single-path designs. During implementation, minor snags (`no-restricted-syntax` on `.timeout` reads, non-async `boundedConnection` methods, `writeAfter` stubbing in `test/nats-pass.test.mjs`, and `noThread` import location) were caught and fixed immediately by the quick gate.
+- **What was recorded for later, and where:** The two deferred items from the roadmap entry — leaving a thread and searching messages by text — were moved to `FUTURE_IDEAS.md`.

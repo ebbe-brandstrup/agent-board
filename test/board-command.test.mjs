@@ -186,16 +186,34 @@ test('board place given neither a project nor an effort is a bad invocation, wit
 
 test('board threads asks the port for the threads its options name, and says beside its answer what each state of those in them means', async () => {
   const asked = [];
-  const given = { threads: [{ id: THREAD, participants: [{ id: 'run/critic', state: 'deaf' }, { id: 'run/builder', state: 'working' }] }, { id: POST, unreadable: 'why' }], next: '7', total: { threads: 3, unread: 1 } };
+  const given = { threads: [{ id: THREAD, participants: [{ id: 'run/critic', state: 'deaf' }, { id: 'run/builder', state: 'working' }] }, { id: POST, unreadable: 'why' }], revision: 'rev-1', next: '7', total: { threads: 3, unread: 1 } };
   const io = { port: async () => ({ threads: async (reader, listing) => { asked.push([String(reader), listing]); return given; } }) };
-  const all = await runCommand(['threads', '--as', 'owner', '--open', '--kind', 'aside', '--kind', 'conversation', '--project', 'p', '--effort', 'e', '--after', '9', '--limit', '0'], io);
+  const all = await runCommand(['threads', '--as', 'owner', '--open', '--kind', 'aside', '--kind', 'conversation', '--project', 'p', '--effort', 'e', '--of', 'run/builder', '--if-changed', 'rev-0', '--after', '9', '--limit', '0'], io);
   await runCommand(['threads', '--as', 'owner'], io);
   assert.deepEqual(asked, [
-    ['owner', { open: true, kinds: ['aside', 'conversation'], project: 'p', effort: 'e', after: '9', limit: 0 }],
-    ['owner', { open: false, kinds: undefined, project: undefined, effort: undefined, after: undefined, limit: undefined }],
+    ['owner', { open: true, kinds: ['aside', 'conversation'], project: 'p', effort: 'e', of: MemberId.parse('run/builder'), ifChanged: 'rev-0', after: '9', limit: 0 }],
+    ['owner', { open: false, kinds: undefined, project: undefined, effort: undefined, of: undefined, ifChanged: undefined, after: undefined, limit: undefined }],
   ]);
   const { means, ...answer } = all.value;
   assert.deepEqual([all.exitCode, answer, Object.keys(means).sort()], [0, { version: 1, ...given }, ['deaf', 'working']]);
+});
+
+test('A72: board threads passes through { unchanged: true, revision } with version 1 and no means', async () => {
+  const io = { port: async () => ({ threads: async () => ({ unchanged: true, revision: 'rev-1' }) }) };
+  const { exitCode, value } = await runCommand(['threads', '--as', 'owner', '--if-changed', 'rev-1'], io);
+  assert.deepEqual([exitCode, value], [0, { version: 1, unchanged: true, revision: 'rev-1' }]);
+});
+
+test('A76: board post forwards --timeout to io.port and prints pending answers', async () => {
+  const asked = [];
+  const io = {
+    port: async (options) => {
+      asked.push(options);
+      return { post: async () => ({ id: POST, pending: true, means: 'still waiting' }) };
+    },
+  };
+  const { exitCode, value } = await runCommand(['post', '--from', 'owner', '--to', 'run/critic', '--timeout', '500', 'hi'], io);
+  assert.deepEqual([exitCode, value, asked], [0, { version: 1, id: POST, pending: true, means: 'still waiting' }, [{ timeout: 500 }]]);
 });
 
 test("board thread prints the posts the port gives of the thread, for the member named", async () => {
@@ -224,9 +242,11 @@ test('board members prints the members the port gives the one named, and what ea
 /** A port that holds one member's turn record, whose turn has the typed message `POST`, and the thread `THREAD` alone. */
 function turnPort() {
   const held = { record: withPrompt(EMPTY_TURN_RECORD, { id: POST, turn: 't1', text: 'one' }) };
+  const critic = MemberId.parse('run/critic');
+  const owner = MemberId.parse('owner');
   return { held, port: {
     changeTurn: async (member, change) => { held.member = String(member); held.record = await change(held.record); return held.record; },
-    thread: async (_, id) => { if (String(id) !== THREAD) throw new BoardRefusal('unknown-thread', 'why'); return []; },
+    thread: async (_, id) => { if (String(id) !== THREAD) throw new BoardRefusal('unknown-thread', 'why'); return [{ id: POST, from: owner, to: critic }]; },
   } };
 }
 
@@ -246,6 +266,15 @@ test('board ask refuses a message the turn does not hold and a thread the board 
   const refusalOf = async (args) => { const { exitCode, value } = await runCommand(['ask', ...args, '--as', 'run/critic'], { port: async () => port }); return [exitCode, value.refused]; };
   assert.deepEqual(await refusalOf(['new', '--message', other]), [2, 'bad-invocation']);
   assert.deepEqual(await refusalOf([other]), [1, 'unknown-thread']);
+  assert.deepEqual(held.record, before);
+});
+
+test('A78: board ask refuses a visible cross-agent thread that the caller is not a party to', async () => {
+  const { held, port } = turnPort();
+  const before = held.record;
+  const crossOnly = { ...port, thread: async () => [{ id: POST, from: MemberId.parse('run/a'), to: MemberId.parse('run/b') }] };
+  const { exitCode, value } = await runCommand(['ask', THREAD, '--as', 'run/critic'], { port: async () => crossOnly });
+  assert.deepEqual([exitCode, value.refused], [1, 'unknown-thread']);
   assert.deepEqual(held.record, before);
 });
 

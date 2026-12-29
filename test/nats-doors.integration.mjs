@@ -256,6 +256,8 @@ test('against a server that accepts and never answers a command with a --timeout
   const received = await runCommand('board-receive', ['--as', critic, '--harness', 'pi', '--session', 'a-pi-session', '--timeout', '1500'], asCritic);
   assert.deepEqual([received.status, received.stdout], [1, ''], received.stderr);
   assert.match(received.stderr, /^board-receive: no-board: .*time limit/);
+  const posted = await runCommand('board', ['post', '--from', critic, '--to', builder, '--timeout', '1500', 'bounded'], asCritic);
+  assert.deepEqual([posted.status, JSON.parse(posted.stdout).refused], [1, 'no-board'], posted.stderr);
 });
 
 test('a forwarder, a watching recorder and a receiver told to stop while a server that accepts and never answers holds their connect say so and end', async (t) => {

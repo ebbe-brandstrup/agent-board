@@ -1,10 +1,11 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { createAccount } from '@nats-io/nkeys';
+import { BoardId } from '../src/ids.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { credentialFrom, mintCredential } from '../src/nats/credential.mjs';
-import { factFilters, forwarderPermissions, inboxFilters, installationPermissions, mayPostUnder, permissionsFor, postFilters, postFiltersUnder } from '../src/nats/permissions.mjs';
+import { factFilters, forwarderPermissions, inboxFilters, installationPermissions, mayPostUnder, mayShowUnder, permissionsFor, postFilters, postFiltersUnder, threadIndexFilters } from '../src/nats/permissions.mjs';
 import { SLOTS } from '../src/nats/layout.mjs';
 import { SUBJECTS } from '../src/nats/subjects.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
@@ -233,16 +234,46 @@ test('a member that posts nothing may list, under each of its views, every filte
   for (const filter of filters) assert.equal(listed.filter((one) => one === filter).length, SUBJECTS.views(watcher).length, filter);
 });
 
-test("a member reads and lists its own entries of threads and which posts to it and from it a thread holds, and of no other member's", () => {
+test("A70, A72: a member reads and lists its own entries of threads, the followed marker, and the directional thread indexes its grants admit, and never thread.=.grants", () => {
   const named = allowedOf(critic).filter((subject) => /\.THREADS\b|board\.thread\./.test(subject));
   const views = SUBJECTS.views(critic);
-  const [toIt, fromIt] = SUBJECTS.ofMemberInThread('*', critic);
+  const indexes = [
+    SUBJECTS.toMemberInThread('*', critic),
+    SUBJECTS.fromMemberInThread('*', builder),
+    SUBJECTS.fromMemberInThread('*', critic),
+  ];
   assert.deepEqual(new Set(named), new Set([
     '$JS.API.DIRECT.GET.THREADS.thread.run/critic.>',
+    '$JS.API.DIRECT.GET.THREADS.thread.=',
     ...views.flatMap((view) => [
       `$JS.API.CONSUMER.CREATE.THREADS.${view}.thread.run/critic.>`, `$JS.API.CONSUMER.INFO.THREADS.${view}`, `$JS.API.CONSUMER.DELETE.THREADS.${view}`,
-      ...[toIt, fromIt].map((filter) => `$JS.API.CONSUMER.CREATE.BOARD.${view}.${filter}`),
+      ...indexes.map((filter) => `$JS.API.CONSUMER.CREATE.BOARD.${view}.${filter}`),
     ]),
+  ]));
+  assert.ok(!allowedOf(critic).some((subject) => subject.includes(SUBJECTS.threadsGrants)));
+});
+
+test('A70: mayShowUnder and threadIndexFilters match a credential’s directional read and inbox grants', () => {
+  const owner = MemberId.parse('owner');
+  const a = MemberId.parse('run/a');
+  const b = MemberId.parse('run/b');
+  const c = MemberId.parse('run/c');
+  const mixed = grantsFrom({ members: { owner: { read: ['run/a'], inbox: ['run/b'] }, 'run/a': {}, 'run/b': {}, 'run/c': {} } });
+  const perms = permissionsFor(mixed, owner);
+  assert.equal(mayShowUnder(perms, { from: a, to: c }), true);
+  assert.equal(mayShowUnder(perms, { from: c, to: b }), true);
+  assert.equal(mayShowUnder(perms, { from: c, to: a }), false);
+  assert.equal(mayShowUnder(perms, { from: b, to: c }), false);
+  assert.equal(mayShowUnder(perms, undefined), false);
+  const thread = BoardId.parse('01JDQ0000000000000000000A0');
+  assert.deepEqual(new Set(threadIndexFilters(perms, thread)), new Set([
+    SUBJECTS.toMemberInThread(thread, owner),
+    SUBJECTS.toMemberInThread(thread, b),
+    SUBJECTS.fromMemberInThread(thread, owner),
+    SUBJECTS.fromMemberInThread(thread, a),
+  ]));
+  assert.deepEqual(new Set(threadIndexFilters(perms, thread, [a, c, a])), new Set([
+    SUBJECTS.fromMemberInThread(thread, a),
   ]));
 });
 

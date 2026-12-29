@@ -118,8 +118,8 @@ const NEVER_ASKED = new Set(['too-large']);
  */
 export async function answerAboutPost(make) {
   try {
-    const { queued } = await make();
-    return queued === undefined ? { taken: true } : { waits: true };
+    const { queued, pending } = await make();
+    return queued === undefined && pending === undefined ? { taken: true } : { waits: true };
   } catch (error) {
     if (!isRecorded(error) && !isOfOneMessage(error) && !NEVER_ASKED.has(error.code)) return { later: true };
     return error.code === 'board-failed' ? { failed: error.message } : { refused: `${error.code}: ${error.message}` };
@@ -160,7 +160,7 @@ async function isAnsweredBy(member, message, port) {
 
 async function latestFrom(port, member, owner, thread) {
   const posts = await orNothing(port.thread(member, BoardId.parse(thread)));
-  return posts?.findLast(({ from }) => from !== undefined && from.equals(owner))?.id.toString();
+  return posts?.findLast(({ from, to }) => from?.equals(owner) === true && to?.equals(member) === true)?.id.toString();
 }
 
 /** What the board gave, or undefined where it refused for good, as for a thread whose first post still waits. */

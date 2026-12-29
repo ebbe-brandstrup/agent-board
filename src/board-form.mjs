@@ -17,4 +17,4 @@
  * tests that hold what each board stores, written by hand, fail naming this value when what is
  * stored changes.
  */
-export const BOARD_FORM = '8-prompted';
+export const BOARD_FORM = '9-owner-reads';

@@ -2,7 +2,7 @@ import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { ANSWER_VERSION, isUnderstood, versioned } from '../src/answer-version.mjs';
 import { runCommand, runSingleCommand } from '../src/command.mjs';
-import { answerOfFinish, answerOfPost, answerOfRead, answerOfReopen, submitPost, submitRead } from '../src/forwarder/submission.mjs';
+import { answerOfFinish, answerOfPost, answerOfRead, answerOfReopen, submitPost, submitRead, TIME_LIMIT } from '../src/forwarder/submission.mjs';
 import { grantsFrom } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
@@ -24,9 +24,10 @@ const RAISE_IT = 'the form of an answer changed: where a reader written for the 
 /** Each form as `formOf` writes it: a `?` marks a field that is not always there. */
 const HELD = {
   version: 1,
-  threads: 'means:object next?:text threads:list of object total?:object',
+  threads: 'means:object next?:text revision:text threads:list of object total?:object',
+  'threads, unchanged': 'revision:text unchanged:boolean',
   'threads total': 'threads:number unread:number',
-  'a thread': 'effort?:text filings:object finished:boolean first:text id:text kind:text last:text lastFrom:text participants:list of object project?:text unread:number',
+  'a thread': 'effort?:text filings:object finished:boolean first:text firstLine?:text id:text kind:text last:text lastFrom:text participants:list of object project?:text unread:number',
   'its filings': 'agent:number aside:number default:number unfiled:number',
   'a participant': 'effort?:text id:text project?:text retiredTo?:text role?:text since?:text state:text',
   thread: 'posts:list of object',
@@ -41,6 +42,7 @@ const HELD = {
   'the means of a listing': 'deaf?:text listening?:text offline?:text retired?:text working?:text',
   unreadable: 'id:text unreadable:text',
   post: 'id:text thread:text',
+  'post, pending': 'id:text means:text pending:boolean',
   read: 'read:text', finish: 'finished:text', reopen: 'reopened:text',
   'post, waiting': 'id:text means:text queued:text why?:text',
   'read, waiting': 'means:text queued:text read:text why?:text',
@@ -101,11 +103,11 @@ async function page(asked, posts, members) {
   const listing = listingAsked(asked);
   const { given, next } = pageOf(labels, listing);
   const threads = given.filter(({ id }) => id === HEAD.toString()).map(() => thread);
-  return answerOfListing(listingGiven({ threads: await threadsShown(critic, threads, members), next, labels, asked: listing }));
+  return answerOfListing(listingGiven({ threads: await threadsShown(critic, threads, members), revision: 'rev-1', next, labels, asked: listing }));
 }
 
-/** A thread about nothing, read and finished, so it has nothing to count. */
-const DONE_WITH = [BARE_POST, factOf('read', { about: HEAD }), newRecurringFact({ id: MOVE, number: 1, fact: 'finished', about: HEAD, by: critic, at: AT })];
+/** A thread about nothing, read and finished, with a blank head post so firstLine is omitted. */
+const DONE_WITH = [postOf({ id: HEAD, text: '   \n\t ' }), factOf('read', { about: HEAD }), newRecurringFact({ id: MOVE, number: 1, fact: 'finished', about: HEAD, by: critic, at: AT })];
 /** A page with another after it and a total, its thread about something and unread; the last page of a listing that counts nothing, its thread `DONE_WITH`; and a total alone, with no thread. */
 const pages = () => Promise.all([
   page({ open: true, limit: 1 }, [postOf({ id: HEAD, stamp: { project: 'agent-board', effort: 'threads' } }), WHOLE_POST], { listed, lookUps }),
@@ -151,6 +153,7 @@ async function unconfirmed() {
 /** What makes each answer `HELD` holds the form of, in as many ways as show which of its fields are always there. */
 const MADE = {
   threads: pages,
+  'threads, unchanged': () => [answerOfListing({ unchanged: true, revision: 'rev-1' })],
   'threads total': async () => [(await pages())[0].total, (await page({ open: true }, DONE_WITH, { listed, lookUps })).total],
   'a thread': threadsListed,
   'its filings': async () => (await threadsListed()).map(({ filings }) => filings),
@@ -167,6 +170,7 @@ const MADE = {
   'the means of a listing': () => [EACH_STATE, []].flatMap((members) => [answerOfMembers(members), answerOfListing({ threads: [{ participants: members }] })]).map(({ means }) => means),
   unreadable: () => [postsShown()[2], threadStandIn(HEAD)],
   post: () => [WHOLE_POST, BARE_POST].map((held) => answerOfPost(held.id, { held })),
+  'post, pending': () => [answerOfPost(LATER, { queued: TIME_LIMIT })],
   read: async () => [answerOfRead(LATER, await recorded())],
   finish: async () => [answerOfFinish(HEAD, await recorded())],
   reopen: async () => [answerOfReopen(HEAD, await recorded())],

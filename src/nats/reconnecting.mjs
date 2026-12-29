@@ -38,7 +38,7 @@ import { stopOfTheRun } from './failures.mjs';
  * @param {string} where the board, as a refusal names it
  * @param {{ signal?: AbortSignal, untilReached?: { signal?: AbortSignal, deadline: number, clock: import('../system-clock.mjs').Clock } }} [run]
  */
-export function reconnecting(connect, where, { signal, untilReached = { deadline: Infinity } } = {}) {
+export function reconnecting(connect, where, { signal, untilReached = { deadline: Infinity }, boundReconnects = false } = {}) {
   let wasReached = false;
   let made;
   let current;
@@ -72,7 +72,7 @@ export function reconnecting(connect, where, { signal, untilReached = { deadline
   };
   const open = async ({ reachedBy = untilReached.deadline } = {}) => {
     if (!closed && !isOpen() && signal?.aborted) throw stopOfTheRun(signal.reason);
-    return unlessStopped(closed || wasReached ? connected : () => firstReached(reachedBy), signal);
+    return unlessStopped(closed || isOpen() || (wasReached && !boundReconnects) ? connected : () => firstReached(reachedBy), signal);
   };
   return {
     open,
@@ -88,7 +88,7 @@ export function reconnecting(connect, where, { signal, untilReached = { deadline
       closed = true;
       const closing = made?.then((client) => client.close(), () => {});
       const isStillBeingMade = current === undefined;
-      const isGivenUp = signal?.aborted || (!wasReached && (untilReached.signal?.aborted || isOver(untilReached.deadline)));
+      const isGivenUp = signal?.aborted || ((!wasReached || boundReconnects) && (untilReached.signal?.aborted || isOver(untilReached.deadline)));
       if (isStillBeingMade && isGivenUp) closing?.catch(() => {});
       else await closing;
     },
