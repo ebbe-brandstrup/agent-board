@@ -151,3 +151,13 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   | ended always false, and false in a turn | "ended in a turn" |
   | a heartbeat's lease not counted | the heartbeat row of `member-state` |
   | own session always, and never, in need | the turn-end cases of `receiver`, R2, R4, A8 |
+
+## 2026-12-29: what Task 2's readers found, and a gap that stays
+
+- One failed look at agy's process repeated the brief and the request, and the next good look repeated them again; the board of before gave nothing. The run was told in two ways:
+  the rule kept the known run, and the requests and the brief used the conversation's bare id.
+- Which of the two kept requests a hook weighs and writes was decided in the hook, with a copy in the simulation, and no case held that a hook keeps what it saw when it asks for
+  nothing. One pure function, `reachNow`, now decides all of it for both. **It departs from the plan,** which gave `reachDecision` the request to weigh. Lost: mending each place.
+- **A board that takes 2.5 s or more for each operation:** no hook of a turn asks. The hook has 5 s, and now writes the turn's record before it reads the member's, where the board of
+  before read first. The session is then out of reach after a turn, where before it was asked at the first call. A simple shape would remove most of it: the write already
+  has the record it wrote and could answer with it, so no read would follow. That changes an operation both boards and every harness share, so it is recorded as debt for the owner to judge.
