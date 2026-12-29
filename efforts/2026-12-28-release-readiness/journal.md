@@ -266,3 +266,12 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
 - A receiver that ends without arming is asked for once more with nothing typed only where the first request was made at a session's start or a model call. `HARNESSES.md` and `TECH_DEBT.md` said it never was.
 - Broken by hand: the written record left out at a turn's end (REACH10, `{}` for the send-back); the read left out where the write was refused (no decision); the given record ignored (the port suite,
   `[false, false]` for `[true, true]`).
+
+## 2026-12-29: nothing slow stands between a hook's write and its decision
+
+- **Deciding from the written record had a price the reader of the fix found.** `stop` started the filing of the turn between the write and the decision, so a receiver that ended meanwhile went unseen. At the end of a
+  failed turn agy holds what that receiver handed over until its user types. The moment grew from about 10 ms to 134 to 290 ms.
+- Each hook now names what runs before its turn event is written, what decides, and what runs after, and `stop` starts the filing before. Side by side on one loaded machine the moment went from 471 to 851 ms
+  to 20 to 117 ms. The hook's five seconds for the board are counted once the filing has started.
+- Seen red before the code: a receiver whose end is recorded while the filing starts, with `error` set, `{}` for the send-back. A first form of the case for the deadline stayed green under its break, and was written again.
+- The whole agy flow passed on the real agy 1.6.5 with it.

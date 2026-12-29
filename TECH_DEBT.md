@@ -878,9 +878,9 @@ takes a turn of a quarter of an hour in a conversation its user has left. Revisi
 
 agy shows its model what a background command printed once the command ends. Where that falls while the `Stop` hook of a turn
 that failed on a model error still runs, and the hook lets the turn end, agy holds the message back until its user's next
-prompt. Seen on agy 1.6.4 with the hook held open for 9 s. The hook takes well under a second, so the
-moment is short, and the member reads `deaf` afterwards, so its senders are told. A second look for messages as the hook ends would
-only shorten the moment. Closing it takes a mark that a turn is ending, which receivers wait on, and something to clear the mark once
+prompt. Seen on agy 1.6.4 with the hook held open for 9 s. What counts is the time from the hook's write of the turn's end, which it
+decides from, to the hook's end. Only its decision stands between them, so the moment is a small part of the hook's time, and the member
+reads `deaf` afterwards, so its senders are told. A second look for messages as the hook ends would only shorten the moment. Closing it takes a mark that a turn is ending, which receivers wait on, and something to clear the mark once
 agy is idle, where agy runs no hook. Revisit when agy runs one there, or if a session is seen deaf this way.
 
 ## An agy conversation can be left without a receiver where another conversation's took its place unseen

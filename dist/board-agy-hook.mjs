@@ -7218,14 +7218,14 @@ function isAnotherCause(now, last) {
 
 // src/agy/hooks.mjs
 var HOOKS = {
-  "session-start": { event: "SessionStart", answers: { receiver: startConversation } },
-  "pre-invocation": { event: "PreInvocation", answers: { receiver: preInvocationReach, conversation: tellOfThePrompt } },
-  "post-invocation": { event: "PostInvocation", answers: { turn: markFramedMessagesRead }, recordsTurnInItsReadStep: true },
-  stop: { event: "Stop", answers: { conversation: fileTheTurn, receiver: sendBackToStartReceiver } }
+  "session-start": { event: "SessionStart", receiver: startConversation },
+  "pre-invocation": { event: "PreInvocation", receiver: preInvocationReach, after: { conversation: tellOfThePrompt } },
+  "post-invocation": { event: "PostInvocation", after: { turn: markFramedMessagesRead }, recordsTurnInItsReadStep: true },
+  stop: { event: "Stop", before: { conversation: fileTheTurn }, receiver: sendBackToStartReceiver }
 };
 async function agyHook(name, { env, input, io: io2 }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal("bad-invocation", `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(", ")}`);
-  const { event: eventName, answers, recordsTurnInItsReadStep = false } = HOOKS[name];
+  const { event: eventName, before = {}, receiver, after = {}, recordsTurnInItsReadStep = false } = HOOKS[name];
   const emptyStdout = serialiseAgyAnswer(eventName, composeEventAnswer([]));
   try {
     const member = sessionMember({ env });
@@ -7242,6 +7242,13 @@ async function agyHook(name, { env, input, io: io2 }) {
       at: await io2.eventTime(),
       process: await io2.harnessProcess()
     });
+    const given4 = { name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2, turn: turn2 };
+    const contributionsOf = async (parts, more) => {
+      const contributions = [];
+      for (const [part, answer] of Object.entries(parts)) contributions.push(...await answeredOrFailure(name, part, () => answer({ ...given4, ...more })));
+      return contributions;
+    };
+    const first = await contributionsOf(before);
     const until = stepDeadline(io2.clock);
     const recordTurnNow = async () => {
       const turnRecorded = await turnRecordedBy(turn2, until, io2.clock);
@@ -7253,9 +7260,9 @@ async function agyHook(name, { env, input, io: io2 }) {
       return { contribution, written: turnRecorded.written };
     };
     const { contribution: turnContribution, written } = recordsTurnInItsReadStep ? {} : await recordTurnNow();
-    const contributions = [];
-    for (const [part, answer] of Object.entries(answers)) contributions.push(...await answeredOrFailure(name, part, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io: io2, turn: turn2, written, until })));
-    const composed = composeEventAnswer([turnContribution, ...contributions]);
+    const asked = receiver === void 0 ? [] : await contributionsOf({ receiver }, { written, until });
+    const last = await contributionsOf(after, { until });
+    const composed = composeEventAnswer([...first, turnContribution, ...asked, ...last]);
     return {
       stdout: serialiseAgyAnswer(eventName, composed),
       stderr: composed.stderr,

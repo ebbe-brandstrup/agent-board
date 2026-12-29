@@ -18,7 +18,7 @@ import { SessionId } from '../src/session-id.mjs';
 import { systemClock } from '../src/system-clock.mjs';
 import { msOfTime } from '../src/time-forms.mjs';
 import { keptHeld } from './support/values/receiver/kept-reads.mjs';
-import { otherWorkFirst, virtualClock } from './support/values/clock.mjs';
+import { otherWorkFirst, steppedClock, virtualClock } from './support/values/clock.mjs';
 
 const critic = MemberId.parse('run/critic');
 const PLUGIN_ROOT = '/plugins/agent-board';
@@ -550,6 +550,27 @@ test("REACH7 a turn's end with the notice of its receiver's end still to come an
   assert.deepEqual(await run('stop', { ...EVENTS.stop, error: '' }, reaching(endedAfter(...receiverStarted()))), { stdout: '{}', stderr: '' });
   const { stdout, stderr } = await run('stop', FAILED, reaching(endedAfter(...receiverStarted())));
   assert.deepEqual([JSON.parse(stdout), stderr], [SENT_BACK, '']);
+});
+
+test("REACH7 a receiver whose end is recorded while the turn's filing starts is seen at the end of a turn that failed, and the agent sent back", async () => {
+  let record;
+  const store = { read: async () => record, readOwn: async () => record, change: async (_member, changeOf) => { record = await changeOf(record); return record; } };
+  const members = memberRecordOperations(store, { clock: virtualClock(START), harnessLives: async () => 'alive' });
+  const its = { session: SessionId.parse(CONVERSATION), waiter: BoardId.parse(RECEIVER_A) };
+  await members.recordBaseline(critic, { kind: 'waiter-armed', ...its, at: START - 1_000, until: START + 60_000, harness: AGY_PROCESS });
+  const { io } = reaching({ files: toldAndStarted(receiverStarted(), AGY_PROCESS, RECEIVER_A) });
+  const detach = async () => { await members.recordBaseline(critic, { kind: 'waiter-ended', ...its, at: START }); return { serving: true }; };
+  const { stdout, stderr } = await agyHook('stop', { env, input: JSON.stringify(FAILED), io: { ...io, port: async () => members, board: async () => ({ ...await io.board(), port: members }), detach } });
+  assert.deepEqual([JSON.parse(stdout), stderr], [SENT_BACK, '']);
+});
+
+test("a turn's end whose filing is slow to start still has the board's whole wait to ask for a receiver in", async () => {
+  const { io } = reaching();
+  const clock = steppedClock(START);
+  const detach = async () => { clock.advance(STEP_WAIT_MS); return { serving: true }; };
+  const boardThatTakesAMoment = async () => { clock.advance(1); await otherWorkFirst(); return io.board(); };
+  const { stdout, gaveUp } = await agyHook('stop', { env, input: JSON.stringify(EVENTS.stop), io: { ...io, clock, detach, board: boardThatTakesAMoment } });
+  assert.deepEqual([JSON.parse(stdout), gaveUp], [SENT_BACK, undefined]);
 });
 
 test("REACH12 the call a turn's end sends the agent back to carries no second request, after an answer in plain text and after a failed call", async () => {

@@ -19,25 +19,32 @@ import { receiverCommand, startInstruction, stopInstruction } from './receiver-c
 import { begunByAPrompt, keptTurnStarts, turnStartsFile, withTurnBegun } from './turn-starts.mjs';
 
 /**
- * Each hook agy runs, by the name `board-agy-hook` is given: the agy event it is run for, how it
- * answers an event of its session's member, each of `answers` giving contribution(s) to `composeEventAnswer` as the part it
- * is named for, which is credited where it throws and stops no other, and whether it records the turn in its own read step
- * (`readStep`), which keeps the reads shown before the turn waits on the board. Every other hook records the turn before it
- * answers.
+ * Each hook agy runs, by the name `board-agy-hook` is given: the agy event it is run for, and its parts, which run in this
+ * order, each giving contribution(s) to `composeEventAnswer` as the part it is named for.
+ *
+ * - `before`: what needs neither the turn's record nor what the hook decides.
+ * - The turn's record, unless `recordsTurnInItsReadStep`: the hook then records the turn in its own read step (`readStep`),
+ *   which keeps the reads shown before the turn waits on the board.
+ * - `receiver`: whether to ask for a receiver, decided from the record just written, with nothing between the two. A receiver that
+ *   ends after that write goes unseen.
+ * - `after`: what may take its time. `stop` has none: agy holds what a receiver hands over from a failed turn's end until its
+ *   user types, unless the agent is sent back, so that hook ends as soon as it has decided.
+ *
+ * A part that throws is credited with its failure and stops no other.
  */
 const HOOKS = {
-  'session-start': { event: 'SessionStart', answers: { receiver: startConversation } },
-  'pre-invocation': { event: 'PreInvocation', answers: { receiver: preInvocationReach, conversation: tellOfThePrompt } },
-  'post-invocation': { event: 'PostInvocation', answers: { turn: markFramedMessagesRead }, recordsTurnInItsReadStep: true },
-  stop: { event: 'Stop', answers: { conversation: fileTheTurn, receiver: sendBackToStartReceiver } },
+  'session-start': { event: 'SessionStart', receiver: startConversation },
+  'pre-invocation': { event: 'PreInvocation', receiver: preInvocationReach, after: { conversation: tellOfThePrompt } },
+  'post-invocation': { event: 'PostInvocation', after: { turn: markFramedMessagesRead }, recordsTurnInItsReadStep: true },
+  stop: { event: 'Stop', before: { conversation: fileTheTurn }, receiver: sendBackToStartReceiver },
 };
 
 /**
  * Answers one event of an agy hook, as the member the environment names, for the plugin's door
- * `board-agy-hook`. Each hook first records what the event it is run for means for the
+ * `board-agy-hook`. Each hook records what the event it is run for means for the
  * conversation's turn, as the `agy` row maps it (`recordTurnBeside`), so the event runs no second
- * command, and then answers it, both by one deadline made as the hook starts (`stepDeadline`), so
- * nothing the hook does waits on the board past it. Whatever
+ * command, and answers it, both by one deadline (`stepDeadline`), made once what comes before the board is asked anything
+ * is done, so nothing the hook does waits on the board past it. Whatever
  * the board answers, what it prints is valid for the event: a failure, of the board or of the
  * event's shape, is reported in `stderr`, which agy logs, and the hook prints `{}`, so agy
  * goes on as it would without the plugin; a turn event that cannot be recorded by the step's bound
@@ -62,7 +69,7 @@ const HOOKS = {
  */
 export async function agyHook(name, { env, input, io }) {
   if (!Object.hasOwn(HOOKS, name)) throw new BoardRefusal('bad-invocation', `there is no hook ${JSON.stringify(name)}; the hooks are ${Object.keys(HOOKS).join(', ')}`);
-  const { event: eventName, answers, recordsTurnInItsReadStep = false } = HOOKS[name];
+  const { event: eventName, before = {}, receiver, after = {}, recordsTurnInItsReadStep = false } = HOOKS[name];
   const emptyStdout = serialiseAgyAnswer(eventName, composeEventAnswer([]));
   try {
     const member = sessionMember({ env });
@@ -79,6 +86,13 @@ export async function agyHook(name, { env, input, io }) {
       at: await io.eventTime(),
       process: await io.harnessProcess(),
     });
+    const given = { name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn };
+    const contributionsOf = async (parts, more) => {
+      const contributions = [];
+      for (const [part, answer] of Object.entries(parts)) contributions.push(...await answeredOrFailure(name, part, () => answer({ ...given, ...more })));
+      return contributions;
+    };
+    const first = await contributionsOf(before);
     const until = stepDeadline(io.clock);
     const recordTurnNow = async () => {
       const turnRecorded = await turnRecordedBy(turn, until, io.clock);
@@ -90,9 +104,9 @@ export async function agyHook(name, { env, input, io }) {
       return { contribution, written: turnRecorded.written };
     };
     const { contribution: turnContribution, written } = recordsTurnInItsReadStep ? {} : await recordTurnNow();
-    const contributions = [];
-    for (const [part, answer] of Object.entries(answers)) contributions.push(...await answeredOrFailure(name, part, () => answer({ name, event, input, member, pluginRoot: env.PLUGIN_ROOT, io, turn, written, until })));
-    const composed = composeEventAnswer([turnContribution, ...contributions]);
+    const asked = receiver === undefined ? [] : await contributionsOf({ receiver }, { written, until });
+    const last = await contributionsOf(after, { until });
+    const composed = composeEventAnswer([...first, turnContribution, ...asked, ...last]);
     return {
       stdout: serialiseAgyAnswer(eventName, composed),
       stderr: composed.stderr,
