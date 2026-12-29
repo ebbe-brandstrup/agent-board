@@ -124,44 +124,57 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
   (defaulting to `isParty(reader, address)`). Refuses `unknown-thread` when no visible post remains in `thread`.
 - `localVisibleThreads` (pure core helper in `src/thread-listing.mjs` or `src/local/thread-views.mjs`): given `grants`,
   `reader`, `of?`, and the per-member entry labels from `views.threadEntries(M)` for `M ∈ candidates`:
-  - Classifies each candidate thread `id` as either **reusable** (a single candidate `M` with full visibility
-    `M === reader || (mayRead(reader, M) && mayReadInbox(reader, M))` and no conflicting candidate, or two full-visibility
-    candidates with identical `place` and `reader` not a third) or **needs-compute** (any one-sided grant or multi-view
-    thread).
+  - Ignores `emptied` entries when counting candidates.
+  - Classifies each candidate thread `id` as **reusable** ONLY when **exactly one** non-emptied candidate `M` has an
+    entry for `id` AND `M` has full visibility (`M === reader || (mayRead(reader, M) && mayReadInbox(reader, M))`). Any
+    thread with two or more non-emptied candidates or any one-sided candidate is classified as **needs-compute**.
   - For reusable entries where `M !== reader`, adjusts the label to `state: 'open', unread: false` (and the parsed
     thread to `unread: 0, finished: false`).
   - For needs-compute threads, the local adapter loads `views.postsEverIn(id)` and runs `threadFor(reader, { id,
     records, maySee })` so no ungranted post is ever seen.
-  - When `of` is given, narrows candidates to threads present in `views.threadEntries(of)` and verifies `of` is in
-    `participants` of any computed thread.
+  - When `of` is given, narrows candidates to threads present in `views.threadEntries(of)` and verifies `of` is in the
+    visible `participants` (or `of.equals(reader)` for a thread `reader` is in) for **every** candidate thread
+    (reusable and computed alike) before including it in the page or in `total`.
 
-**NATS adapter (`src/nats/thread-entries.mjs`, `src/nats/threads.mjs`, `src/nats/permissions.mjs`, `src/nats/subjects.mjs`):**
+**NATS adapter (`src/nats/thread-entries.mjs`, `src/nats/threads.mjs`, `src/nats/permissions.mjs`, `src/nats/subjects.mjs`, `src/nats/pass-plan.mjs`):**
 
-- `SUBJECTS.threadsGrants`: `thread.=.grants`, storing the last-published map of each member's sorted `read` and `inbox`
-  sets.
+- `SUBJECTS.threadsGrants`: `thread.=.grants` (forwarder-only; no member `DIRECT.GET`), storing the last-published map
+  of each member's sorted `read` and `inbox` sets.
+- `SUBJECTS.threadsMetaRev`: `thread.=.meta-rev` (content-free marker with empty payload), updated by the forwarder
+  whenever `thread.=.grants` updates or `retirements` KV changes, so members can detect grants or retirement changes
+  without reading any other member's grants.
+- `SUBJECTS.toMemberInThread(thread, member)` and `SUBJECTS.fromMemberInThread(thread, member)`: individual directional
+  thread-index filters.
 - `threadsPublished(client, { grants, sayFault, progressed })`:
   - Computes `entriesOf(thread, records, grants, { existingReaders })` where `existingReaders` comes from `held` entries
     on `SUBJECTS.entriesOfThread(thread)` so revoked readers receive an `emptied` entry.
+  - Breaks out of the facts loop (`if (facts.length === 0) break;`) so grants reconciliation still runs on passes with no
+    new facts.
   - Grants reconciliation: when `areReadWhole(grants)`, compares the current `read`/`inbox` map against
     `SUBJECTS.threadsGrants`. For each member `target` added to or removed from any reader's `read` or `inbox` set, lists
     every thread of `target` via `SUBJECTS.ofMemberInThread('*', target)` and republishes each via `threadPublished`,
-    then updates `SUBJECTS.threadsGrants` with `writeAfter`. A forwarder crash mid-reconciliation leaves
-    `SUBJECTS.threadsGrants` unchanged so the next forwarder completes it idempotently. While `!areReadWhole(grants)`,
-    skips reconciliation so a transient grants fault never strips entries.
+    then updates `SUBJECTS.threadsGrants` with `writeAfter` and writes `SUBJECTS.threadsMetaRev`. A forwarder crash
+    mid-reconciliation leaves `SUBJECTS.threadsGrants` unchanged so the next forwarder completes it idempotently. While
+    `!areReadWhole(grants)`, skips reconciliation so a transient grants fault never strips entries.
 - `permissionsFor(grants, member)`:
   - Adds `STREAM` listing filters `board.thread.*.*.${digest(whose)}.*` for each `whose` in `inboxes` and
     `board.thread.*.*.*.${digest(from)}` for each `from` in `sources` (enabling `board thread <id>` on observed
     threads).
   - Adds `${API}.DIRECT.GET.${THREADS}.${SUBJECTS.threadsFollowed}` and
-    `${API}.DIRECT.GET.${THREADS}.${SUBJECTS.threadsGrants}` (two static lines, O(1) credential impact).
+    `${API}.DIRECT.GET.${THREADS}.${SUBJECTS.threadsMetaRev}` (two static lines, O(1) credential impact; no member
+    access to `thread.=.grants`).
 - `nats/threads.mjs`:
-  - `threads(client, given, lookUps)`: lists `thread.<reader>.<label>` as today. When `of` is given, reads entries in
-    descending `place` order (batched by `READ_AT_ONCE`) and filters to those where `participants` includes `of` (or
-    `client.member` when `of.equals(client.member)`). Without `of`, `total` remains label-only.
-  - `thread(client, id)`: first fetches `entryOf(client, id)` (1 direct get on `THREADS`). Queries `ofMemberInThread`
-    for `client.member` plus any participant in `entry` covered by the credential's granted `sources`/`inboxes` filters.
-    If `entry` is absent (e.g., before `THREADS` publishes a brand-new post), falls back to querying all permitted
-    thread-index filters so a just-posted thread is readable immediately.
+  - `threads(client, given, lookUps)`: validates `publishedListFor(client)` (refusing `not-granted` tombstones) before
+    comparing `ifChanged`. Lists `thread.<reader>.<label>` as today. When `of` is given, reads entries in descending
+    `place` order (batched by `READ_AT_ONCE`), skips `StandIn` entries (no `participants`), and filters to entries where
+    `participants` includes `of` (or `client.member` when `of.equals(client.member)`). When `asked.counted && asked.of
+    !== undefined`, scans all matching open entries to compute exact `total` (even when `limit === 0`). Without `of`,
+    `total` remains label-only.
+  - `thread(client, id)`: first fetches `entryOf(client, id)` (1 direct get on `THREADS`). Builds only the individual
+    `toMemberInThread` / `fromMemberInThread` filters that `client.permissions` permits for `client.member` and for each
+    participant in `entry` (never requesting an ungranted direction on a one-sided grant). If `entry` is absent (e.g.,
+    before `THREADS` publishes a brand-new post), falls back to permitted thread-index filters deduplicated and bounded
+    to concurrency `<= VIEWS - 1` so it never collides on `VIEWS = 4`.
 
 **CLI (`src/subcommands.mjs`):**
 
@@ -185,13 +198,15 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
 
 - `threadRevision(parts)` (pure function): deterministic SHA-256 digest (hex, 32 chars) over the canonical JSON of the
   board's change inputs for `reader`:
-  - **Local:** `{ board: mark.board ?? '', commit: mark.commit, token: mark.token ?? '', grants: readerGrantsDigest(grants, reader) }` where `readerGrantsDigest` hashes `reader`'s `read`, `inbox`, and `addressable` member descriptions (`id`, `project`, `effort`, `role`, `retiredTo`).
-  - **NATS:** `{ followed: threadsFollowedText, followedSeq, grantsSeq, addressableSeq }` from 3 direct gets
-    (`SUBJECTS.threadsFollowed`, `SUBJECTS.threadsGrants`, `$KV.addressable.<reader>`).
+  - **Local:** `{ board: mark.board ?? '', commit: mark.commit, token: mark.token ?? '', grants: readerGrantsDigest(grants, reader) }` where `readerGrantsDigest` hashes `reader`'s `read`, `inbox`, `addressable` member descriptions (`id`, `project`, `effort`, `role`), and `grants.retired` (all retired→successor pairs, which are already public via `successorOf`).
+  - **NATS:** `{ followed: threadsFollowedText, followedSeq, metaSeq, addressableSeq }` from 3 direct gets
+    (`SUBJECTS.threadsFollowed`, `SUBJECTS.threadsMetaRev`, and `$KV.addressable.<reader>` after `publishedListFor`
+    confirms the entry is not a `not-granted` tombstone).
 - `board threads --as <id> [--if-changed <text>]`:
   - Every full answer carries `revision: "<token>"`.
   - When `ifChanged !== undefined && ifChanged === currentRevision`, returns `{ unchanged: true, revision: currentRevision }`
-    immediately without listing thread entries, reading thread files, or creating NATS consumers.
+    immediately (passing through `answerOfListing` without calling `statesSaid` or adding `means`) without listing
+    thread entries, reading thread files, or creating NATS consumers.
   - When `ifChanged !== currentRevision` (including an unknown, malformed, or other-board token), proceeds and returns
     the full page with the current `revision`.
   - Scope of `revision`: covers messages, facts, thread filings/placings/finishes/reopens, and grants affecting the
@@ -234,27 +249,31 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
     - **Local:** `byTheDeadline(starter, timing)` bounds forwarder startup; `writtenAndDecided` / `decided` bound the
       wait. Even `--timeout 0` writes the request, kicks off a forwarder if needed, and returns `{ id, pending: true,
       means }` (or `{ id, thread }` if already delivered).
-    - **NATS:** `openNatsBoard` bounds `patienceOf` by `timing.deadline` whenever `timing.deadline < Infinity` (not only
-      when `finishingStop` is set), so a server that accepts TCP and hangs does not overrun `--timeout`. If the deadline
-      arrives before connecting, `post` refuses `no-board` (nothing written); if during an unconfirmed write, refuses
-      `unconfirmed` with `id`; if after the write landed, returns `{ id, pending: true, means }`.
+    - **NATS:** `reconnecting.mjs` already bounds initial `connect()` by `timing.deadline`. For a server that accepts
+      `connect()` and then hangs mid-post (`door.posted()`, `door.write()`, `door.held()`), `board-client.mjs` and
+      `request-slots.mjs` bound per-request timeouts and `reasking` waits by `timing.deadline` whenever
+      `timing.deadline < Infinity` (leaving `patienceOf` for `recordsItsEnd` / `finishingStop` and `take`'s
+      `reachedForOneLook` / `LEAST_PULL_MS` untouched). If the deadline arrives before connecting, `post` refuses
+      `no-board` (nothing written); if during an unconfirmed write, refuses `unconfirmed` with `id`; if after the write
+      landed, returns `{ id, pending: true, means }`.
 
 ### P-QUIET-READ: a read that starts nothing
 
 **Local adapter (`src/local/board-waits.mjs`, `src/local/adapter.mjs`, `src/local/folder-opening.mjs`):**
 
-- `openLocalBoard` divides port operations into two explicit sets:
-  - **Needs a forwarder (`NEEDS_FORWARDER`):** `post`, `markRead`, `recordInTheLog`, `take`, `nextUnread`. Opening calls
-    `boardFolderInThisForm(root, now)` and `starter.ensure()`.
-  - **Starts nothing (`READ_ONLY` and `OWN_WRITE`):**
-    - `READ_ONLY`: `threads`, `thread`, `members`, `memberState`, `successorOf`, `present`, `ownPresence`, `facts`,
-      `posts`, `inbox`, `show`, `records`, `mayPost`, `armedReceiver`, `unreadCount`, `lastWake`, `turn`,
-      `conversationsUnder`. Validates the folder form in read-only mode (`boardFolderFormChecked`: refuses `bad-record`
-      for wrong form or unformed data, refuses `no-board` for another user's unmade folder, and leaves an absent or
-      unmade own folder untouched without creating directories or writing `form`), and NEVER calls `starter.ensure()`.
-    - `OWN_WRITE`: `heartbeat`, `recordBaseline`, `recordLayer`, `startRun`, `commitWake`, `releaseHandOver`,
-      `changeTurn`. Calls `boardFolderInThisForm(root, now)` (since it writes to the member's own folder) and NEVER
-      calls `starter.ensure()`.
+- `openLocalBoard` divides port operations into three explicit tiers in `afterOpening`, tracking three independent
+  cached stage promises (`checked`, `formed`, `started`, each cleared on failure) so a port that runs a read first and
+  later runs `heartbeat` or `post` still runs the higher stage:
+  - **Needs a forwarder (`NEEDS_FORWARDER`):** `post`, `markRead`, `recordInTheLog`, `take`, `nextUnread`. Runs
+    `formed` (`boardFolderInThisForm`) and `started` (`starter.ensure()`).
+  - **Own-record writes (`OWN_WRITE`):** `heartbeat`, `recordBaseline`, `recordLayer`, `startRun`, `commitWake`,
+    `releaseHandOver`, `changeTurn`. Runs `formed` (`boardFolderInThisForm`) only (never `started`).
+  - **Pure reads (`READ_ONLY`):** `threads`, `thread`, `members`, `memberState`, `successorOf`, `present`,
+    `ownPresence`, `facts`, `posts`, `inbox`, `show`, `records`, `mayPost`, `armedReceiver`, `unreadCount`, `lastWake`,
+    `turn`, `conversationsUnder`. Runs `checked` (`boardFolderFormChecked`: refuses `bad-record` for wrong form or
+    unformed data, refuses `no-board` for another user's unmade folder, and leaves an absent or unmade own folder
+    untouched without creating directories or writing `form`) and never `started`.
+- `launched()` awaits `starter.launched()` only if `started` was ever invoked.
 - Result: an open viewer calling `board threads`, `board thread`, `board members`, `board state`, `board present`,
   `board heartbeat`, `board show`, `board facts`, `board posts`, or `board inbox` starts no local forwarder, and pure
   reads on an uninitialized folder leave nothing on disk.
@@ -270,20 +289,19 @@ Every existing flow that meets the interfaces changed by this effort:
 2. **`board file`, `board place`, `board finish`, `board reopen` (`src/forwarder/thread-decisions.mjs`):** Forwarder
    decisions already check `mayMove` / `refuseUnlessMayJoin` / `checkIsInThread` (`hadPostIn`), so an observer with
    `read`/`inbox` cannot mutate a thread it is not a party to. Covered by unit and port tests.
-3. **`board-turn` (`src/turns/`):** Calls `port.threads(member, { open: true, limit })` to show recent asks to an agent
-   at prompt time. Check whether an agent with `read`/`inbox` grants (e.g. a coordinator) should see other agents'
-   threads in its own `board-turn` prompt list! **Catch:** `board-turn` should pass `of: member` to `port.threads` so
-   an agent's prompt only lists *its own* open asks (threads it is a party to and can pass to `board ask`)!
-4. **NATS `patienceOf` (`src/nats/adapter.mjs`):** Bounding `patienceOf` by `timing.deadline` when `deadline < Infinity`
-   also touches `board listen --timeout <ms>`. Verify `listen --timeout` still honours its documented minimum 5 s server
-   reachability (`reachedForOneLook`) and does not regress any `nats-doors.integration.mjs` or `nats-adapter.integration.mjs`
-   case.
+3. **`latestFrom` in `src/turn-door.mjs`:** Calls `port.thread(member, thread)` and finds the last post matching
+   `from.equals(owner)`. Previously `port.thread` returned only posts where `member` was a party, so `from.equals(owner)`
+   implied `to.equals(member)`. With cross-agent `port.thread`, if `member` has `read: [owner]` or `inbox: [other]`, it
+   could match a post from `owner` to `other`. Guard `latestFrom` with `from.equals(owner) && to.equals(member)`.
+4. **NATS request deadline (`src/nats/board-client.mjs`, `src/nats/request-slots.mjs`):** Bounding per-request timeouts
+   and `reasking` by `timing.deadline` when finite must leave `take`'s `reachedForOneLook` (minimum 5 s server reachability)
+   and `LEAST_PULL_MS` untouched. Verify against `nats-doors.integration.mjs` and `nats-adapter.integration.mjs`.
 5. **Local `afterOpening` (`test/local-started-forwarder.integration.mjs`):** One existing test asserts that
    `memberState` starts a forwarder. Update it to assert that `post` / `take` starts a forwarder while `memberState`,
    `threads`, `thread`, `members`, and `heartbeat` start none.
-6. **NATS credential size (`test/nats-connection.integration.mjs`):** Adding thread-index filters for `read`/`inbox`
-   members adds ~4 lines per granted member (~380 bytes). Verify 200+ granted members still fit well within the 1 MiB
-   credential limit (`MAX_CONTROL_LINE`).
+6. **NATS credential size (`test/nats-connection.integration.mjs`):** Adding thread-index filters for `read` and `inbox`
+   adds 8 lines (~900 bytes) per member granted both `read` and `inbox` (`2 filters × VIEWS=4`), ~180 KiB for 200 agents.
+   Verify 200+ granted members still fit well within the 1 MiB credential limit (`MAX_CONTROL_LINE`).
 7. **`BOARD_FORM` (`src/board-form.mjs`):** Changing to `'9-owner-reads'` updates every stored-form test and
    `docs/cli-reference.md` / `test/board-form.test.mjs`.
 
@@ -299,7 +317,7 @@ Every existing flow that meets the interfaces changed by this effort:
 - **A72 (`P-THREADS`):** For a thread the reader is not a party to, `unread` is `0`, `finished` is `false`, `total.unread`
   counts only threads with unread messages to the reader, and `participants` lists the visible participants. `board ask`,
   `board finish`, `board reopen`, `board place`, and `board file` refuse an observer that is not a party, and
-  `board-turn` lists only the agent's own threads (`of: member`).
+  `latestFrom` in `src/turn-door.mjs` matches only posts where `to.equals(member)`.
 - **A73 (`P-THREADS`):** On both local and NATS boards, granting or revoking `read`/`inbox` in the grants tables updates
   which threads `board threads` and `board thread` return (on NATS after a forwarder pass and with a matching credential
   for `board thread`), without stripping entries during a grants table fault (`!areReadWhole`).
