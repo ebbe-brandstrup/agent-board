@@ -275,3 +275,26 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
   to 20 to 117 ms. The hook's five seconds for the board are counted once the filing has started.
 - Seen red before the code: a receiver whose end is recorded while the filing starts, with `error` set, `{}` for the send-back. A first form of the case for the deadline stayed green under its break, and was written again.
 - The whole agy flow passed on the real agy 1.6.5 with it.
+
+## 2026-12-29: closed
+
+**What shipped,** from `b2d19c4`: an agy session stays in reach however many messages come without a pause; every value `board` prints begins with its version, which `board keep` reads; and
+`board post --help` says what form `--id` takes.
+
+**What went wrong getting there.**
+
+- **The rule for asking agy's agent was rebuilt several times,** in the plan and again in the code. Each hole was a remembered thing that stood for a fact it was not. The plan's own simulation held one kind of
+  agent and one conversation, and looked only at how a run ended; the holes came out once it drew three kinds of agent, two conversations, and counted a wait that failed on the way.
+- **Mending the slow board opened another gap,** at a failed turn's end, since what ran between a hook's write and its decision had not mattered while the hook read again. The reader of the fix found it by
+  measuring, where the tests were green. A fix made after the last review needs a reader as much as the work did.
+- **Three checks could not fail as first written:** S5's on the real agy, the case for a turn's end held back by its own kind, and the case for a filing slow to start. Each was found by breaking the code.
+- **The plan did not ask which of agy's fields the change came to depend on,** so nothing held `Stop.error` until a reader of the whole branch asked.
+- The machine's disk filled once, which failed one run of the real agy. Its repeat passed.
+
+**How closing went.** Two readers for each task and two of the whole branch, one of whom read each later fix. No review of the notes that steer agents here has been made; it is offered to the owner.
+
+**What is recorded for later.**
+
+- For the owner to accept, in `KNOWN_LIMITATIONS.md` and `TECH_DEBT.md`: with several agy conversations open, one can stop hearing the board until its user types.
+- In `TODOS.md`: two model calls of agy's that fail in a row, and a turn's end that waits without a bound for the process that files the turn.
+- In the comment at `ANSWER_VERSION`: what a board's own port changes in an answer is not seen by a test that names the version.

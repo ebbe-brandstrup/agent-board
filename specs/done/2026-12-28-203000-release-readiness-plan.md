@@ -448,16 +448,16 @@ test('board post --help says what form --id takes, with an example the board tak
 | E3 | the branch is level with `main` | `git merge-base --is-ancestor main HEAD`, exit 0 |
 | E4 | the full gate passes at the final commit | `node --run full-gate`, or the command an orchestrator's brief gives for it, once, exit 0 |
 
-- [ ] **Step 1: merge `main`** where it has moved, and resolve here.
-- [ ] **Step 2: have the whole branch reviewed** by a fresh reviewer, given the design, this plan, `TESTING.md` and the table under "What the change meets": the diff, and each flow in that table. It reads each
+- [x] **Step 1: merge `main`** where it has moved, and resolve here.
+- [x] **Step 2: have the whole branch reviewed** by a fresh reviewer, given the design, this plan, `TESTING.md` and the table under "What the change meets": the diff, and each flow in that table. It reads each
   integration or flow case added or edited beside the unit cases of the same rules, and names each that a unit case proves or could prove. Repeat until a pass finds nothing meaningful.
-- [ ] **Step 3: the queue.** Remove from `TODOS.md` the entries "An agy session handed ten messages without a pause stops listening", "`board post --help` does not say what form `--id` takes" and
+- [x] **Step 3: the queue.** Remove from `TODOS.md` the entries "An agy session handed ten messages without a pause stops listening", "`board post --help` does not say what form `--id` takes" and
   "The board's answers carry no version". Narrow "An agy model call that fails as a message arrives can leave its session without a receiver" to what remains: one failed call is recovered from, and the session
   is left without a receiver only where the call its turn's end then sends it back to fails as well.
-- [ ] **Step 4: read again what users are told.** In `KNOWN_LIMITATIONS.md`: "An agy session whose turn failed can leave a message until you type", "A member can show as working after its turn has ended" and
+- [x] **Step 4: read again what users are told.** In `KNOWN_LIMITATIONS.md`: "An agy session whose turn failed can leave a message until you type", "A member can show as working after its turn has ended" and
   "A new agy or Codex session is out of reach until its first prompt"; in `TECH_DEBT.md`, the entries they link, and "Failed looks at a live agy process can leave its session deaf until the next prompt". Each stays, reworded only where the new behaviour makes a sentence false. The gap this work closes gets no entry.
-- [ ] **Step 5: archive.** Move both spec files to `specs/done/` and set right each link that then breaks.
-- [ ] **Step 6: `EFFORTS.md`** gains `### release-readiness — <date>` under its month, in the shape its header gives: what it delivered, what it learned, and the line linking design, plan and journal.
-- [ ] **Step 7: `CHART.md`.** Rewrite what no longer holds, and set `reviewed_for` to `release-readiness`.
-- [ ] **Step 8: close the journal** with what shipped, what went wrong on the way, and what was recorded for later and where. Under `## After the merge`, only what is owed on `main`, if anything is.
-- [ ] **Step 9: commit, quick gate, then the full gate once.** Leave the branch ready, and stop: whoever ships it merges it.
+- [x] **Step 5: archive.** Move both spec files to `specs/done/` and set right each link that then breaks.
+- [x] **Step 6: `EFFORTS.md`** gains `### release-readiness — <date>` under its month, in the shape its header gives: what it delivered, what it learned, and the line linking design, plan and journal.
+- [x] **Step 7: `CHART.md`.** Rewrite what no longer holds, and set `reviewed_for` to `release-readiness`.
+- [x] **Step 8: close the journal** with what shipped, what went wrong on the way, and what was recorded for later and where. Under `## After the merge`, only what is owed on `main`, if anything is.
+- [x] **Step 9: commit, quick gate, then the full gate once.** Leave the branch ready, and stop: whoever ships it merges it.

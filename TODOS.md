@@ -26,3 +26,10 @@ A model call that fails as a message arrives is recovered from: the failed turn'
 again. Where the call it sends the agent back to fails as well, no more is asked, so that a model that keeps failing is not
 asked for ever, and the session reads `deaf` until its user's next prompt. Shown in a simulation, not seen in a real
 session. Likely only where a model error lasts over both calls.
+
+## An agy turn's end waits without a bound for the process that files the turn to start
+
+agy's `Stop` hook starts the process that files the turn and waits until it answers, before it records the turn's end. Where
+that process starts and then neither answers nor ends, agy ends the hook at its 30 seconds, and the member reads `working` until
+its turn lease has passed or its next turn begins. A bound on the wait closes it. Shown with the process held for 40 seconds, not seen
+in a session. Likely only where a Node process stalls for half a minute as it starts.
