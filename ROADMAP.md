@@ -59,7 +59,8 @@ design comes first. What is wanted:
 - **The same way of running.** The board still runs on the Node version it requires, and the committed build still works.
 - **Measured first.** The type checker is run over the comments as they stand, to size the work.
 
-It changes nearly every file, so it starts when no other change to the board is in flight.
+It starts after the next release and the work waited on. It changes nearly every file, so no other change to the board is
+in flight beside it.
 
 ### A board shared by many projects
 
