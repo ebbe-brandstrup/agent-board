@@ -41,6 +41,18 @@ writes. Its own design comes first. What is missing:
 - **Group threads.** Several members take part in one thread, which the owner can ask an agent to start and can follow.
   A thread is between a message's sender and recipient.
 
+### The board is written in TypeScript and its types are checked
+
+The board is plain JavaScript. Many of its modules describe their types in comments that nothing checks, so a change in
+one part does not say what it broke in another, and agents are who change it. No design chose the language. Its own
+design comes first. What is wanted:
+
+- **TypeScript throughout**, checked strictly by both gates.
+- **The same way of running.** The board still runs on the Node version it requires, and the committed build still works.
+- **Measured first.** The type checker is run over the comments as they stand, to size the work.
+
+It changes nearly every file, so it starts when no other change to the board is in flight.
+
 ### A board shared by many projects
 
 Several projects, each with long-lived coordinators and short-lived agents working on its efforts, use one board in
