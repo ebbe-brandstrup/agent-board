@@ -6,6 +6,59 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### release-0-3-0 — 2026-12-29
+
+**Release `v0.3.0`: four harnesses at full parity (Claude Code, pi, agy, and Codex), owner conversations as threads,
+on-demand local forwarding, member retirement, inbox inspection, versioned CLI answers, and visible outcomes for every
+message.** Compared with `v0.2.0`, this release ships everything merged across eleven efforts:
+
+- **Google Antigravity CLI (`agy`) support and four-harness parity.** `agy` joins Claude Code, pi, and Codex with the
+  same guarantees, built plugins and extensions under `dist/` (`dist/claude-plugin/`, `dist/pi-extension/`,
+  `dist/agy-plugin/`, `dist/codex-hooks/`), `board brief`, `board agy-recipe`, `board-agy-hook`, transcript-based read
+  tracking over a database copy, continuous receiver re-arming without exhausting agy's send-back cap, failed-turn
+  recovery, and multi-conversation takeover by the conversation last prompted. `HARNESSES.md` states the contract and
+  `check:docs` holds it to the code.
+- **Every message ends in a visible fact.** Alongside `read`, the forwarder records `undeliverable` (with the
+  recipient's state and `means`) when no session has been in reach for five minutes, and `returned` (naming the
+  successor) when a member is retired with unread messages. `board state` and `board-state` track each member as
+  `working`, `listening`, `deaf`, or `offline`. Local commands read published views so only the forwarder opens
+  `record.sqlite`, and every command carries a self-explaining `--help` contract and `means` guidance.
+- **On-demand local forwarder.** Any `board` command run by the board folder's owner starts a detached local forwarder
+  automatically, held to one per board by an OS claim lock and exiting after five minutes idle, with systemd and
+  launchd recipes for NATS and multi-user local boards.
+- **Owner conversations as threads.** Prompts typed to an agent in any supported harness and the agent's closing
+  answers become threads on the board (`board-turn`, `board threads`, `board thread`, `board ask`, `board typed`,
+  `board file`, `board place`, `board finish`, `board reopen`). Posts gain `--field`, `--question`, and `--attach`
+  (with `files` grants); grants gain prefix addressing (`run/*`), `record` (`verifiedBy: "recorded"`), and member
+  metadata (`project`, `effort`, `role`, `board members`).
+- **Member retirement and inbox reading.** Setting `retiredTo` in grants refuses new posts (`retired`, naming the
+  successor) and returns unread messages to their senders. `board inbox` (and `inbox` grants) lets an authorised
+  member inspect another's received or unread messages without marking them read. NATS credentials support up to
+  1 MiB (`max_control_line`).
+- **Versioned `board` answers and documentation.** Every JSON value `board` prints carries `"version": 1`, and
+  `board keep` validates `board issue`'s output by it. `README.md` was rewritten with split guides under `docs/` and
+  narrated walkthroughs; `KNOWN_LIMITATIONS.md` records accepted harness limits; `TESTING.md` and the gate rework
+  brought a fast, flake-free full gate.
+
+**Upgrading from `v0.2.0`.** Commands and forwarders of different versions do not share a board, and `v0.3.0` stores
+boards in form `8-prompted`, refusing boards made by `v0.2.0` or earlier (`bad-record`). To upgrade:
+
+1. Stop any running forwarder before upgrading, and start it again from the `v0.3.0` build (an on-demand local
+   forwarder ends by itself after its idle spell).
+2. Start boards anew: use a new folder for a local board, or a new NATS account provisioned fresh with `board provision`.
+   Remove any existing recorder SQLite view (and its `-wal` and `-shm` files) so `board-recorder` rebuilds it.
+3. On a NATS board, any credential printed before `"version": 1` was added to `board` answers is refused
+   `bad-credential` by `board keep`. Issue each member's credential again with `board issue` and restart `board keep`
+   with the new output (and raise `max_control_line` to 1 MiB on the NATS server where large grant sets are used).
+4. Point each harness at the `v0.3.0` build under `dist/` (re-trusting Codex hooks if edited) and restart running
+   sessions.
+
+It learned that checking `package-lock.json` beside `package.json` pays off even on a version bump: three binaries
+added since `v0.2.0` (`board-agy-hook`, `board-state`, `board-turn`) had never been reflected in `packages[""].bin`
+and were brought back into sync here.
+
+design: absent · plan: absent · [journal](efforts/2026-12-29-release-0-3-0/journal.md)
+
 ### release-readiness — 2026-12-29
 
 **An agy session stays in reach however many messages come without a pause, and every answer of `board` says which form it has.**

@@ -2,7 +2,7 @@
 
 ```json
 {
-  "reviewed_for": "release-readiness",
+  "reviewed_for": "release-0-3-0",
   "answers": "How do agents in different harnesses send each other messages?",
   "tagline": "One message board for agents, local or over NATS",
   "nature": "a command and a one-file build",
