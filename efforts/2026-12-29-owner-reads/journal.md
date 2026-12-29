@@ -102,3 +102,10 @@ Fresh Reviewer R7 surfaced 5 concrete findings plus one naming alignment; all we
 4. **NATS `threadsMetaRev` write method:** Specify `client.writeAfter(SUBJECTS.threadsMetaRev, '', { of: SUBJECTS.threadsMetaRev, after: metaSeq })` (reading `metaSeq` first, returning early on `undefined`).
 5. **NATS `reconnecting.mjs` `boundReconnects` option:** Gate both reconnect `open()` bounding and `close()`'s `wasReached && isOver(untilReached.deadline)` check on `boundReconnects: !recordsItsEnd` so `board-receive --timeout` (`recordsItsEnd === true`) is unaffected.
 6. **Naming alignment:** Renamed `localVisibleThreads` to `classifyLocalCandidates` in the design to match the plan.
+
+## 2026-12-29 — Review R8 incorporated
+
+Fresh Reviewer R8 surfaced 2 concrete findings (plus 1 `StandIn` guard hygiene note); all were verified and incorporated:
+1. **Local `needs-compute` `ViewNotRead` fallback label:** Emit `threadStandIn(id)` only after at least one post in `id` is confirmed visible via `isShownTo` (omitting `id` otherwise so one-sided grants never leak an ungranted thread), using a fallback `ThreadLabel` (`place` = max candidate `place`, `state: 'open'`, `unread: false`, `kind: 'conversation'`, `project: '='`, `effort: '='`) for `pageOf`/`totalOf` and excluding `StandIn`s when `--of` is given.
+2. **NATS `entriesToWrite` & `existingReaders` parsing:** Guard `one.subject !== undefined` in `entriesToWrite` as well, and parse `existingReaders` via `readOr(..., () => MemberId.parse(SUBJECTS.memberIn(entry.subject)), sayFault)` so `entriesOf` receives `MemberId` instances and corrupt subjects never crash `threadPublished`.
+3. **T6 `StandIn` guard:** Use optional chaining `post.from?.equals(...)` / `post.to?.equals(...)` in `board ask` and `latestFrom`.

@@ -142,8 +142,11 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
     listing), still reads thread-level raw facts (`placed`, `finished`, `reopened`) from `views.message(id)` even when
     the head post is ungranted, sorts all raw posts and facts by `place` in board record order, and runs
     `threadFor(reader, { id, records, maySee })` so no ungranted post is ever seen and `subjectOf`/`isFinishedFor` match
-    NATS. The computation is wrapped in `unlessTheViewsCannotBeRead(..., threadStandIn(id))` (matching reusable entries
-    and NATS parity so a damaged view never fails the whole listing).
+    NATS. If `ViewNotRead` occurs *after* at least one post in `id` was confirmed visible via `isShownTo`, emits
+    `threadStandIn(id)` with a fallback `ThreadLabel` (`place` = max candidate `place` for `id`, `state: 'open'`,
+    `unread: false`, `kind: 'conversation'`, `project: '='`, `effort: '='`) for `pageOf`/`totalOf` (and excludes
+    `StandIn`s when `--of` is given, matching NATS); if no post was confirmed visible before `ViewNotRead`, omits `id`
+    so a one-sided grant never leaks an ungranted thread.
   - When `of` is given, narrows **candidate thread IDs** to those present in `views.threadEntries(of)` *after*
     collecting `entriesByMember` across all granted members `{ reader } ∪ mayRead ∪ mayReadInbox` (never narrowing the
     member set to `[of]`, so multi-candidate threads are not misclassified as single-candidate reusable), and verifies
@@ -165,7 +168,9 @@ Every new rule lives in a pure core; commands and adapters translate and hold no
     `SUBJECTS.threadsGrants`, so a transient grants fault neither strips observer entries nor leaves observer threads
     permanently missing or stale once the grants table recovers.
   - Computes `entriesOf(thread, records, grants, { existingReaders })` where `existingReaders` comes from `held` entries
-    on `SUBJECTS.entriesOfThread(thread)` (filtering `entry.subject !== undefined` before calling `SUBJECTS.memberIn`).
+    on `SUBJECTS.entriesOfThread(thread)` (filtering `entry.subject !== undefined` in both `existingReaders` extraction
+    and `entriesToWrite`, and parsing each reader through `readOr(entry.subject, () => MemberId.parse(SUBJECTS.memberIn(entry.subject)), sayFault)`
+    so `entriesOf` receives `MemberId` instances and a corrupt subject never crashes `threadPublished`).
   - Guards `threadPublished`'s staleness retry with `recordedAt > 0 && isWhole && records.every(({ place }) => place < recordedAt)`
     so reconciliation calls with `recordedAt = 0` on empty `records` do not retry 8 times and fail.
   - Breaks out of the facts loop (`if (facts.length === 0) break;`) so grants/retirement reconciliation still runs on
