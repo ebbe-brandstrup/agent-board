@@ -161,3 +161,12 @@ notice an upgrade, and a version named by the caller, which adds an option to ev
 - **A board that takes 2.5 s or more for each operation:** no hook of a turn asks. The hook has 5 s, and now writes the turn's record before it reads the member's, where the board of
   before read first. The session is then out of reach after a turn, where before it was asked at the first call. A simple shape would remove most of it: the write already
   has the record it wrote and could answer with it, so no read would follow. That changes an operation both boards and every harness share, so it is recorded as debt for the owner to judge.
+
+## 2026-12-29: a send-back whose call fails left an agent deaf
+
+- **Found by a wider run of the simulation than the plan asks for,** one seed in 8000, with an agent that answers in plain text: a turn's end sends the agent back with the request, that one
+  call fails, and the end of the failed turn asks nothing, since a request for the same cause stands as made. The design says one failed call is recovered from.
+- **Closed here, not recorded:** a failed turn's end is held back only by a request that a failed turn's end made. A model that keeps failing is still sent back once.
+  Lost: asking at every failed end, which would send a failing model back ten times, and accepting it.
+- Every hole so far sat in what a remembered request stood for. So the hooks are to keep the requests by the trigger that made each, and a table to say which of them hold a trigger back,
+  in place of one more memory beside the two.
