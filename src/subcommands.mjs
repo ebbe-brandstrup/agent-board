@@ -4,13 +4,14 @@ import { memberBrief } from './agy/member-brief.mjs';
 import { agyLaunchRecipe, agyPermissionRules, agySettings } from './agy/permissions.mjs';
 import { commandTable, contractStated } from './contract.mjs';
 import { fileRequest, finishRequest, placeRequest, reopenRequest } from './forwarder/requests.mjs';
-import { answerOfFact, answerOfRead } from './forwarder/submission.mjs';
+import { answerOfFact, answerOfFinish, answerOfRead, answerOfReopen } from './forwarder/submission.mjs';
 import { A_GRANT_TAKES_A_NEW_CREDENTIAL } from './listing.mjs';
-import { statesSaid } from './member-list.mjs';
+import { answerOfMembers } from './member-list.mjs';
 import { answerOfPresence } from './member-state.mjs';
 import { fieldsGiven } from './post-fields.mjs';
 import { BoardId } from './ids.mjs';
 import { BoardRefusal } from './refusal.mjs';
+import { answerOfListing, answerOfThread } from './thread-answers.mjs';
 import { isAThreadOfTheBoard, withDeclared, withSaid } from './turn-record.mjs';
 import { DEFAULT_THREADS, MAX_THREADS } from './thread-listing.mjs';
 
@@ -108,7 +109,7 @@ export const SUBCOMMANDS = commandTable({
     refuses: { ...REQUEST_REFUSALS, 'unknown-message': 'the board holds no such message, or <id> may not read it', 'not-granted': "<id> may read the message and not move it, or this operating-system user or the credential is not the member's", 'unknown-thread': "the board holds no such thread, or its first message is neither to nor from the message's sender or recipient" },
     run: async ({ msg, into, as }, io) => {
       const thread = into === 'new' ? msg : into;
-      return logged(io, as, msg, fileRequest({ thread }), { filed: msg, thread });
+      return answerOfFact({ filed: msg, thread }, await logged(io, as, msg, fileRequest({ thread })));
     },
   },
   place: {
@@ -118,7 +119,7 @@ export const SUBCOMMANDS = commandTable({
     refuses: { ...REQUEST_REFUSALS, 'unknown-thread': NOT_ITS_THREAD },
     run: async ({ thread, as, project, effort }, io) => {
       if (project === undefined && effort === undefined) throw new BoardRefusal('bad-invocation', 'needs --project or --effort, or both');
-      return logged(io, as, thread, placeRequest({ project, effort }), { placed: thread, project, effort });
+      return answerOfFact({ placed: thread, project, effort }, await logged(io, as, thread, placeRequest({ project, effort })));
     },
   },
   finish: {
@@ -126,14 +127,14 @@ export const SUBCOMMANDS = commandTable({
     does: 'Records that the thread <thread> is finished for the member <id>, and for no other. `board reopen` takes it back.',
     prints: `{ finished }, the thread, once recorded. ${WAITS}`,
     refuses: { ...REQUEST_REFUSALS, 'unknown-thread': NOT_ITS_THREAD },
-    run: async ({ thread, as }, io) => logged(io, as, thread, finishRequest(), { finished: thread }),
+    run: async ({ thread, as }, io) => answerOfFinish(thread, await logged(io, as, thread, finishRequest())),
   },
   reopen: {
     form: '<thread> --as <id>',
     does: 'Records that the thread <thread>, finished for the member <id>, no longer is.',
     prints: `{ reopened }, the thread, once recorded. ${WAITS}`,
     refuses: { ...REQUEST_REFUSALS, 'unknown-thread': NOT_ITS_THREAD },
-    run: async ({ thread, as }, io) => logged(io, as, thread, reopenRequest(), { reopened: thread }),
+    run: async ({ thread, as }, io) => answerOfReopen(thread, await logged(io, as, thread, reopenRequest())),
   },
   ask: {
     form: '<ask> --as <id> [--message <msg>]',
@@ -167,17 +168,14 @@ export const SUBCOMMANDS = commandTable({
     does: `Lists the threads the member <id> has a message in, sent or received, the one with the latest message first. Every limit given applies together: --open, those not finished for <id>; --kind, as often as needed, those of a kind, \`conversation\`, \`unfiled\` (replies nobody has filed yet) or \`aside\` (replies an agent marked as no part of a conversation), the first two without it; --project and --effort, those of the project and effort they were placed in, or started from. --limit is how many to give, ${DEFAULT_THREADS} without it and ${MAX_THREADS} at most; 0 with --open gives the total alone. --after takes the \`next\` of the page before.`,
     prints: '{ threads, next, total, means }: each thread { id, project, effort, first, last, lastFrom, unread, finished, filings, kind, participants }, `unread` being how many of its messages to <id> are unread, neither read nor returned to their sender, `finished` whether it is for <id>, `filings` how many of its messages were filed which way, and `participants` the others in it, each as `board members` lists one, with { id, unreadable } in the place of a thread the listing cannot be read of; `next` where more follow; `total`, { threads, unread }, on the first page with --open: how many threads match, and how many hold a message to <id> that is unread; `means` as `board members` gives it. On a NATS board what was just recorded shows a moment later.',
     refuses: { ...BOARD_REFUSALS, 'not-granted': 'the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential', 'bad-position': '--after is not the `next` of a page' },
-    run: async ({ as, open, kind: kinds, project, effort, after, limit }, io) => {
-      const page = await (await io.port()).threads(as, { open, kinds, project, effort, after, limit });
-      return { ...page, means: statesSaid(page.threads.flatMap(({ participants = [] }) => participants)) };
-    },
+    run: async ({ as, open, kind: kinds, project, effort, after, limit }, io) => answerOfListing(await (await io.port()).threads(as, { open, kinds, project, effort, after, limit })),
   },
   thread: {
     form: '<thread> --as <id>',
     does: 'Shows the messages to and from the member <id> that are in the thread <thread> now, whole.',
     prints: '{ posts }, oldest first, each as `board show` gives it with its `facts` as `board facts` gives them, and { id, unreadable } in the place of one the board holds and cannot read.',
     refuses: { ...BOARD_REFUSALS, 'unknown-thread': 'the board holds no such thread, or no message to or from <id> is in it now' },
-    run: async ({ thread, as }, io) => ({ posts: await (await io.port()).thread(as, thread) }),
+    run: async ({ thread, as }, io) => answerOfThread(await (await io.port()).thread(as, thread)),
   },
   heartbeat: {
     form: '--as <id> [--ttl <ms>]',
@@ -222,10 +220,7 @@ export const SUBCOMMANDS = commandTable({
     does: 'Lists the members that <id> may post to, to choose a recipient by who it is and by whether it is there to read. A grant of a prefix covers every member under it, one defined later and <id> itself included.',
     prints: '{ members, means }: `members` in the order of their ids, each { id, project, effort, role, files, recorded, state, since, retiredTo }, where a field its grants entry does not give is left out, as is `since` where it is unknown and `retiredTo` where the member is not retired; `files` is the folder files for it go in, `at` where you reach it and `seen` where it does; `recorded` is true where the grants let you record its messages, as a session does what its owner types; `state` is as `board state` gives it; `retiredTo` is the successor of a retired member; and `means` says once, for each state among those not retired, what it means for a message posted now, and what to do, and under `retired`, where any is, what being retired means.',
     refuses: { ...BOARD_REFUSALS, 'not-granted': 'the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential' },
-    run: async ({ as }, io) => {
-      const members = await (await io.port()).members(as);
-      return { members, means: statesSaid(members) };
-    },
+    run: async ({ as }, io) => answerOfMembers(await (await io.port()).members(as)),
   },
   posts: {
     form: '--as <id> --from <id>',
@@ -307,9 +302,9 @@ export const SUBCOMMANDS = commandTable({
   },
 });
 
-/** Asks the board to record the member's word `request` on a post or a thread, answered as `named`. */
-async function logged(io, member, about, request, named) {
-  return answerOfFact(named, await (await io.port()).recordInTheLog(member, { about, request }));
+/** Asks the board to record the member's word `request` on a post or a thread, and resolves to whether it is recorded, as `answerOfFact` takes it. */
+async function logged(io, member, about, request) {
+  return (await io.port()).recordInTheLog(member, { about, request });
 }
 
 async function installationOf(io) {

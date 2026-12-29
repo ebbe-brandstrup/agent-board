@@ -1,5 +1,6 @@
 import { noThread } from './forwarder/thread-decisions.mjs';
-import { withStates } from './member-list.mjs';
+import { statesSaid, withStates } from './member-list.mjs';
+import { totalOf } from './thread-listing.mjs';
 import { currentThread } from './threads.mjs';
 import { factsAnswered, isStandIn, readOrStandIn } from './unreadable.mjs';
 
@@ -72,6 +73,33 @@ export async function threadsShown(reader, threads, { listed, lookUps }) {
   const others = new Map(threads.flatMap(({ participants = [] }) => participants).filter((member) => !member.equals(reader)).map((member) => [member.toString(), { id: member, ...given(fields.get(member.toString())) }]));
   const shown = new Map((await withStates([...others.values()], lookUps)).map((member) => [member.id.toString(), member]));
   return threads.map((thread) => (isStandIn(thread) ? thread : { ...thread, participants: thread.participants.map((member) => shown.get(member.toString())).filter((member) => member !== undefined) }));
+}
+
+/**
+ * One page of a listing as the port's `threads` gives it.
+ *
+ * @template T
+ * @param {{ threads: T[], next?: string, labels: import('./thread-listing.mjs').ThreadLabel[], asked: import('./thread-listing.mjs').ListingAsked }} listing
+ *   the page's threads, what the page after it is asked for with, as `pageOf` gives it, and the label of every thread the total is counted over
+ * @returns {{ threads: T[], next?: string, total?: { threads: number, unread: number } }} `next` where a page follows, and `total` where it was asked for
+ */
+export function listingGiven({ threads, next, labels, asked }) {
+  return { threads, ...(next === undefined ? {} : { next }), ...(asked.counted ? { total: totalOf(labels, asked) } : {}) };
+}
+
+/**
+ * What a listing of threads prints.
+ *
+ * @param {{ threads: object[], next?: string, total?: { threads: number, unread: number } }} page as the port's `threads` gives it
+ * @returns {typeof page & { means: Record<string, string> }} the page, with what each state among its participants means (`statesSaid`)
+ */
+export function answerOfListing(page) {
+  return { ...page, means: statesSaid(page.threads.flatMap(({ participants = [] }) => participants)) };
+}
+
+/** @param {object[]} posts as `threadShown` gives them @returns {{ posts: object[] }} what a look at one thread prints */
+export function answerOfThread(posts) {
+  return { posts };
 }
 
 const given = (fields = {}) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));

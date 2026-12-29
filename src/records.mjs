@@ -20,6 +20,9 @@ const STATE_MEANINGS = Object.freeze({
   offline: "The member's harness has ended, so a message posted to it waits on the board unread until the member's next session or run takes it; it need not be posted again.",
 });
 
+/** The states a member can be in. */
+export const MEMBER_STATES = Object.freeze(Object.keys(STATE_MEANINGS));
+
 /** What a member that is not present, neither working nor listening, means for a message posted to it, and what to do. */
 export const MEANING_OF_ABSENCE = "The member is neither in a turn nor listening, so a message posted to it waits on the board unread until its next session, run or listen takes it, and need not be posted again; `board state` says which state it is in and since when, and `board heartbeat` makes a member that no harness runs present.";
 
@@ -28,6 +31,9 @@ const QUEUED_MEANINGS = Object.freeze({
   'no-forwarder': 'The request is on the board, and no forwarder was found to take it.',
   unreachable: 'The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives.',
 });
+
+/** The reasons a command answers that a request waits queued. */
+export const QUEUED_REASONS = Object.freeze(Object.keys(QUEUED_MEANINGS));
 
 /** What becomes of a queued request, and what to do, by what it asks for. */
 const QUEUED_REQUESTS = Object.freeze({
@@ -403,7 +409,7 @@ function checkedPost(fields) {
 function checkedFact(fields) {
   if (isRecurring(fields.fact)) return checkedRecurringFact(fields);
   refuseOtherKinds(fields.fact, [...FACT_KINDS, ...Object.keys(RECURRING_FACTS)]);
-  if ('state' in fields && !Object.hasOwn(STATE_MEANINGS, fields.state)) refuseRecord(`a fact's state is ${Object.keys(STATE_MEANINGS).join(', ')}, not ${JSON.stringify(fields.state)}`);
+  if ('state' in fields && !MEMBER_STATES.includes(fields.state)) refuseRecord(`a fact's state is ${MEMBER_STATES.join(', ')}, not ${JSON.stringify(fields.state)}`);
   withBoardIds(fields, ['about']);
   const id = fields.about.factId(fields.fact);
   if (fields.id !== id) refuseRecord(`a fact's id is its message's id and its kind, ${id}, not ${JSON.stringify(fields.id)}`);

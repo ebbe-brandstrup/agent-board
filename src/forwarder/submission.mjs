@@ -142,6 +142,16 @@ export function answerOfFact(named, marked) {
   return answerOfMark(named, marked, 'fact');
 }
 
+/** What a member's word that a thread is finished prints, `marked` as `answerOfFact` takes it. */
+export function answerOfFinish(thread, marked) {
+  return answerOfFact({ finished: thread }, marked);
+}
+
+/** What a member's word that a thread no longer is finished prints, `marked` as `answerOfFact` takes it. */
+export function answerOfReopen(thread, marked) {
+  return answerOfFact({ reopened: thread }, marked);
+}
+
 function answerOfMark(named, { recorded, ...waiting }, asked) {
   return recorded ? named : { ...named, ...waiting, means: meaningOfQueued(asked, waiting.queued) };
 }
