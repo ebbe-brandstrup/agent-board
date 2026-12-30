@@ -119,15 +119,17 @@ test("a board whose first ask for a forwarder fails, as where the board's forwar
   const config = path.join(scratch, 'config.json');
   await writeFile(config, JSON.stringify({ adapter: 'local', folder: root }));
   const folder = boardFolder(root);
+  await mkdir(folder.grants, { recursive: true });
+  await writeFile(path.join(folder.grants, 'members.json'), JSON.stringify({ members: { 'run/critic': {} } }));
   await mkdir(folder.forwarders, { recursive: true });
   await takeForwarderLease(folder, { holder: 'another', length: 60_000, pid: '1' }, { clock: virtualClock(msOfTime('2100-01-01T00:00:00.000Z')) });
   const { port: board } = openLocalBoard(root, systemTiming, { running: commandPath('board'), env: await withNoForwarder({ ...process.env, BOARD_CONFIG: config, BOARD_STATE: path.join(scratch, 'state') }, scratch) });
   const critic = MemberId.parse('run/critic');
   try {
     await chmod(folder.forwarderLease, 0o000);
-    await assert.rejects(board.present(critic), (error) => error?.code === 'bad-record');
+    await assert.rejects(board.take(critic, { timeout: 0 }), (error) => error?.code === 'bad-record');
     await chmod(folder.forwarderLease, 0o755);
-    assert.deepEqual(await board.present(critic), { present: false });
+    assert.equal(await board.take(critic, { timeout: 0 }), undefined);
   } finally {
     await allInTurn([() => chmod(folder.forwarderLease, 0o755), () => endBoardProcesses(root)]);
   }

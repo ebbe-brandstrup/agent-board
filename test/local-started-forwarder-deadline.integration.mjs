@@ -65,7 +65,7 @@ test("a post is answered queued at its command's deadline, while the start its o
     posting.catch(() => {});
     await eventually(signal, held.pid, (pid) => pid !== undefined, "the post's own ask starts a forwarder");
     clock.advance(TIME_LIMIT_MS);
-    assert.equal((await settles(signal, posting, 'the post is answered at the deadline')).queued, 'time-limit');
+    assert.equal((await settles(signal, posting, 'the post is answered at the deadline')).pending, true);
   } finally {
     await allInTurn([held.close, board.close]);
   }

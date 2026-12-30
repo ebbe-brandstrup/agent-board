@@ -229,7 +229,7 @@ export async function forwardOnce(client, { grantsNow, issued, settled, awaited,
     [PASS_ASKS.publishRetirements]: ({ grants }) => step(THE_RETIREMENTS, (progressed) => retirements.publish(client, retirementsGiven(grants), progressed)),
     [PASS_ASKS.return]: ({ grants }) => step('the messages of retired members', (progressed) => returnedToSenders(natsReturnStore(client, sayFault), { grants, grantsNow, settled, now: now(), most: mostReturned, progressed })),
     [PASS_ASKS.undeliverable]: () => step('the messages no session was in reach to read', (progressed) => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grantsNow, timing, here: THIS_HOST, sayFault, progressed })),
-    [PASS_ASKS.publishThreads]: () => step('the entries of threads', (progressed) => threadsPublished(client, { sayFault, progressed })),
+    [PASS_ASKS.publishThreads]: ({ grants }) => step('the entries of threads', (progressed) => threadsPublished(client, { grants, sayFault, progressed })),
   }, "a forwarder's pass");
   return { ...done(), faults };
 }

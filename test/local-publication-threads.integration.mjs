@@ -1,9 +1,11 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { checkNext, publish } from '../src/local/publication.mjs';
 import { threadGiven, threadsGiven } from '../src/local/threads.mjs';
+import { grantsFrom } from '../src/grants.mjs';
+import { MemberId } from '../src/member-id.mjs';
 import { newRecurringFact } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
 import { listingAsked } from '../src/thread-listing.mjs';
@@ -63,4 +65,43 @@ test("a check writes a thread's views again as the record gives them, where one 
   for (const view of views) await rm(view);
   await checkNext(folder, record, undefined, { now: publicationStamp });
   assert.deepEqual([await criticsThreads(folder), (await threadGiven(folder, critic, FIRST)).length], whole);
+}));
+
+test('A70, A71, A72: a reader with cross-agent grants lists other agents’ threads with firstLine, filters by --of, reads them, and sees unchanged on matching revision', () => onABoardWithOnePost(async ({ folder, record }) => {
+  const owner = MemberId.parse('owner');
+  const table = {
+    members: {
+      owner: { read: ['run/builder'], inbox: ['run/critic'] },
+      'run/builder': { address: ['run/critic'] },
+      'run/critic': { address: ['run/builder'] },
+    },
+  };
+  const grants = grantsFrom(table);
+  await mkdir(folder.grants, { recursive: true });
+  await writeFile(path.join(folder.grants, 'team.json'), JSON.stringify(table));
+  const first = await threadsGiven(folder, owner, listingAsked({}), { grants });
+  assert.equal(first.threads.length, 1);
+  assert.equal(String(first.threads[0].id), String(FIRST));
+  assert.equal(first.threads[0].firstLine, 'published');
+  assert.equal(first.threads[0].unread, 0);
+  assert.equal(first.threads[0].finished, false);
+  assert.ok(typeof first.revision === 'string' && first.revision.length > 0);
+
+  const unchanged = await threadsGiven(folder, owner, listingAsked({ ifChanged: first.revision }), { grants });
+  assert.deepEqual(unchanged, { unchanged: true, revision: first.revision });
+
+  const filtered = await threadsGiven(folder, owner, listingAsked({ of: builder }), { grants });
+  assert.deepEqual(filtered.threads.map(({ id }) => String(id)), [String(FIRST)]);
+  const noneForOwner = await threadsGiven(folder, owner, listingAsked({ of: owner }), { grants });
+  assert.deepEqual(noneForOwner.threads, []);
+
+  const posts = await threadGiven(folder, owner, FIRST);
+  assert.deepEqual(posts.map(({ id }) => String(id)), [String(FIRST)]);
+
+  await record.decide(() => postOf(SECOND, 'second'));
+  await published(folder, record);
+  const after = await threadsGiven(folder, owner, listingAsked({ ifChanged: first.revision }), { grants });
+  assert.notEqual(after.unchanged, true);
+  assert.notEqual(after.revision, first.revision);
+  assert.equal(after.threads.length, 2);
 }));

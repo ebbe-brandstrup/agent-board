@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost, newRecurringFact } from '../src/records.mjs';
-import { currentThread, threadFor } from '../src/threads.mjs';
+import { currentThread, firstLineOf, threadFor } from '../src/threads.mjs';
 
 const [owner, agent, other] = ['owner', 'run/agent', 'run/other'].map((text) => MemberId.parse(text));
 const id = (letter) => BoardId.parse(`01JDQ0000000000000000000${letter}0`);
@@ -21,7 +21,7 @@ const thread = (which, records, member = owner) => threadFor(member, { id: which
 
 test('a thread is its first and last post, who wrote last, what its member has not read, and what its first post was stamped with', () => {
   assert.deepEqual(thread(A, [asks(A), answers(B, A), read(B), answers(C, A)]), {
-    id: A, project: 'agent-board', effort: 'owner-threads', first: A, last: C, lastFrom: agent, unread: 1, finished: false, filings: { agent: 0, default: 0, unfiled: 0, aside: 0 }, kind: 'conversation', participants: [owner, agent],
+    id: A, project: 'agent-board', effort: 'owner-threads', firstLine: 'x', first: A, last: C, lastFrom: agent, unread: 1, finished: false, filings: { agent: 0, default: 0, unfiled: 0, aside: 0 }, kind: 'conversation', participants: [owner, agent],
   });
 });
 
@@ -151,4 +151,34 @@ test('A43: a thread of asides is an aside until the owner writes in it, a post i
 
 test('a thread holding both unfiled and aside replies is a conversation', () => {
   assert.equal(thread(A, [answers(A, A, { filedBy: 'aside' }), answers(B, A, { filedBy: 'unfiled' })]).kind, 'conversation');
+});
+
+test('A74: firstLineOf takes the first non-empty line, normalizes control characters, trims, caps at 256 code units without splitting surrogate pairs, and omits empty text', () => {
+  assert.equal(firstLineOf(''), undefined);
+  assert.equal(firstLineOf('  \r\n\t\u2028\u2029  '), undefined);
+  assert.equal(firstLineOf('\n\n  hello\tworld  \nsecond line'), 'hello world');
+  assert.equal(firstLineOf('a'.repeat(300)), 'a'.repeat(256));
+  const withEmojiAtBoundary = `${'a'.repeat(255)}😀rest`;
+  const capped = firstLineOf(withEmojiAtBoundary);
+  assert.equal(capped, 'a'.repeat(255));
+  assert.equal(thread(A, [asks(A, A, { text: '   \n\t' })]).firstLine, undefined);
+});
+
+test('A70, A71, A72: threadFor with maySee computes an observed thread over visible posts alone, with unread 0 and finished false when the reader is not a party', () => {
+  const between = newPost({ id: A, from: agent, to: other, text: 'agent to other', verifiedBy: 'credential', thread: A, at: AT, threadOf: () => undefined });
+  const reply = newPost({ id: B, from: other, to: agent, text: 'other to agent', verifiedBy: 'credential', thread: A, at: AT, threadOf: () => undefined });
+  const observed = threadFor(owner, { id: A, records: [between, reply], maySee: () => true });
+  assert.deepEqual([observed.first, observed.last, observed.lastFrom, observed.firstLine, observed.unread, observed.finished, observed.participants], [A, B, other, 'agent to other', 0, false, [agent, other]]);
+
+  const readOnlyAgent = threadFor(owner, { id: A, records: [between, reply], maySee: (post) => post.from.equals(agent) });
+  assert.deepEqual([readOnlyAgent.first, readOnlyAgent.last, readOnlyAgent.lastFrom, readOnlyAgent.firstLine, readOnlyAgent.participants], [A, A, agent, 'agent to other', [agent, other]]);
+  const readOnlyOther = threadFor(owner, { id: A, records: [between, reply], maySee: (post) => post.from.equals(other) });
+  assert.deepEqual([readOnlyOther.first, readOnlyOther.last, readOnlyOther.firstLine], [B, B, 'other to agent']);
+});
+
+test('A72: finished is false when the reader once finished the thread but its own posts were later moved out', () => {
+  const between = newPost({ id: B, from: agent, to: other, text: 'stays', verifiedBy: 'credential', thread: A, at: AT, threadOf: () => undefined });
+  const records = [asks(A), between, fact('finished', A), filed(A, C)];
+  const observed = threadFor(owner, { id: A, records, maySee: () => true });
+  assert.deepEqual([observed.first, observed.finished, observed.unread], [B, false, 0]);
 });

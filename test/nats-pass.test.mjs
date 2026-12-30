@@ -52,6 +52,7 @@ function aPass({ unread = [], held = [], memberRecord, client = {}, ...given }) 
       return text === undefined ? null : { string: () => text };
     },
     writeOnce: async (subject) => { asked.push(`write ${subject}`); return { seq: 1 }; },
+    writeAfter: async () => 1,
     removeKey: async () => {},
     bucket: async (bucket) => ({ put: async (key, text, { previousSeq }) => { puts.push({ bucket, key, text, on: previousSeq }); } }),
     ...client,

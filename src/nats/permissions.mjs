@@ -52,8 +52,9 @@ export function permissionsFor(grants, member) {
   const readsRecords = !mayPostAny(grants, member);
   const listed = readsRecords ? [...posts, ...facts] : posts;
   const ofThreads = SUBJECTS.threadEntriesOf(member);
+  const threadIndexes = [...inboxes.map((whose) => SUBJECTS.toMemberInThread('*', whose)), ...sources.map((from) => SUBJECTS.fromMemberInThread('*', from))];
   const listings = [
-    ...[...listed, ...SUBJECTS.ofMemberInThread('*', member)].map((filter) => [STREAM, filter]),
+    ...[...listed, ...threadIndexes].map((filter) => [STREAM, filter]),
     [THREADS, ofThreads],
     ...inboxes.map((whose) => [`KV_${BUCKETS.unread}`, unreadIn(whose)]),
     [`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`],
@@ -74,6 +75,7 @@ export function permissionsFor(grants, member) {
     `$JS.ACK.${STREAM}.${listener}.>`,
     `${API}.DIRECT.GET.${REQUESTS}.${SUBJECTS.requestsOf(member)}`,
     `${API}.DIRECT.GET.${THREADS}.${ofThreads}`,
+    `${API}.DIRECT.GET.${THREADS}.${SUBJECTS.threadsFollowed}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownUnread}`,
@@ -228,6 +230,51 @@ export function inboxFilters(permissions, reader, whose) {
   const carries = postFilters(permissions).includes(posts) && factFilters(permissions).includes(facts)
     && mayList(permissions, reader, STREAM, posts) && mayList(permissions, reader, `KV_${BUCKETS.unread}`, unread);
   return carries ? { posts, unread } : undefined;
+}
+
+/**
+ * Whether a credential with these permissions may be shown a message at `address`, matching
+ * `mayShow`: its recipient's inbox or its sender's posts are among `postFilters(permissions)`.
+ *
+ * @param {{ pub: { allow: string[] } }} permissions
+ * @param {{ from?: MemberId, to?: MemberId } | undefined} address
+ * @returns {boolean}
+ */
+export function mayShowUnder(permissions, address) {
+  if (address === undefined) return false;
+  const filters = postFilters(permissions);
+  return (address.to !== undefined && filters.includes(SUBJECTS.postsTo(address.to)))
+    || (address.from !== undefined && filters.includes(SUBJECTS.postsFrom(address.from)));
+}
+
+/**
+ * The directional thread-index filters in `STREAM` that `permissions` allows for `thread`,
+ * optionally narrowed to `participants` (always deduplicated).
+ *
+ * @param {{ pub: { allow: string[] } }} permissions
+ * @param {import('../ids.mjs').BoardId | string} thread
+ * @param {Iterable<MemberId>} [participants]
+ * @returns {string[]}
+ */
+export function threadIndexFilters(permissions, thread, participants) {
+  const prefix = `${API}.CONSUMER.CREATE.${STREAM}.`;
+  const permitted = new Set();
+  for (const subject of permissions.pub.allow) {
+    if (!subject.startsWith(prefix)) continue;
+    const afterView = subject.slice(prefix.length);
+    const dot = afterView.indexOf('.');
+    if (dot === -1) continue;
+    const filter = afterView.slice(dot + 1);
+    if (filter.startsWith('board.thread.*.')) permitted.add(`board.thread.${thread}.${filter.slice('board.thread.*.'.length)}`);
+  }
+  if (participants === undefined) return [...permitted];
+  const wanted = new Set();
+  for (const member of participants) {
+    for (const filter of [SUBJECTS.toMemberInThread(thread, member), SUBJECTS.fromMemberInThread(thread, member)]) {
+      if (permitted.has(filter)) wanted.add(filter);
+    }
+  }
+  return [...wanted];
 }
 
 /** Whether a reader's credential lets it list `filter` in `stream` under every one of its views, as a listing may use any. */

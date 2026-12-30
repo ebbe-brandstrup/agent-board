@@ -17,6 +17,22 @@ export function listsGiven(grants) {
 }
 
 /**
+ * The list published for the member whose credential reached the board, along with its bucket
+ * sequence and timestamp for `--if-changed` revision checks.
+ *
+ * @param {object} client a member's client
+ * @returns {Promise<{ listed: import('../member-list.mjs').ListedMember[], seq: number, at: string }>}
+ * @throws {BoardRefusal} `not-granted` where none is published for it; `bad-record` for one that cannot be read
+ */
+export async function publishedListWithSeq(client) {
+  const entry = await client.get(`KV_${BUCKETS.addressable}`, `$KV.${BUCKETS.addressable}.${SUBJECTS.memberKey(client.member)}`);
+  const text = entry === null ? NOTHING : textOf(entry);
+  if (text === NOTHING) throw new BoardRefusal('not-granted', `the board's forwarder has published no list for ${client.member}: the grants do not define it, or no forwarder has run since they did`);
+  if (text === undefined) throw new BoardRefusal('bad-record', `the list published for ${client.member} cannot be read`);
+  return { listed: parseMemberList(text), seq: entry.seq, at: entry.time?.toISOString() ?? '' };
+}
+
+/**
  * The list published for the member whose credential reached the board.
  *
  * @param {object} client a member's client
@@ -24,9 +40,5 @@ export function listsGiven(grants) {
  * @throws {BoardRefusal} `not-granted` where none is published for it; `bad-record` for one that cannot be read
  */
 export async function publishedListFor(client) {
-  const entry = await client.get(`KV_${BUCKETS.addressable}`, `$KV.${BUCKETS.addressable}.${SUBJECTS.memberKey(client.member)}`);
-  const text = entry === null ? NOTHING : textOf(entry);
-  if (text === NOTHING) throw new BoardRefusal('not-granted', `the board's forwarder has published no list for ${client.member}: the grants do not define it, or no forwarder has run since they did`);
-  if (text === undefined) throw new BoardRefusal('bad-record', `the list published for ${client.member} cannot be read`);
-  return parseMemberList(text);
+  return (await publishedListWithSeq(client)).listed;
 }

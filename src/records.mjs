@@ -43,6 +43,9 @@ const QUEUED_MEANINGS = Object.freeze({
 /** The reasons a command answers that a request waits queued. */
 export const QUEUED_REASONS = Object.freeze(Object.keys(QUEUED_MEANINGS));
 
+/** What it means that a post's time limit arrived while its request is on the board and still being tried. */
+export const MEANING_OF_PENDING = "The post's request is on the board and is still being tried within your time limit; it need not be posted again: posting it again makes a second message, unless --id gives its id. `board facts` shows it `delivered` once it is.";
+
 /** What becomes of a queued request, and what to do, by what it asks for. */
 const QUEUED_REQUESTS = Object.freeze({
   fact: 'The fact is recorded once a forwarder takes the request, unless it refuses it, and need not be asked for again; where it stays unrecorded, tell whoever runs the board.',

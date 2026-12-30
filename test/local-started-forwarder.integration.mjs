@@ -54,10 +54,17 @@ describe('a command that finds no forwarder starts one', () => {
     assert.deepEqual(lines.find((line) => line.grants !== undefined).grants.faults.map(({ table }) => table), ['broken.json']);
   });
 
-  test("a board's first operation on a member's record starts a forwarder, as every other operation does", async ({ signal }) => {
-    assert.deepEqual(await boardProcesses(board.folder), [], 'no forwarder runs before the operation');
-    await board.port().memberState(MemberId.parse(MEMBERS.critic));
-    assert.equal((await leasedPids(board)).length, 1, 'a forwarder holds the lease once the operation has answered');
+  test('A77: read-only and own-record operations start no forwarder, while a post or listen starts one', async ({ signal }) => {
+    const critic = MemberId.parse(MEMBERS.critic);
+    assert.deepEqual(await boardProcesses(board.folder), [], 'no forwarder runs before the operations');
+    await board.port().memberState(critic);
+    await board.port().present(critic);
+    await board.port().members(critic);
+    await board.port().threads(critic, {});
+    await board.port().heartbeat(critic, 10_000);
+    assert.deepEqual(await leasedPids(board), [], 'reads and heartbeat start no forwarder');
+    await board.port().take(critic, { timeout: 0 });
+    assert.equal((await leasedPids(board)).length, 1, 'a forwarder-needing operation starts one');
     await theOneForwarder(signal, board);
   });
 
@@ -110,7 +117,7 @@ describe('a post whose request is written as its forwarder ends idle', () => {
       await board.allowForwarders();
       const entry = await entryHeldAtRelease(await newScratch());
       await entry.arm();
-      assert.equal((await entry.run(board, ['present', MEMBERS.critic])).status, 0);
+      assert.equal((await entry.run(board, ['listen', '--as', MEMBERS.critic, '--timeout', '0'])).status, 0);
       const ending = await entry.stopping(signal);
       assert.deepEqual(await leasedPids(board), [ending], 'the forwarder ending idle still holds its live lease');
       const posting = entry.run(board, ['post', '--from', MEMBERS.builder, '--to', MEMBERS.critic, 'written as its forwarder ends']);
@@ -153,7 +160,7 @@ describe('a command stopped while the forwarder it started claims the board', ()
     try {
       await board.grant(GRANTS);
       await board.allowForwarders();
-      run = await startWatched(process.execPath, [commandPath('board'), 'present', MEMBERS.critic], { env: envOver(board.envOf(), held.env), stdio: ['ignore', 'pipe', 'pipe'] });
+      run = await startWatched(process.execPath, [commandPath('board'), 'listen', '--as', MEMBERS.critic, '--timeout', '0'], { env: envOver(board.envOf(), held.env), stdio: ['ignore', 'pipe', 'pipe'] });
       await eventually(signal, held.pid, Boolean, 'the started forwarder is held');
       run.kill('SIGSTOP');
       const [startOutput] = await startOutputsLeft(board);
@@ -162,7 +169,7 @@ describe('a command stopped while the forwarder it started claims the board', ()
       await eventually(signal, () => startOutputsLeft(board), (left) => left.length === 0, 'the forwarder has claimed the board, and its output is no longer under the name it started with');
       run.kill('SIGCONT');
       const [answer, status] = await Promise.all([firstLine(run.child.stdout), run.exited]);
-      assert.deepEqual([status, saidIn(answer)], [[0, null], { present: false, means: MEANING_OF_ABSENCE }], answer);
+      assert.deepEqual([status, saidIn(answer)], [[0, null], { none: true }], answer);
       const said = await eventually(signal, () => linesSaid(path.join(board.folder, FORWARDER_LOG)), (lines) => lines.length > 0, "the forwarder's first line in the board's output file");
       assert.deepEqual(said[0], { forwarding: board.folder });
     } finally {
@@ -186,15 +193,14 @@ describe('where no forwarder may be had', () => {
     assert.ok((await startOutputsLeft(board)).length > 0, 'the output of a forwarder that ended before its own code ran is left in the board folder');
   });
 
-  test('a command that only reads starts the forwarder where it may, which removes the outputs earlier starts left, and a post queued before is then delivered', async ({ signal }) => {
+  test('a listen starts the forwarder where it may, which removes the outputs earlier starts left, and a post queued before is then delivered', async ({ signal }) => {
     const queued = await postOn(board, 'waits for a forwarder');
     assert.equal(queued.value.queued, 'no-forwarder');
     const leftBefore = await startOutputsLeft(board);
     assert.ok(leftBefore.length > 0, 'the starts before left their outputs');
     await board.allowForwarders();
-    assert.equal((await board.run(['present', MEMBERS.critic])).status, 0);
-    await theOneForwarder(signal, board);
     assert.equal((await board.run(['listen', '--as', MEMBERS.critic])).value.id, queued.value.id);
+    await theOneForwarder(signal, board);
     assert.deepEqual((await startOutputsLeft(board)).filter((name) => leftBefore.includes(name)), [], 'the forwarder that claimed removed the outputs earlier starts left');
   });
 });
@@ -234,7 +240,7 @@ describe('a command whose forwarder cannot serve the board', () => {
     const record = new DatabaseSync(boardFolder(board.folder).record);
     record.exec('CREATE TABLE posts (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, sender TEXT NOT NULL, recipient TEXT NOT NULL, record TEXT NOT NULL)');
     record.close();
-    await board.run(['present', MEMBERS.critic]);
+    await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '0']);
     await eventually(signal, () => readForwarderLease(boardFolder(board.folder)), (lease) => lease?.failed !== undefined, 'the forwarder a command started meets the earlier record and ends, failing');
     const { status, value } = await postOn(board, 'its board holds an earlier record');
     assert.deepEqual([status, value.queued], [0, 'unreachable'], JSON.stringify(value));
@@ -269,10 +275,13 @@ describe('the command the board is run from', () => {
     await theOneForwarder(signal, board);
   });
 
-  test('the first command on a board folder that does not exist yet makes it and starts the forwarder there', async ({ signal }) => {
+  test('A77: a read on a board folder that does not exist yet creates nothing and starts no forwarder, while a write or listen makes it and starts one', async ({ signal }) => {
     await board.allowForwarders();
     await rm(board.folder, { recursive: true });
     assert.deepEqual(await board.run(['present', MEMBERS.critic]), { status: 0, value: { present: false, means: MEANING_OF_ABSENCE } });
+    await assert.rejects(stat(board.folder), { code: 'ENOENT' }, 'a pure read creates no board folder');
+    assert.deepEqual(await boardProcesses(board.folder), [], 'a pure read starts no forwarder');
+    assert.equal((await board.run(['listen', '--as', MEMBERS.critic, '--timeout', '0'])).status, 1, 'listen creates the board folder (and fails not-granted without grants)');
     assert.equal((await stat(board.folder)).isDirectory(), true);
     await theOneForwarder(signal, board);
   });

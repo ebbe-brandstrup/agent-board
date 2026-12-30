@@ -6,6 +6,39 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### owner-reads — 2026-12-29
+
+**A program reading the board for its owner can now list and read every visible conversation across agents, see what
+each thread is about, poll cheaply for changes, bound `board post` with a timeout, and read a local board without
+starting a forwarder — all while keeping `ANSWER_VERSION = 1`.**
+
+- **Cross-agent threads and `firstLine`.** `board threads --as <id>` now lists every thread the reader may see under its
+  `read` and `inbox` grants alongside its own threads, newest visible message first, with an optional `--of <member>`
+  filter and `firstLine` taken from the visible head post (trimmed, control-character-normalized, capped at 256 code
+  units without splitting surrogate pairs). `board thread <thread> --as <id>` returns all visible posts in the thread
+  with their facts. For threads the reader is not a party to, `unread` is `0` and `finished` is `false`; `board ask` and
+  `turn-door` guard against filing into observed threads the caller is not a party to. Storage form bumped to
+  `9-owner-reads`.
+- **Cheap change detection (`revision` / `--if-changed`).** Every `board threads` answer carries an opaque `revision`
+  token covering publication state and the reader's grants and retirements. Passing `--if-changed <revision>` returns
+  `{ version: 1, unchanged: true, revision }` without reading thread entries or creating NATS consumers when nothing
+  changed.
+- **Bounded `board post` and release-line promises.** `board post` accepts optional `--timeout <ms>`; when the time
+  limit arrives after the request is on the board, it returns `{ version: 1, id, pending: true, means }` (leaving the
+  closed `queued` set unchanged), and on NATS a single deadline-bounded connection wrapper caps per-request waits and
+  reconnects. `docs/cli-reference.md` and `README.md` now state the compatibility promises for `0.N.x`, `0.x`, and
+  `1.x.y` release lines.
+- **Quiet local reads.** Local `afterOpening` is split into three independent tiers (`reads`, `ownWrites`,
+  `needingForwarder`) so read-only commands and own-record writes start no forwarder, and pure reads on an absent or
+  unmade board folder create no folder or `form` file.
+
+It learned that replacing multi-path incremental heuristics (local entry reuse beside computation, NATS incremental
+grants diffing beside the facts loop, and scattered timeout clamps) with single-path designs eliminated entire classes
+of seam bugs before a line of implementation code was written, and that enforcing the `no-restricted-syntax` and unit
+purity lint rules early caught subtle timer and filesystem leaks immediately.
+
+[design](specs/2026-12-29-183000-owner-reads-design.md) · [plan](specs/2026-12-29-183000-owner-reads-plan.md) · [journal](efforts/2026-12-29-owner-reads/journal.md)
+
 ### release-0-3-0 — 2026-12-29
 
 **Release `v0.3.0`: four harnesses at full parity (Claude Code, pi, agy, and Codex), owner conversations as threads,

@@ -4,7 +4,8 @@ import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost, newRecurringFact } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { threadShown, threadsShown } from '../src/thread-answers.mjs';
+import { answerOfListing, listingGiven, threadShown, threadsShown } from '../src/thread-answers.mjs';
+import { listingAsked } from '../src/thread-listing.mjs';
 import { heldFacts, heldLog, unreadableMessage } from '../src/unreadable.mjs';
 
 const [owner, agent, other] = ['owner', 'run/agent', 'run/other'].map((text) => MemberId.parse(text));
@@ -64,4 +65,11 @@ test("a listed thread's other participants are given with the fields the reader 
   const [shown, unread] = await threadsShown(owner, [thread, standIn], { listed, lookUps: { memberState, successorOf: async () => undefined } });
   assert.deepEqual(plain(shown.participants), [{ id: 'run/agent', project: 'agent-board', effort: 'threads', role: 'builder', state: 'working', since: AT }, { id: 'run/other', state: 'offline' }]);
   assert.deepEqual([shown.unread, unread, asked.sort()], [1, standIn, ['run/agent', 'run/other']]);
+});
+
+test('A70, A75: threadShown honours custom maySee, and answerOfListing passes unchanged answers through without means', () => {
+  const between = message(B, { from: agent, to: other });
+  assert.deepEqual(threadShown(owner, A, [between], () => true).map((post) => String(post.id)), [B.toString()]);
+  assert.deepEqual(answerOfListing({ unchanged: true, revision: 'abc' }), { unchanged: true, revision: 'abc' });
+  assert.equal(listingGiven({ threads: [], labels: [], asked: listingAsked({}), revision: 'abc' }).revision, 'abc');
 });

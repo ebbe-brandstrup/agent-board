@@ -2901,6 +2901,7 @@ var QUEUED_MEANINGS = Object.freeze({
   [UNREACHABLE]: "The request is on the board, and whether a forwarder has taken it could not be seen, for the reason `why` gives."
 });
 var QUEUED_REASONS = Object.freeze(Object.keys(QUEUED_MEANINGS));
+var MEANING_OF_PENDING = "The post's request is on the board and is still being tried within your time limit; it need not be posted again: posting it again makes a second message, unless --id gives its id. `board facts` shows it `delivered` once it is.";
 var QUEUED_REQUESTS = Object.freeze({
   fact: "The fact is recorded once a forwarder takes the request, unless it refuses it, and need not be asked for again; where it stays unrecorded, tell whoever runs the board.",
   post: "The post is delivered once a forwarder takes it, unless it refuses it, and need not be posted again: posting it again makes a second message, unless --id gives its id. `board facts` shows it `delivered` once it is; where it stays undelivered, tell whoever runs the board.",
@@ -3096,24 +3097,43 @@ function whereGiven(value, read2) {
 // src/threads.mjs
 var UNCLAIMED = ["unfiled", "aside"];
 var THREAD_KINDS = Object.freeze(["conversation", ...UNCLAIMED]);
+var LINE_BREAKS = /\r\n|\r|\n|\u2028|\u2029/;
+var CONTROLS = new RegExp("\\p{Cc}", "gu");
+function firstLineOf(text2) {
+  for (const raw of text2.split(LINE_BREAKS)) {
+    const line = raw.replace(CONTROLS, " ").trim();
+    if (line === "") continue;
+    if (line.length <= MAX_SHORT_LINE_LENGTH) return line;
+    const end = isHighSurrogate(line.charCodeAt(MAX_SHORT_LINE_LENGTH - 1)) ? MAX_SHORT_LINE_LENGTH - 1 : MAX_SHORT_LINE_LENGTH;
+    return line.slice(0, end).trimEnd();
+  }
+  return void 0;
+}
+function isHighSurrogate(code) {
+  return code >= 55296 && code <= 56319;
+}
 function currentThread(post3, records) {
   return filings(records).get(post3.id.toString())?.thread ?? post3.thread;
 }
-function threadFor(member, { id, records }) {
-  const own = records.filter((record) => record.kind === "post" && isPartyTo(member, record));
+function threadFor(member, { id, records, maySee = (post3) => isPartyTo(member, post3) }) {
+  const visible = records.filter((record) => record.kind === "post" && maySee(record));
   const filed = filings(records);
-  const posts3 = own.filter((post3) => (filed.get(post3.id.toString())?.thread ?? post3.thread).equals(id));
+  const posts3 = visible.filter((post3) => (filed.get(post3.id.toString())?.thread ?? post3.thread).equals(id));
   if (posts3.length === 0) return void 0;
+  const own = records.filter((record) => record.kind === "post" && isPartyTo(member, record));
+  const isParty2 = posts3.some((post3) => isPartyTo(member, post3));
   const unmoved = posts3.filter((post3) => !filed.has(post3.id.toString()));
   const [first, last] = [headOf(id, posts3), posts3.at(-1)];
+  const firstLine = firstLineOf(first.text);
   return Object.freeze({
     id,
     ...subjectOf(id, first, records),
+    ...firstLine === void 0 ? {} : { firstLine },
     first: first.id,
     last: last.id,
     lastFrom: last.from,
     unread: unreadBy(member, posts3, records),
-    finished: isFinishedFor(member, { id, own, records }),
+    finished: isParty2 && isFinishedFor(member, { id, own, records }),
     filings: filingMarks(unmoved),
     kind: kindOf(posts3, unmoved),
     participants: participantsOf(posts3)
@@ -4043,7 +4063,9 @@ async function submitPost(door, asked, request, { from, timing, reachWithin }) {
 }
 function answerOfPost(id, settled) {
   const { held, ...waiting } = settled;
-  return held === void 0 ? { id, ...waiting, means: meaningOfQueued("post", waiting.queued) } : { id, thread: held.thread };
+  if (held !== void 0) return { id, thread: held.thread };
+  if (waiting.queued === TIME_LIMIT) return { id, pending: true, means: MEANING_OF_PENDING };
+  return { id, ...waiting, means: meaningOfQueued("post", waiting.queued) };
 }
 function answerOfRead(id, marked) {
   return answerOfMark({ read: id }, marked, "read");
@@ -4152,21 +4174,6 @@ async function lookedAt(door, name, clash) {
 function unconfirmed(id, failure) {
   const why = `the board could not be reached to confirm whether the post was written (${failure.message}); post it again with \`--id ${id}\`, which settles it as the one post whether or not the first reached the board, or see whether it was delivered with \`board facts ${id} --as <its sender>\``;
   return new BoardRefusal("unconfirmed", why, { id: id.toString() });
-}
-
-// src/listing.mjs
-function refuseUnlessMayListPosts(reader, from, mayRead2) {
-  if (!mayRead2) throw new BoardRefusal("not-granted", `${reader} may not read the posts of ${from}`);
-}
-var A_GRANT_TAKES_A_NEW_CREDENTIAL = "a NATS board's credential carries the grants it was issued under, so a grant made since takes a new one: issue the member's credential again with `board issue`, start a keeper on it with `board keep`, and give the command that keeper's socket in BOARD_KEEPER, or start the session again under it";
-function refuseUnlessMayListInbox(reader, whose, mayRead2, remedy) {
-  if (!mayRead2) throw new BoardRefusal("not-granted", `${reader} may not read the inbox of ${whose}${remedy === void 0 ? "" : `; ${remedy}`}`);
-}
-function refuseRecordsToAPoster(reader, mayPost2) {
-  if (mayPost2) throw new BoardRefusal("not-granted", `${reader} may post, and the board gives its records only to a member that posts nothing`);
-}
-function listedRecord(item, place) {
-  return item.kind === "post" ? Object.freeze({ ...item, place }) : item;
 }
 
 // src/grants-table.mjs
@@ -4366,46 +4373,6 @@ function mayShow(grants, reader, message) {
   return to !== void 0 && mayReadInbox(grants, reader, to) || from !== void 0 && mayRead(grants, reader, from);
 }
 
-// src/member-list.mjs
-var LIST = { members: "list" };
-var LISTED = { id: "text", project: "line?", effort: "line?", role: "line?", files: "object?", recorded: "boolean?" };
-var FILES2 = { at: "path", seen: "path" };
-var REFUSAL7 = { code: "bad-record", what: "a member's list of whom it may address" };
-function memberListOf(grants, reader) {
-  refuseUnlessDefined(grants, reader);
-  return addressable(grants, reader).map((id) => {
-    const files = filesOf(grants, id);
-    return Object.freeze({ id, ...memberFields(grants, id), ...files === void 0 ? {} : { files }, ...mayRecord(grants, reader, id) ? { recorded: true } : {} });
-  });
-}
-function serialiseMemberList(list) {
-  return JSON.stringify({ members: list });
-}
-function parseMemberList(text2) {
-  return shaped(parsedJson(text2, REFUSAL7), LIST, REFUSAL7).members.map((entry) => {
-    const { id, files, ...fields } = shaped(entry, LISTED, REFUSAL7);
-    return Object.freeze({
-      id: holding(REFUSAL7, () => MemberId.parse(id)),
-      ...fields,
-      ...files === void 0 ? {} : { files: Object.freeze(shaped(files, FILES2, REFUSAL7)) }
-    });
-  });
-}
-async function withStates(list, { memberState, successorOf: successorOf2 }) {
-  return Promise.all(list.map(async (member) => {
-    const [{ state, since }, successor] = await Promise.all([memberState(member.id), successorOf2(member.id)]);
-    return { ...member, state, ...since === void 0 ? {} : { since }, ...successor === void 0 ? {} : { retiredTo: successor } };
-  }));
-}
-function statesSaid(listed3) {
-  const [retired, others] = [listed3.filter(isRetired), listed3.filter((member) => !isRetired(member))];
-  return { ...Object.fromEntries(others.map(({ state }) => [state, meaningOfState(state)])), ...retired.length === 0 ? {} : { retired: MEANING_OF_THE_RETIRED } };
-}
-function answerOfMembers(members) {
-  return { members, means: statesSaid(members) };
-}
-var isRetired = ({ retiredTo }) => retiredTo !== void 0;
-
 // src/forwarder/message-shown.mjs
 function messageShownTo(grants, reader, post3, id) {
   if (!isShownTo(grants, reader, post3)) throw noMessage(id);
@@ -4457,6 +4424,61 @@ function noThread(thread2) {
   return new BoardRefusal("unknown-thread", `the board holds no thread ${thread2}`);
 }
 
+// src/listing.mjs
+function refuseUnlessMayListPosts(reader, from, mayRead2) {
+  if (!mayRead2) throw new BoardRefusal("not-granted", `${reader} may not read the posts of ${from}`);
+}
+var A_GRANT_TAKES_A_NEW_CREDENTIAL = "a NATS board's credential carries the grants it was issued under, so a grant made since takes a new one: issue the member's credential again with `board issue`, start a keeper on it with `board keep`, and give the command that keeper's socket in BOARD_KEEPER, or start the session again under it";
+function refuseUnlessMayListInbox(reader, whose, mayRead2, remedy) {
+  if (!mayRead2) throw new BoardRefusal("not-granted", `${reader} may not read the inbox of ${whose}${remedy === void 0 ? "" : `; ${remedy}`}`);
+}
+function refuseRecordsToAPoster(reader, mayPost2) {
+  if (mayPost2) throw new BoardRefusal("not-granted", `${reader} may post, and the board gives its records only to a member that posts nothing`);
+}
+function listedRecord(item, place) {
+  return item.kind === "post" ? Object.freeze({ ...item, place }) : item;
+}
+
+// src/member-list.mjs
+var LIST = { members: "list" };
+var LISTED = { id: "text", project: "line?", effort: "line?", role: "line?", files: "object?", recorded: "boolean?" };
+var FILES2 = { at: "path", seen: "path" };
+var REFUSAL7 = { code: "bad-record", what: "a member's list of whom it may address" };
+function memberListOf(grants, reader) {
+  refuseUnlessDefined(grants, reader);
+  return addressable(grants, reader).map((id) => {
+    const files = filesOf(grants, id);
+    return Object.freeze({ id, ...memberFields(grants, id), ...files === void 0 ? {} : { files }, ...mayRecord(grants, reader, id) ? { recorded: true } : {} });
+  });
+}
+function serialiseMemberList(list) {
+  return JSON.stringify({ members: list });
+}
+function parseMemberList(text2) {
+  return shaped(parsedJson(text2, REFUSAL7), LIST, REFUSAL7).members.map((entry) => {
+    const { id, files, ...fields } = shaped(entry, LISTED, REFUSAL7);
+    return Object.freeze({
+      id: holding(REFUSAL7, () => MemberId.parse(id)),
+      ...fields,
+      ...files === void 0 ? {} : { files: Object.freeze(shaped(files, FILES2, REFUSAL7)) }
+    });
+  });
+}
+async function withStates(list, { memberState, successorOf: successorOf2 }) {
+  return Promise.all(list.map(async (member) => {
+    const [{ state, since }, successor] = await Promise.all([memberState(member.id), successorOf2(member.id)]);
+    return { ...member, state, ...since === void 0 ? {} : { since }, ...successor === void 0 ? {} : { retiredTo: successor } };
+  }));
+}
+function statesSaid(listed3) {
+  const [retired, others] = [listed3.filter(isRetired), listed3.filter((member) => !isRetired(member))];
+  return { ...Object.fromEntries(others.map(({ state }) => [state, meaningOfState(state)])), ...retired.length === 0 ? {} : { retired: MEANING_OF_THE_RETIRED } };
+}
+function answerOfMembers(members) {
+  return { members, means: statesSaid(members) };
+}
+var isRetired = ({ retiredTo }) => retiredTo !== void 0;
+
 // src/thread-listing.mjs
 import { createHash as createHash2 } from "node:crypto";
 var DEFAULT_THREADS = 50;
@@ -4473,6 +4495,7 @@ var THREAD = {
   id: "text",
   project: "line?",
   effort: "line?",
+  firstLine: "line?",
   first: "text",
   last: "text",
   lastFrom: "text",
@@ -4483,15 +4506,40 @@ var THREAD = {
   participants: "list"
 };
 var FILINGS = Object.fromEntries(FILED_BY.map((mark) => [mark, "count"]));
-function entriesOf(id, held) {
+function entriesOf(id, held, grants, { existingReaders = [] } = {}) {
   const inOrder = held.filter(({ record }) => record !== void 0).sort((one, other) => one.place - other.place);
   const records = inOrder.map(({ record }) => record);
   const placeOf2 = (post3) => inOrder.find(({ record }) => record.kind === "post" && record.id.equals(post3)).place;
   const members = new Map(held.flatMap(({ address }) => [address?.from, address?.to]).filter((member) => member !== void 0).map((member) => [member.toString(), member]));
+  if (grants !== void 0) {
+    const addresses = held.map(({ address }) => address).filter((address) => address !== void 0);
+    for (const key of grants.members.keys()) {
+      const candidate = MemberId.parse(key);
+      if (addresses.some((address) => mayShow(grants, candidate, address))) members.set(key, candidate);
+    }
+    for (const reader of existingReaders) members.set(reader.toString(), reader);
+  }
   return [...members.values()].map((member) => {
-    const thread2 = threadFor(member, { id, records });
+    const maySee = grants === void 0 ? void 0 : (post3) => isPartyTo(member, post3) || mayShow(grants, member, post3);
+    const thread2 = threadFor(member, { id, records, ...maySee === void 0 ? {} : { maySee } });
     return { member, label: threadLabel({ id, thread: thread2, place: thread2 === void 0 ? 0 : placeOf2(thread2.last) }), text: serialiseThread(id, thread2) };
   });
+}
+function threadRevision(parts) {
+  return createHash2("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, DIGEST_LENGTH);
+}
+function readerGrantsDigest(grants, reader) {
+  const permissions = grants.members.get(reader.toString());
+  const read2 = [...permissions?.mayRead ?? []].sort();
+  const inbox3 = [...permissions?.mayReadInbox ?? []].sort();
+  const addressable2 = memberListOf(grants, reader).map(({ id, project, effort, role }) => ({ id: id.toString(), project, effort, role }));
+  const retired = [...grants.retired].sort(([a], [b]) => a.localeCompare(b)).map(([member, successor]) => [member, successor.toString()]);
+  return threadRevision({ read: read2, inbox: inbox3, addressable: addressable2, retired });
+}
+function grantsSnapshotHash(grants) {
+  const members = [...grants.members].sort(([a], [b]) => a.localeCompare(b)).map(([id, permissions]) => [id, [...permissions.mayRead].sort(), [...permissions.mayReadInbox].sort()]);
+  const retired = [...grants.retired].sort(([a], [b]) => a.localeCompare(b)).map(([member, successor]) => [member, successor.toString()]);
+  return createHash2("sha256").update(JSON.stringify({ members, retired })).digest("hex");
 }
 function tokenOf(line) {
   return line === void 0 ? NONE : createHash2("sha256").update(line).digest("hex").slice(0, DIGEST_LENGTH);
@@ -4527,16 +4575,38 @@ function parseThread(text2) {
     participants: participants.map((member) => MemberId.parse(member))
   }));
 }
-function listingAsked({ open: open8 = false, kinds = [], project, effort, after, limit = DEFAULT_THREADS } = {}) {
+function listingAsked({ open: open8 = false, kinds = [], project, effort, of, ifChanged, after, limit = DEFAULT_THREADS } = {}) {
   return Object.freeze({
     ...open8 ? { state: "open" } : {},
     kinds: kinds.length === 0 ? LISTED_KINDS : [...new Set(kinds)],
     ...project === void 0 ? {} : { project: tokenOf(project) },
     ...effort === void 0 ? {} : { effort: tokenOf(effort) },
+    ...of === void 0 ? {} : { of: requireMemberId(of) },
+    ...ifChanged === void 0 ? {} : { ifChanged },
     before: after === void 0 ? Infinity : placeIn(after),
     limit: Math.min(limit, MAX_THREADS),
     counted: open8 && after === void 0
   });
+}
+function* filteredPageWalk(labels, asked, batchSize) {
+  if (!asked.counted && asked.limit === 0) return { given: [], next: void 0, matchedLabels: [] };
+  const of = asked.of;
+  const candidates = labels.filter((label) => isListed(label, asked) && (asked.counted || label.place < asked.before)).sort((one, other) => other.place - one.place);
+  const matched = [];
+  for (let at = 0; at < candidates.length; at += batchSize) {
+    const slice = candidates.slice(at, at + batchSize);
+    const entries = yield { ask: "entries", ids: slice.map(({ id }) => id) };
+    for (let index = 0; index < slice.length; index += 1) {
+      const entry = entries[index];
+      if (entry === void 0 || entry.unreadable !== void 0) continue;
+      if (entry.participants.some((member) => member.equals(of))) matched.push({ label: slice[index], entry });
+    }
+    if (!asked.counted && matched.length > asked.limit) break;
+  }
+  const pageMatches = asked.counted ? matched.filter(({ label }) => label.place < asked.before) : matched;
+  const given4 = pageMatches.slice(0, asked.limit);
+  const next = given4.length > 0 && pageMatches.length > given4.length ? String(given4.at(-1).label.place) : void 0;
+  return { given: given4.map(({ entry }) => entry), next, matchedLabels: matched.map(({ label }) => label) };
 }
 function pageOf(labels, asked) {
   const following2 = labels.filter((label) => isListed(label, asked) && label.place < asked.before).sort((one, other) => other.place - one.place);
@@ -4610,8 +4680,8 @@ function heldLog(held) {
 }
 
 // src/thread-answers.mjs
-function threadShown(reader, thread2, messages) {
-  const shown = messages.filter((message) => isParty(reader, message.address)).flatMap((message) => shownIn(thread2, message));
+function threadShown(reader, thread2, messages, maySee = (address) => isParty(reader, address)) {
+  const shown = messages.filter((message) => maySee(message.address)).flatMap((message) => shownIn(thread2, message));
   if (shown.length === 0) throw noThread(thread2);
   return shown;
 }
@@ -4634,10 +4704,16 @@ async function threadsShown(reader, threads3, { listed: listed3, lookUps }) {
   const shown = new Map((await withStates([...others.values()], lookUps)).map((member) => [member.id.toString(), member]));
   return threads3.map((thread2) => isStandIn(thread2) ? thread2 : { ...thread2, participants: thread2.participants.map((member) => shown.get(member.toString())).filter((member) => member !== void 0) });
 }
-function listingGiven({ threads: threads3, next, labels, asked }) {
-  return { threads: threads3, ...next === void 0 ? {} : { next }, ...asked.counted ? { total: totalOf(labels, asked) } : {} };
+function listingGiven({ threads: threads3, next, labels, asked, revision }) {
+  return {
+    threads: threads3,
+    ...next === void 0 ? {} : { next },
+    ...asked.counted ? { total: totalOf(labels, asked) } : {},
+    ...revision === void 0 ? {} : { revision }
+  };
 }
 function answerOfListing(page) {
+  if (page.unchanged === true) return page;
   return { ...page, means: statesSaid(page.threads.flatMap(({ participants = [] }) => participants)) };
 }
 function answerOfThread(posts3) {
@@ -4763,13 +4839,13 @@ async function attached(port, { from, to, id, files }, io2) {
 }
 var SUBCOMMANDS = commandTable(notingTheVersion({
   post: {
-    form: "--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... <text>",
-    does: "Posts a message from one member to another, and waits, with no time limit while a forwarder runs, until the board has delivered it. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --attach <file>, as often as needed, sends a file with it: the file is first copied into the folder the recipient has for files, under the id of the message, where the recipient reads it by the path the message names; the copy stays there whatever becomes of the post. --id is the id to post under, a ULID in capitals: 26 characters, the digits and the letters A to Z without I, L, O and U, the first no higher than 7, for example 01ARYZ6S41TSV4RRFFQ69G5FAV; without it the board makes one. Posting again under it with the same sender, recipient, parent, thread, fields, attachments and text is the same post, never a second one.",
-    prints: "{ id, thread } once delivered. { id, queued, means } where the request waits on the board: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.",
+    form: "--from <id> --to <id> [--id <msg>] [--reply-to <msg>] [--thread <thread>] [--field <field>]... [--question <reference>] [--attach <file>]... [--timeout <ms>] <text>",
+    does: "Posts a message from one member to another, and waits, with no time limit while a forwarder runs unless --timeout <ms> is given, until the board has delivered it. With --timeout <ms>, the wait ends when the time limit arrives: if the request is on the board and not yet decided it answers `{ id, pending: true, means }` and the forwarder delivers it as normal; if the board was not reached before the request landed it refuses `no-board`, or `unconfirmed` where the write may have landed. A <text> of `-` is read from standard input. --reply-to names the message this one answers: it is then recorded answered, and read where the sender is its recipient. Without --thread it is in the thread of the message it answers, or starts one of its own, whose id is that of the message itself; --thread puts it in the thread of that id instead. --field <key>=<value>, as often as needed, gives it a field the board carries unread; --question <source>:<id> names the question it asks, where another system keeps it. --attach <file>, as often as needed, sends a file with it: the file is first copied into the folder the recipient has for files, under the id of the message, where the recipient reads it by the path the message names; the copy stays there whatever becomes of the post. --id is the id to post under, a ULID in capitals: 26 characters, the digits and the letters A to Z without I, L, O and U, the first no higher than 7, for example 01ARYZ6S41TSV4RRFFQ69G5FAV; without it the board makes one. Posting again under it with the same sender, recipient, parent, thread, fields, attachments and text is the same post, never a second one.",
+    prints: "{ id, thread } once delivered. { id, pending: true, means } where --timeout ran out after the request was written to the board: `means` says what becomes of it and what to do. { id, queued, means } where the request waits on the board: `queued` is `no-forwarder` where none was found to take it, or `unreachable`, with the board's own reason as `why`, where the board was lost or its forwarder failed; `means` says what becomes of it and what to do.",
     refuses: { ...REQUEST_REFUSALS, "too-large": "the text is over the board's limit; `why` gives it", retired: "the recipient is retired and takes no new posts; `why` names its successor, to write to instead, and not under an --id this refusal was given for", "unknown-parent": "--reply-to names a message the board does not hold or the sender may not read", "unknown-thread": "--thread names a thread the board does not hold, or whose first message is neither to nor from the post's sender or recipient", "bad-field": "a field is malformed, given twice, or `project` or `effort`, which the grants give; `why` says which", "no-attachments": "--attach: the recipient's grants entry names no folder for files, or the folder is not there on this machine or cannot be written, so the recipient could not read them; nothing is posted", "id-reused": "the board holds a different post under --id, or another file was sent under it by the same name", unconfirmed: "the board was lost, so the post may or may not be on it: post again with --id set to the `id` this refusal carries" },
-    run: async ({ from, to, id, replyTo, thread: thread2, field, question, attach, text: text2 }, io2) => {
+    run: async ({ from, to, id, replyTo, thread: thread2, field, question, attach, timeout: timeout2, text: text2 }, io2) => {
       const message = { from, to, id, replyTo, thread: thread2, fields: fieldsGiven(field, question), text: text2 === "-" ? await io2.readStdin() : text2 };
-      const port = await io2.port();
+      const port = await io2.port(timeout2 === void 0 ? void 0 : { timeout: timeout2 });
       return postMessage(port, attach === void 0 ? message : { ...message, ...await attached(port, { from, to, id, files: attach }, io2) });
     }
   },
@@ -4831,7 +4907,10 @@ var SUBCOMMANDS = commandTable(notingTheVersion({
       const said2 = { ask: String(ask), message: message?.toString() };
       await port.changeTurn(as, async (record) => {
         const changed2 = withSaid(record, said2);
-        if (isAThreadOfTheBoard(record, said2.ask)) await port.thread(as, ask);
+        if (isAThreadOfTheBoard(record, said2.ask)) {
+          const posts3 = await port.thread(as, ask);
+          if (!posts3.some((post3) => post3.from?.equals(as) || post3.to?.equals(as))) throw noThread(ask);
+        }
         return changed2;
       });
       return said2;
@@ -4849,17 +4928,17 @@ var SUBCOMMANDS = commandTable(notingTheVersion({
     }
   },
   threads: {
-    form: "--as <id> [--open] [--kind <kind>]... [--project <line>] [--effort <line>] [--after <text>] [--limit <count>]",
-    does: `Lists the threads the member <id> has a message in, sent or received, the one with the latest message first. Every limit given applies together: --open, those not finished for <id>; --kind, as often as needed, those of a kind, \`conversation\`, \`unfiled\` (replies nobody has filed yet) or \`aside\` (replies an agent marked as no part of a conversation), the first two without it; --project and --effort, those of the project and effort they were placed in, or started from. --limit is how many to give, ${DEFAULT_THREADS} without it and ${MAX_THREADS} at most; 0 with --open gives the total alone. --after takes the \`next\` of the page before.`,
-    prints: "{ threads, next, total, means }: each thread { id, project, effort, first, last, lastFrom, unread, finished, filings, kind, participants }, `unread` being how many of its messages to <id> are unread, neither read nor returned to their sender, `finished` whether it is for <id>, `filings` how many of its messages were filed which way, and `participants` the others in it, each as `board members` lists one, with { id, unreadable } in the place of a thread the listing cannot be read of; `next` where more follow; `total`, { threads, unread }, on the first page with --open: how many threads match, and how many hold a message to <id> that is unread; `means` as `board members` gives it. On a NATS board what was just recorded shows a moment later.",
+    form: "--as <id> [--open] [--kind <kind>]... [--project <line>] [--effort <line>] [--of <id>] [--if-changed <text>] [--after <text>] [--limit <count>]",
+    does: `Lists every thread the member <id> may see under its grants \u2014 threads with a message to or from <id>, and threads with a message from a member <id> may read or to a member whose inbox <id> may read \u2014 the one with the latest visible message first. Every limit given applies together: --open, those not finished for <id>; --kind, as often as needed, those of a kind, \`conversation\`, \`unfiled\` (replies nobody has filed yet) or \`aside\` (replies an agent marked as no part of a conversation), the first two without it; --project and --effort, those of the project and effort they were placed in, or started from; --of <id>, those holding a visible message to or from that member. --if-changed <text> takes the \`revision\` from an earlier listing and returns \`{ unchanged: true, revision }\` when nothing in the listing changed. --limit is how many to give, ${DEFAULT_THREADS} without it and ${MAX_THREADS} at most; 0 with --open gives the total alone. --after takes the \`next\` of the page before.`,
+    prints: "{ threads, revision, next, total, means }, or { unchanged: true, revision } when --if-changed matches: each thread { id, project, effort, first, firstLine, last, lastFrom, unread, finished, filings, kind, participants }, `firstLine` being the first non-empty line of the thread's visible head post (left out where blank or unreadable), `unread` how many of its messages to <id> are unread, neither read nor returned to their sender (0 where <id> is not a party to the thread), `finished` whether it is for <id> (false where <id> is not a party), `filings` how many of its messages were filed which way, and `participants` the others in it, each as `board members` lists one, with { id, unreadable } in the place of a thread the listing cannot be read of; `revision` an opaque token to pass to --if-changed; `next` where more follow; `total`, { threads, unread }, on the first page with --open: how many threads match, and how many hold a message to <id> that is unread; `means` as `board members` gives it. On a NATS board what was just recorded shows a moment later.",
     refuses: { ...BOARD_REFUSALS, "not-granted": "the grants do not define <id>, no forwarder of a NATS board has published its list yet, or the NATS server refuses the credential", "bad-position": "--after is not the `next` of a page" },
-    run: async ({ as, open: open8, kind: kinds, project, effort, after, limit }, io2) => answerOfListing(await (await io2.port()).threads(as, { open: open8, kinds, project, effort, after, limit }))
+    run: async ({ as, open: open8, kind: kinds, project, effort, of, ifChanged, after, limit }, io2) => answerOfListing(await (await io2.port()).threads(as, { open: open8, kinds, project, effort, of, ifChanged, after, limit }))
   },
   thread: {
     form: "<thread> --as <id>",
-    does: "Shows the messages to and from the member <id> that are in the thread <thread> now, whole.",
+    does: "Shows the messages in the thread <thread> that the member <id> may read now \u2014 to or from <id>, or from a member <id> may read or to a member whose inbox <id> may read \u2014 whole.",
     prints: "{ posts }, oldest first, each as `board show` gives it with its `facts` as `board facts` gives them, and { id, unreadable } in the place of one the board holds and cannot read.",
-    refuses: { ...BOARD_REFUSALS, "unknown-thread": "the board holds no such thread, or no message to or from <id> is in it now" },
+    refuses: { ...BOARD_REFUSALS, "unknown-thread": "the board holds no such thread, or <id> may read no message in it now" },
     run: async ({ thread: thread2, as }, io2) => answerOfThread(await (await io2.port()).thread(as, thread2))
   },
   heartbeat: {
@@ -5693,7 +5772,7 @@ import { lstat as lstat2, readdir as readdir3, stat as stat3 } from "node:fs/pro
 import { userInfo as userInfo3 } from "node:os";
 
 // src/board-form.mjs
-var BOARD_FORM = "8-prompted";
+var BOARD_FORM = "9-owner-reads";
 
 // src/local/folder-form.mjs
 var START_ANEW = "this build does not read it, so start a new board folder";
@@ -5896,6 +5975,9 @@ async function namesIn(folder) {
 async function boardFolderInThisForm(root, now) {
   const folder = boardFolder(root);
   if (folderFormDecision(root, { ...await seenInFormOrder(folder), user: userInfo3().uid }) === "name") await madeNamingItsForm(folder, now);
+}
+async function boardFolderFormChecked(root) {
+  folderFormDecision(root, { ...await seenInFormOrder(boardFolder(root)), user: userInfo3().uid });
 }
 async function seenInFormOrder(folder) {
   const data = [];
@@ -6298,17 +6380,19 @@ function boardIdOrUndefined(text2) {
 }
 
 // src/local/view-answers.mjs
-var NOT_SHOWN = Object.freeze({ address: void 0, post: () => void 0, place: () => void 0, facts: () => ({}), log: () => [] });
+var NOT_SHOWN = Object.freeze({ address: void 0, post: () => void 0, place: () => void 0, facts: () => ({}), log: () => [], rawFacts: () => [] });
 function publishedMessage(files, mark) {
   const covered = (file) => file !== void 0 && file.commit <= mark.commit;
   if (!covered(files.post)) return NOT_SHOWN;
-  const held = files.facts.filter(covered).map(({ kind, record }) => [kind, record]);
+  const coveredFacts = files.facts.filter(covered);
+  const held = coveredFacts.map(({ kind, record }) => [kind, record]);
   return {
     address: files.post.address,
     post: () => files.post.record(),
     place: () => files.post.place(),
     facts: () => heldFacts(held),
-    log: () => heldLog(held)
+    log: () => heldLog(held),
+    rawFacts: () => coveredFacts.map(({ kind, record, place }) => ({ kind, record, place }))
   };
 }
 function lookUpOf({ member, head, messages, refusals }) {
@@ -6724,14 +6808,26 @@ var POLL_MS2 = 20;
 function byTheDeadline(starter, { clock, deadline: deadline2 }) {
   return { ...starter, ensure: async () => await untilSettledOrDeadline(starter.ensure(), deadline2, clock) ?? false };
 }
-function afterOpening(root, starter, now, operations) {
-  let opening2;
+function afterOpening(root, starter, now, { needingForwarder = {}, ownWrites = {}, reads = {} }) {
+  let checked;
+  let formed;
+  let started;
+  let startedInvoked = false;
   let asked = Promise.resolve();
-  const open8 = async () => {
+  const ensureChecked = () => checked ??= boardFolderFormChecked(root).catch((error) => {
+    checked = void 0;
+    throw error;
+  });
+  const ensureFormed = () => formed ??= boardFolderInThisForm(root, now).catch((error) => {
+    formed = void 0;
+    throw error;
+  });
+  const start = async () => {
+    startedInvoked = true;
     const asking = Promise.withResolvers();
     asked = asking.promise;
     try {
-      await boardFolderInThisForm(root, now);
+      await ensureFormed();
       const answer = starter.ensure();
       asking.resolve();
       await answer.catch(unlessTheForwarderFailed);
@@ -6739,17 +6835,18 @@ function afterOpening(root, starter, now, operations) {
       asking.resolve();
     }
   };
-  const opened2 = () => opening2 ??= open8().catch((error) => {
-    opening2 = void 0;
+  const ensureStarted = () => started ??= start().catch((error) => {
+    started = void 0;
     throw error;
   });
-  const afterIt = Object.entries(operations).map(([name, operation]) => [name, async (...args) => {
-    await opened2();
+  const wrap = (group, gate) => Object.entries(group).map(([name, operation]) => [name, async (...args) => {
+    await gate();
     return operation(...args);
   }]);
   return {
-    operations: Object.fromEntries(afterIt),
+    operations: Object.fromEntries([...wrap(needingForwarder, ensureStarted), ...wrap(ownWrites, ensureFormed), ...wrap(reads, ensureChecked)]),
     launched: async () => {
+      if (!startedInvoked) return;
       await asked;
       await starter.launched();
     }
@@ -7785,28 +7882,144 @@ async function posts(folder, reader, from, { after } = {}, timing) {
   return sent.map(({ record }) => record);
 }
 
+// src/walk.mjs
+async function answeredWalk(walk, answers, what) {
+  let step = walk.next();
+  while (!step.done) {
+    const { ask } = step.value;
+    if (!Object.hasOwn(answers, ask)) {
+      walk.return();
+      throw new Error(`${what} asked for ${ask}, which nothing answers`);
+    }
+    let answer;
+    try {
+      answer = await answers[ask](step.value);
+    } catch (error) {
+      step = walk.throw(error);
+      continue;
+    }
+    step = walk.next(answer);
+  }
+  return step.value;
+}
+
 // src/local/threads.mjs
-async function threadsGiven(folder, reader, asked, options) {
+var WALK_BATCH = 50;
+var THREAD_LEVEL_FACTS = /* @__PURE__ */ new Set(["placed", "finished", "reopened"]);
+var NUMBERED2 = /^[1-9]\d*$/;
+async function threadsGiven(folder, reader, asked, options = {}) {
+  const { grants, ...viewOptions } = options;
   return readViews(folder, async (views) => {
-    const entries = await views.threadEntries(reader);
-    const labels = entries.map(({ label }) => label);
-    const { given: given4, next } = pageOf(labels, asked);
-    const nameOf2 = new Map(entries.map(({ name, label }) => [label.id, name]));
-    const threads3 = await Promise.all(given4.map(({ id }) => unlessTheViewsCannotBeRead(() => views.thread(reader, nameOf2.get(id)), threadStandIn(id))));
-    return listingGiven({ threads: threads3, next, labels, asked });
-  }, options);
+    const revision = grants === void 0 ? void 0 : threadRevision({
+      board: views.mark.board ?? "",
+      commit: views.mark.commit,
+      token: views.mark.token ?? "",
+      grants: readerGrantsDigest(grants, reader)
+    });
+    if (asked.ifChanged !== void 0 && revision !== void 0 && asked.ifChanged === revision) {
+      return { unchanged: true, revision };
+    }
+    const crossAgent = grants === void 0 ? [] : observedMembersOf(grants, reader);
+    if (crossAgent.length === 0) return ownThreadsGiven(views, reader, asked, revision);
+    return crossAgentThreadsGiven(views, grants, reader, crossAgent, asked, revision);
+  }, viewOptions);
+}
+async function ownThreadsGiven(views, reader, asked, revision) {
+  const entries = await views.threadEntries(reader);
+  const labels = entries.map(({ label }) => label);
+  const nameOf2 = new Map(entries.map(({ name, label }) => [label.id, name]));
+  if (asked.of !== void 0 && !asked.of.equals(reader)) {
+    const { given: given5, next: next2, matchedLabels } = await answeredWalk(filteredPageWalk(labels, asked, WALK_BATCH), {
+      entries: ({ ids }) => Promise.all(ids.map((id) => unlessTheViewsCannotBeRead(() => views.thread(reader, nameOf2.get(id)), threadStandIn(id))))
+    }, "local threads");
+    return listingGiven({ threads: given5, next: next2, labels: matchedLabels, asked, revision });
+  }
+  const { given: given4, next } = pageOf(labels, asked);
+  const page = await Promise.all(given4.map(({ id }) => unlessTheViewsCannotBeRead(() => views.thread(reader, nameOf2.get(id)), threadStandIn(id))));
+  return listingGiven({ threads: page, next, labels, asked, revision });
+}
+async function crossAgentThreadsGiven(views, grants, reader, crossAgent, asked, revision) {
+  const candidatePlaces = /* @__PURE__ */ new Map();
+  for (const member of [reader, ...crossAgent]) {
+    for (const { label } of await views.threadEntries(member)) {
+      if (label.state === "emptied") continue;
+      candidatePlaces.set(label.id, Math.max(candidatePlaces.get(label.id) ?? 0, label.place));
+    }
+  }
+  if (asked.of !== void 0) {
+    const ofIds = new Set((await views.threadEntries(asked.of)).filter(({ label }) => label.state !== "emptied").map(({ label }) => label.id));
+    for (const id of [...candidatePlaces.keys()]) if (!ofIds.has(id)) candidatePlaces.delete(id);
+  }
+  const computed = (await Promise.all([...candidatePlaces].map(([id, maxPlace]) => computeThread(views, grants, reader, BoardId.parse(id), maxPlace)))).filter((item) => item !== void 0).filter(({ thread: thread2 }) => asked.of === void 0 || !isStandIn(thread2) && thread2.participants.some((member) => member.equals(asked.of)));
+  const labels = computed.map(({ label }) => label);
+  const byId = new Map(computed.map(({ label, thread: thread2 }) => [label.id, thread2]));
+  const { given: given4, next } = pageOf(labels, asked);
+  return listingGiven({ threads: given4.map(({ id }) => byId.get(id)), next, labels, asked, revision });
+}
+async function computeThread(views, grants, reader, threadId, maxPlace) {
+  let visibleConfirmed = false;
+  try {
+    const ids = await views.postsEverIn(threadId);
+    const loaded = await Promise.all(ids.map(async (id) => ({ id, msg: await views.message(id) })));
+    const visible = loaded.filter(({ msg }) => isShownTo(grants, reader, msg.address));
+    if (visible.length === 0) return void 0;
+    visibleConfirmed = true;
+    const placed = [];
+    for (const { msg } of visible) {
+      readPlacedRecord(() => ({ place: msg.place(), record: msg.post() }), placed);
+      for (const fact of msg.rawFacts()) readPlacedRecord(() => ({ place: fact.place(), record: fact.record() }), placed);
+    }
+    const headWasVisible = visible.some(({ id }) => id.equals(threadId));
+    if (!headWasVisible) {
+      const headEntry = loaded.find(({ id }) => id.equals(threadId))?.msg ?? await views.message(threadId);
+      for (const fact of headEntry.rawFacts()) {
+        if (!NUMBERED2.test(fact.kind)) continue;
+        readPlacedRecord(() => {
+          const record = fact.record();
+          return THREAD_LEVEL_FACTS.has(record.fact) ? { place: fact.place(), record } : void 0;
+        }, placed);
+      }
+    }
+    placed.sort((one, other) => one.place - other.place);
+    const thread2 = threadFor(reader, { id: threadId, records: placed.map(({ record }) => record), maySee: (post3) => isShownTo(grants, reader, post3) });
+    if (thread2 === void 0) return void 0;
+    const lastPlace = placed.find(({ record }) => record.kind === "post" && record.id.equals(thread2.last)).place;
+    return { thread: thread2, label: parseLabel(threadLabel({ id: threadId, thread: thread2, place: lastPlace })) };
+  } catch (error) {
+    if (!(error instanceof ViewNotRead)) throw error;
+    if (!visibleConfirmed) return void 0;
+    return { thread: threadStandIn(threadId), label: fallbackLabel(threadId, maxPlace) };
+  }
+}
+function readPlacedRecord(read2, out) {
+  try {
+    const item = read2();
+    if (item !== void 0) out.push(item);
+  } catch (error) {
+    if (error instanceof ViewNotRead || !(error instanceof BoardRefusal)) throw error;
+  }
+}
+function fallbackLabel(id, place) {
+  return Object.freeze({ id: id.toString(), state: "open", unread: false, kind: "conversation", project: "=", effort: "=", place });
+}
+function observedMembersOf(grants, reader) {
+  return [...grants.members.keys()].map((id) => MemberId.parse(id)).filter((member) => !member.equals(reader) && (mayRead(grants, reader, member) || mayReadInbox(grants, reader, member)));
 }
 async function threadGiven(folder, reader, thread2) {
+  const grants = await readGrants(folder.grants);
+  const maySee = (address) => address !== void 0 && (address.from?.equals(reader) === true || address.to?.equals(reader) === true || isShownTo(grants, reader, address));
   return readViews(folder, async (views) => {
     const messages = [];
     for (const id of await views.postsEverIn(thread2)) messages.push({ id, ...await views.message(id) });
-    return threadShown(reader, thread2, messages);
+    return threadShown(reader, thread2, messages, maySee);
   });
 }
 async function threads(folder, reader, given4, memberState) {
   const asked = listingAsked(given4);
+  const grants = await readGrants(folder.grants);
   const members = await membersShownTo(folder, reader, memberState);
-  const page = await threadsGiven(folder, reader, asked);
+  const page = await threadsGiven(folder, reader, asked, { grants });
+  if (page.unchanged === true) return page;
   return { ...page, threads: await threadsShown(reader, page.threads, members) };
 }
 
@@ -7818,46 +8031,52 @@ function openLocalBoard(root, timing, { running, env, harnessLives: harnessLives
   const waiting = { ...timing, askForForwarder: forwarderAskedForEachSlice(starter, timing) };
   const members = memberRecordOperations(localMemberRecords(folder, timing), { clock: timing.clock, harnessLives: harnessLives2 });
   const { operations, launched } = afterOpening(root, starter, timing.clock.now, {
-    post: (message) => post(folder, message, timingAndStarter),
-    take: (member, { timeout: timeout2 } = {}) => take(folder, member, timeout2, waiting),
-    markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
-    recordInTheLog: (member, asked) => recordInTheLog(folder, member, asked, timingAndStarter),
-    heartbeat: async (member, ttl) => {
-      await tidyOutbox(folder, await ownFoldersOf(folder, member), timing);
-      return members.heartbeat(member, ttl);
+    needingForwarder: {
+      post: (message) => post(folder, message, timingAndStarter),
+      take: (member, { timeout: timeout2 } = {}) => take(folder, member, timeout2, waiting),
+      markRead: (id, reader) => markRead(folder, id, reader, timingAndStarter),
+      recordInTheLog: (member, asked) => recordInTheLog(folder, member, asked, timingAndStarter),
+      nextUnread: (member, { session, holder, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout2, new Set(except.map(String)), waiting)
     },
-    recordBaseline: members.recordBaseline,
-    recordLayer: members.recordLayer,
-    memberState: members.memberState,
-    successorOf: async (member) => successorOf(await readGrants(folder.grants), member),
-    members: async (reader) => {
-      const { listed: listed3, lookUps } = await membersShownTo(folder, reader, members.memberState);
-      return withStates(listed3, lookUps);
+    ownWrites: {
+      heartbeat: async (member, ttl) => {
+        await tidyOutbox(folder, await ownFoldersOf(folder, member), timing);
+        return members.heartbeat(member, ttl);
+      },
+      recordBaseline: members.recordBaseline,
+      recordLayer: members.recordLayer,
+      startRun: async (member, session, { holder, keptForItsHolder, prompted } = {}) => {
+        await changeWakeRecord(folder, member, (record, read2) => withRunStarted(record, { session, holder, keptForItsHolder, prompted }, read2), timing);
+      },
+      commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read2) => withWake(record, { session, ids, at, follows, holder }, read2), timing),
+      releaseHandOver: async (member, { session, ids, holder }) => {
+        await changeWakeRecord(folder, member, (record, read2) => withHandOverReleased(record, { session, ids, holder }, read2), timing);
+      },
+      changeTurn: (member, change2) => TURN_RECORDS.change(folder, member, change2, timing)
     },
-    facts: (reader, id) => facts(folder, reader, id),
-    present: members.present,
-    ownPresence: members.ownPresence,
-    posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
-    inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
-    nextUnread: (member, { session, holder, timeout: timeout2, except = [] } = {}) => nextUnread(folder, member, { session: requireSessionId(session), holder }, timeout2, new Set(except.map(String)), waiting),
-    startRun: async (member, session, { holder, keptForItsHolder, prompted } = {}) => {
-      await changeWakeRecord(folder, member, (record, read2) => withRunStarted(record, { session, holder, keptForItsHolder, prompted }, read2), timing);
-    },
-    conversationsUnder: async (member, holder) => conversationsUnder((await readWakeRecord(await ownFoldersOf(folder, member))).record, holder),
-    commitWake: (member, { session, ids, at, follows, holder }) => changeWakeRecord(folder, member, (record, read2) => withWake(record, { session, ids, at, follows, holder }, read2), timing),
-    releaseHandOver: async (member, { session, ids, holder }) => {
-      await changeWakeRecord(folder, member, (record, read2) => withHandOverReleased(record, { session, ids, holder }, read2), timing);
-    },
-    show: (reader, id) => show(folder, reader, id),
-    armedReceiver: members.armedReceiver,
-    unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder }),
-    lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
-    turn: async (member) => (await TURN_RECORDS.read(await ownFoldersOf(folder, member))).record,
-    changeTurn: (member, change2) => TURN_RECORDS.change(folder, member, change2, timing),
-    threads: (reader, asked) => threads(folder, reader, asked, members.memberState),
-    thread: (reader, id) => threadGiven(folder, reader, id),
-    records: (reader, { after } = {}) => readRecords(folder, reader, after),
-    mayPost: (member) => grantedToPost(folder, member)
+    reads: {
+      memberState: members.memberState,
+      successorOf: async (member) => successorOf(await readGrants(folder.grants), member),
+      members: async (reader) => {
+        const { listed: listed3, lookUps } = await membersShownTo(folder, reader, members.memberState);
+        return withStates(listed3, lookUps);
+      },
+      facts: (reader, id) => facts(folder, reader, id),
+      present: members.present,
+      ownPresence: members.ownPresence,
+      posts: (reader, from, asked) => posts(folder, reader, from, asked, timing),
+      inbox: (reader, whose, asked) => inbox(folder, reader, whose, asked, timing),
+      conversationsUnder: async (member, holder) => conversationsUnder((await readWakeRecord(await ownFoldersOf(folder, member))).record, holder),
+      show: (reader, id) => show(folder, reader, id),
+      armedReceiver: members.armedReceiver,
+      unreadCount: (member, session, holder) => unreadCount(folder, member, { session: requireSessionId(session), holder }),
+      lastWake: async (member) => lastWakeOf((await readWakeRecord(await ownFoldersOf(folder, member))).record),
+      turn: async (member) => (await TURN_RECORDS.read(await ownFoldersOf(folder, member))).record,
+      threads: (reader, asked) => threads(folder, reader, asked, members.memberState),
+      thread: (reader, id) => threadGiven(folder, reader, id),
+      records: (reader, { after } = {}) => readRecords(folder, reader, after),
+      mayPost: (member) => grantedToPost(folder, member)
+    }
   });
   return { port: asPort(operations), close: launched };
 }
@@ -8084,27 +8303,6 @@ function pastFaults(work, { owner, sayFault, otherwise }) {
     sayFault(`a request of ${owner}`, error);
     return otherwise(error);
   }
-}
-
-// src/walk.mjs
-async function answeredWalk(walk, answers, what) {
-  let step = walk.next();
-  while (!step.done) {
-    const { ask } = step.value;
-    if (!Object.hasOwn(answers, ask)) {
-      walk.return();
-      throw new Error(`${what} asked for ${ask}, which nothing answers`);
-    }
-    let answer;
-    try {
-      answer = await answers[ask](step.value);
-    } catch (error) {
-      step = walk.throw(error);
-      continue;
-    }
-    step = walk.next(answer);
-  }
-  return step.value;
 }
 
 // src/local/record-numbers.mjs
@@ -18645,15 +18843,17 @@ var NeverAnswered = class extends BoardRefusal {
   }
 };
 async function askedAgain(nc, work, { unanswered = () => {
-}, signal, clock, within = Infinity } = {}) {
-  const until = within === Infinity ? Infinity : clock.now() + within;
+}, signal, clock, within = Infinity, deadline: deadline2 = Infinity } = {}) {
+  const started = clock?.now() ?? 0;
+  const until = Math.min(within === Infinity ? Infinity : started + within, deadline2);
   for (; ; ) {
+    if (deadline2 !== Infinity && clock.now() >= deadline2) throw new NeverAnswered(Math.max(0, clock.now() - started));
     try {
       return await unlessStopped(work, signal);
     } catch (error) {
       if (!isUnansweredInTime(error) || nc.isClosed()) throw error;
       if (signal?.aborted) throw stopOfTheRun(signal.reason);
-      if (until !== Infinity && clock.now() >= until) throw new NeverAnswered(within);
+      if (until !== Infinity && clock.now() >= until) throw new NeverAnswered(within === Infinity ? Math.max(0, clock.now() - started) : within);
       unanswered();
     }
   }
@@ -20617,10 +20817,12 @@ async function clientOver(connection, { server, inboxPrefix, views = () => [`vie
       resolve2();
     };
   };
-  const askedFor = { clock: given4, within: leases.connection, signal };
-  const asking = reasking(nc, askedFor);
+  const isBounded = timing.deadline !== void 0 && timing.deadline < Infinity && timing.finishingStop === void 0;
+  const bounded = isBounded ? boundedConnection(nc, { clock: given4, deadline: timing.deadline, requestWait }) : nc;
+  const askedFor = { clock: given4, within: leases.connection, signal, ...isBounded ? { deadline: timing.deadline } : {} };
+  const asking = reasking(bounded, askedFor);
   const js = jetstream(asking, { timeout: requestWait });
-  const writing = jetstream(nc, { timeout: requestWait });
+  const writing = jetstream(bounded, { timeout: requestWait });
   const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: requestWait });
   const askingOnce = await jetstreamManager(nc, { checkAPI: false, timeout: requestWait });
   const kvm = new Kvm(js);
@@ -20644,7 +20846,7 @@ async function clientOver(connection, { server, inboxPrefix, views = () => [`vie
     writeOnce: async (subject, payload, options = {}, unanswered = () => {
     }) => {
       try {
-        return await askedAgain(nc, () => writing.publish(subject, payload, options), { unanswered, signal });
+        return await askedAgain(bounded, () => writing.publish(subject, payload, options), { unanswered, signal, ...isBounded ? { clock: given4, deadline: timing.deadline } : {} });
       } catch (error) {
         if (isWrittenOnce(error)) return void 0;
         throw error;
@@ -20657,14 +20859,14 @@ async function clientOver(connection, { server, inboxPrefix, views = () => [`vie
      */
     writeAfter: async (subject, payload, { of, after }) => {
       try {
-        return (await askedAgain(nc, () => writing.publish(subject, payload, { expect: { lastSubjectSequence: after, lastSubjectSequenceSubject: of } }), { signal })).seq;
+        return (await askedAgain(bounded, () => writing.publish(subject, payload, { expect: { lastSubjectSequence: after, lastSubjectSequenceSubject: of } }), { signal, ...isBounded ? { clock: given4, deadline: timing.deadline } : {} })).seq;
       } catch (error) {
         if (isWrongLastSequence(error)) return void 0;
         throw error;
       }
     },
-    page: (stream, filter, page) => askedAgain(nc, () => pageFrom(nc, stream, filter, page, { clock: requestClock, within: requestWait }), askedFor),
-    lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(nc, stream, filter, { clock: requestClock, within: requestWait }), askedFor),
+    page: (stream, filter, page) => askedAgain(bounded, () => pageFrom(bounded, stream, filter, page, { clock: requestClock, within: requestWait }), askedFor),
+    lastMessages: (stream, filter) => askedAgain(bounded, () => lastMessages(bounded, stream, filter, { clock: requestClock, within: requestWait }), askedFor),
     batch: (messages) => atomicBatch(nc, messages, { readLast: (subject) => lastOn(jsm, STREAM, subject), requestWait, signal }),
     stateConsumer: (stream, config) => stateConsumer(askingOnce, stream, config),
     pullOne: (stream, consumer, wait2) => pullOne(nc, stream, consumer, wait2, requestWait),
@@ -20678,6 +20880,16 @@ async function clientOver(connection, { server, inboxPrefix, views = () => [`vie
       await nc.close();
     }
   };
+}
+function boundedConnection(nc, { clock, deadline: deadline2, requestWait }) {
+  const remaining = () => {
+    const left = deadline2 - clock.now();
+    if (left <= 0) throw new TimeoutError();
+    return left;
+  };
+  const request = async (subject, data, options) => nc.request(subject, data, { ...options, timeout: Math.max(1, Math.min(requestWait, remaining())) });
+  const requestStored = async (subject, data, options) => nc.requestStored(subject, data, { ...options, within: Math.max(1, Math.min(options?.within ?? requestWait, remaining())) });
+  return withCalls(nc, { request, requestStored });
 }
 
 // node_modules/@nats-io/jwt/lib/esm/base64.js
@@ -21009,11 +21221,14 @@ var SUBJECTS = Object.freeze({
   refused: (owner, name) => `board.refused.${tokens(owner)}.${END}.${name}`,
   done: (owner, name) => `board.done.${tokens(owner)}.${END}.${name}`,
   inThread: (thread2, { to, id, from }) => `board.thread.${thread2}.${id}.${digest(to)}.${digest(from)}`,
+  toMemberInThread: (thread2, member) => `board.thread.${thread2}.*.${digest(member)}.*`,
+  fromMemberInThread: (thread2, member) => `board.thread.${thread2}.*.*.${digest(member)}`,
   ofMemberInThread: (thread2, member) => [`board.thread.${thread2}.*.${digest(member)}.*`, `board.thread.${thread2}.*.*.${digest(member)}`],
   postsEverIn: (thread2) => `board.thread.${thread2}.>`,
   threadsOfPost: (id) => `board.thread.*.${id}.*.*`,
   threadIn: (subject) => BoardId.parse(subject.split(".")[2]),
   threadsFollowed: `thread.${END}`,
+  threadsGrants: `thread.${END}.grants`,
   threadEntry: (member, label) => `thread.${member}.${label}`,
   threadEntriesOf: (member) => `thread.${member}.>`,
   threadEntryOf: (member, id) => `thread.${member}.${labelFilter({ id })}`,
@@ -21119,7 +21334,7 @@ function transportFor(server) {
 }
 
 // src/nats/reconnecting.mjs
-function reconnecting(connect2, where, { signal, untilReached = { deadline: Infinity } } = {}) {
+function reconnecting(connect2, where, { signal, untilReached = { deadline: Infinity }, boundReconnects = false } = {}) {
   let wasReached = false;
   let made;
   let current;
@@ -21152,7 +21367,7 @@ function reconnecting(connect2, where, { signal, untilReached = { deadline: Infi
   };
   const open8 = async ({ reachedBy = untilReached.deadline } = {}) => {
     if (!closed && !isOpen() && signal?.aborted) throw stopOfTheRun(signal.reason);
-    return unlessStopped(closed || wasReached ? connected : () => firstReached(reachedBy), signal);
+    return unlessStopped(closed || isOpen() || wasReached && !boundReconnects ? connected : () => firstReached(reachedBy), signal);
   };
   return {
     open: open8,
@@ -21169,7 +21384,7 @@ function reconnecting(connect2, where, { signal, untilReached = { deadline: Infi
       const closing = made?.then((client) => client.close(), () => {
       });
       const isStillBeingMade = current === void 0;
-      const isGivenUp = signal?.aborted || !wasReached && (untilReached.signal?.aborted || isOver(untilReached.deadline));
+      const isGivenUp = signal?.aborted || (!wasReached || boundReconnects) && (untilReached.signal?.aborted || isOver(untilReached.deadline));
       if (isStillBeingMade && isGivenUp) closing?.catch(() => {
       });
       else await closing;
@@ -21227,8 +21442,9 @@ function permissionsFor(grants, member) {
   const readsRecords = !mayPostAny(grants, member);
   const listed3 = readsRecords ? [...posts3, ...facts3] : posts3;
   const ofThreads = SUBJECTS.threadEntriesOf(member);
+  const threadIndexes = [...inboxes.map((whose) => SUBJECTS.toMemberInThread("*", whose)), ...sources.map((from) => SUBJECTS.fromMemberInThread("*", from))];
   const listings = [
-    ...[...listed3, ...SUBJECTS.ofMemberInThread("*", member)].map((filter) => [STREAM, filter]),
+    ...[...listed3, ...threadIndexes].map((filter) => [STREAM, filter]),
     [THREADS2, ofThreads],
     ...inboxes.map((whose) => [`KV_${BUCKETS.unread}`, unreadIn(whose)]),
     [`KV_${BUCKETS.presence}`, `$KV.${BUCKETS.presence}.${key}`],
@@ -21249,6 +21465,7 @@ function permissionsFor(grants, member) {
     `$JS.ACK.${STREAM}.${listener}.>`,
     `${API}.DIRECT.GET.${REQUESTS2}.${SUBJECTS.requestsOf(member)}`,
     `${API}.DIRECT.GET.${THREADS2}.${ofThreads}`,
+    `${API}.DIRECT.GET.${THREADS2}.${SUBJECTS.threadsFollowed}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.presence}.>`,
     `${API}.DIRECT.GET.KV_${BUCKETS.forwarders}`,
     `${API}.DIRECT.GET.KV_${BUCKETS.unread}.${ownUnread}`,
@@ -21324,6 +21541,31 @@ function inboxFilters(permissions, reader, whose) {
   const [posts3, facts3, unread] = [SUBJECTS.postsTo(whose), SUBJECTS.factsTo(whose), unreadIn(whose)];
   const carries = postFilters(permissions).includes(posts3) && factFilters(permissions).includes(facts3) && mayList(permissions, reader, STREAM, posts3) && mayList(permissions, reader, `KV_${BUCKETS.unread}`, unread);
   return carries ? { posts: posts3, unread } : void 0;
+}
+function mayShowUnder(permissions, address) {
+  if (address === void 0) return false;
+  const filters = postFilters(permissions);
+  return address.to !== void 0 && filters.includes(SUBJECTS.postsTo(address.to)) || address.from !== void 0 && filters.includes(SUBJECTS.postsFrom(address.from));
+}
+function threadIndexFilters(permissions, thread2, participants) {
+  const prefix = `${API}.CONSUMER.CREATE.${STREAM}.`;
+  const permitted = /* @__PURE__ */ new Set();
+  for (const subject of permissions.pub.allow) {
+    if (!subject.startsWith(prefix)) continue;
+    const afterView = subject.slice(prefix.length);
+    const dot = afterView.indexOf(".");
+    if (dot === -1) continue;
+    const filter = afterView.slice(dot + 1);
+    if (filter.startsWith("board.thread.*.")) permitted.add(`board.thread.${thread2}.${filter.slice("board.thread.*.".length)}`);
+  }
+  if (participants === void 0) return [...permitted];
+  const wanted = /* @__PURE__ */ new Set();
+  for (const member of participants) {
+    for (const filter of [SUBJECTS.toMemberInThread(thread2, member), SUBJECTS.fromMemberInThread(thread2, member)]) {
+      if (permitted.has(filter)) wanted.add(filter);
+    }
+  }
+  return [...wanted];
 }
 function mayList({ pub }, reader, stream, filter) {
   return SUBJECTS.views(reader).every((view) => pub.allow.includes(creating(stream, view, filter)));
@@ -21607,30 +21849,47 @@ function labelsHeld(entries) {
 function entriesToWrite(thread2, entries, held) {
   const writes = [];
   const superseded = [];
+  const named = held.filter((one) => one.subject !== void 0);
   for (const { member, label, text: text2 } of entries) {
     const subject = SUBJECTS.threadEntry(member, label);
-    const ofTheMember = held.filter((one) => SUBJECTS.memberIn(one.subject) === member.toString()).sort((one, other) => one.seq - other.seq);
+    const ofTheMember = named.filter((one) => SUBJECTS.memberIn(one.subject) === member.toString()).sort((one, other) => one.seq - other.seq);
+    const isEmptied = parseLabel(label)?.state === "emptied";
+    if (isEmptied && ofTheMember.length === 0) continue;
     const last = ofTheMember.at(-1);
     if (last?.subject !== subject || last.text !== text2) writes.push({ subject, of: SUBJECTS.threadEntryOf(member, thread2), after: last?.seq ?? 0, text: text2 });
     superseded.push(...ofTheMember.filter((one) => one.subject !== subject).map(({ seq }) => seq));
   }
   return { writes, superseded };
 }
-async function threadsPublished(client, { sayFault, progressed: report }) {
+async function threadsPublished(client, { grants, sayFault, progressed: report }) {
+  if (grants !== void 0 && !areReadWhole(grants)) return;
   const { progressed, threw } = reportedSteps(report);
   const kept = await client.get(THREADS2, SUBJECTS.threadsFollowed);
-  let place = { through: publishedThrough(kept === null ? void 0 : textOf(kept)), revision: kept?.seq ?? 0 };
+  const keptGrants = grants === void 0 ? null : await client.get(THREADS2, SUBJECTS.threadsGrants);
+  const currentHash = grants === void 0 ? void 0 : grantsSnapshotHash(grants);
+  const storedHash = keptGrants === null ? void 0 : textOf(keptGrants);
+  const grantsChanged = currentHash !== void 0 && storedHash !== currentHash;
+  let place = { through: grantsChanged ? 0 : publishedThrough(kept === null ? void 0 : textOf(kept)), revision: kept?.seq ?? 0 };
+  let wroteFollowed = false;
   for (; ; ) {
     const facts3 = await client.page(STREAM, "board.fact.>", { from: place.through + 1, most: FOLLOWED_AT_ONCE });
-    if (facts3.length === 0) return;
+    if (facts3.length === 0) break;
     for (const { thread: thread2, recordedAt } of (await threadsChanged(client, facts3, { sayFault, progressed })).values()) {
-      if (!await publishedPastFaults(client, thread2, recordedAt, { sayFault, progressed, threw })) return;
+      if (!await publishedPastFaults(client, thread2, recordedAt, { grants, sayFault, progressed, threw })) return;
       await progressed();
     }
     const through = facts3.at(-1).seq;
     const revision = await client.writeAfter(SUBJECTS.threadsFollowed, String(through), { of: SUBJECTS.threadsFollowed, after: place.revision });
     if (revision === void 0) return;
+    wroteFollowed = true;
     place = { through, revision };
+  }
+  if (grantsChanged) {
+    if (!wroteFollowed) {
+      const revision = await client.writeAfter(SUBJECTS.threadsFollowed, String(place.through), { of: SUBJECTS.threadsFollowed, after: place.revision });
+      if (revision === void 0) return;
+    }
+    await client.writeAfter(SUBJECTS.threadsGrants, currentHash, { of: SUBJECTS.threadsGrants, after: keptGrants?.seq ?? 0 });
   }
 }
 async function threadsChanged(client, facts3, { sayFault, progressed }) {
@@ -21656,9 +21915,9 @@ async function threadsEverOf(client, id, sayFault) {
     if (value !== void 0) threads3.push(value);
   }
 }
-async function publishedPastFaults(client, thread2, recordedAt, { sayFault, progressed, threw }) {
+async function publishedPastFaults(client, thread2, recordedAt, { grants, sayFault, progressed, threw }) {
   try {
-    return await threadPublished(client, thread2, recordedAt, { sayFault, progressed });
+    return await threadPublished(client, thread2, recordedAt, { grants, sayFault, progressed });
   } catch (error) {
     if (threw(error) || isOfTheBoard(error)) throw error;
     sayFault(`the thread ${thread2}`, error);
@@ -21669,9 +21928,10 @@ async function threadPublished(client, thread2, recordedAt, run2) {
   for (let tries = 0; tries < TRIES; tries += 1) {
     if (tries > 0) await client.clock.sleep(BETWEEN_TRIES_MS);
     const held = (await client.lastMessages(THREADS2, SUBJECTS.entriesOfThread(thread2))).map((entry) => ({ subject: entry.subject, seq: entry.seq, text: textOf(entry) }));
+    const existingReaders = held.filter(({ subject }) => subject !== void 0).map(({ subject }) => readOr(subject, () => MemberId.parse(SUBJECTS.memberIn(subject)), run2.sayFault).value).filter((member) => member !== void 0);
     const { records, isWhole } = await recordsOfThread(client, thread2, run2);
     if (isWhole && records.every(({ place }) => place < recordedAt)) continue;
-    if (await isWritten(client, entriesToWrite(thread2, entriesOf(thread2, records), held), run2.progressed)) return true;
+    if (await isWritten(client, entriesToWrite(thread2, entriesOf(thread2, records, run2.grants, { existingReaders }), held), run2.progressed)) return true;
   }
   return false;
 }
@@ -21862,12 +22122,15 @@ function publishedKeys(bucket) {
 function listsGiven(grants) {
   return new Map([...grants.members.keys()].map((id) => MemberId.parse(id)).map((member) => [SUBJECTS.memberKey(member), serialiseMemberList(memberListOf(grants, member))]));
 }
-async function publishedListFor(client) {
+async function publishedListWithSeq(client) {
   const entry = await client.get(`KV_${BUCKETS.addressable}`, `$KV.${BUCKETS.addressable}.${SUBJECTS.memberKey(client.member)}`);
   const text2 = entry === null ? NOTHING : textOf(entry);
   if (text2 === NOTHING) throw new BoardRefusal("not-granted", `the board's forwarder has published no list for ${client.member}: the grants do not define it, or no forwarder has run since they did`);
   if (text2 === void 0) throw new BoardRefusal("bad-record", `the list published for ${client.member} cannot be read`);
-  return parseMemberList(text2);
+  return { listed: parseMemberList(text2), seq: entry.seq, at: entry.time?.toISOString() ?? "" };
+}
+async function publishedListFor(client) {
+  return (await publishedListWithSeq(client)).listed;
 }
 
 // src/nats/retirements.mjs
@@ -22193,7 +22456,7 @@ function* forwardingPass2() {
   yield { ask: PASS_ASKS2.publishRetirements, grants };
   yield { ask: PASS_ASKS2.return, grants };
   yield { ask: PASS_ASKS2.undeliverable };
-  yield { ask: PASS_ASKS2.publishThreads };
+  yield { ask: PASS_ASKS2.publishThreads, grants };
   return { faults: grants.faults };
 }
 
@@ -22293,7 +22556,7 @@ async function forwardOnce2(client, { grantsNow, issued, settled, awaited, lists
     [PASS_ASKS2.publishRetirements]: ({ grants }) => step(THE_RETIREMENTS, (progressed) => retirements.publish(client, retirementsGiven(grants), progressed)),
     [PASS_ASKS2.return]: ({ grants }) => step("the messages of retired members", (progressed) => returnedToSenders(natsReturnStore(client, sayFault), { grants, grantsNow, settled, now: now(), most: mostReturned, progressed })),
     [PASS_ASKS2.undeliverable]: () => step("the messages no session was in reach to read", (progressed) => undeliverableDecided(natsUndeliverableStore(client, sayFault), awaited, { grantsNow, timing, here: THIS_HOST, sayFault, progressed })),
-    [PASS_ASKS2.publishThreads]: () => step("the entries of threads", (progressed) => threadsPublished(client, { sayFault, progressed }))
+    [PASS_ASKS2.publishThreads]: ({ grants }) => step("the entries of threads", (progressed) => threadsPublished(client, { grants, sayFault, progressed }))
   }, "a forwarder's pass");
   return { ...done(), faults };
 }
@@ -22443,13 +22706,30 @@ function headed(name) {
 
 // src/nats/threads.mjs
 var READ_AT_ONCE = 50;
-async function threads2(client, given4, lookUps) {
+var FALLBACK_CONCURRENCY = Math.max(1, VIEWS - 1);
+async function threads2(client, given4, lookUps, server = "") {
   const asked = listingAsked(given4);
-  const listed3 = await publishedListFor(client);
+  const { listed: listed3, seq: addressableSeq, at: addressableAt } = await publishedListWithSeq(client);
+  const followed = await client.get(THREADS2, SUBJECTS.threadsFollowed);
+  const revision = threadRevision({
+    server,
+    followed: followed === null ? "" : textOf(followed) ?? "",
+    followedSeq: followed?.seq ?? 0,
+    followedAt: followed?.time?.toISOString() ?? "",
+    addressableSeq,
+    addressableAt
+  });
+  if (asked.ifChanged !== void 0 && asked.ifChanged === revision) return { unchanged: true, revision };
   const labels = await labelsListed(client, asked);
+  if (asked.of !== void 0) {
+    const { given: page2, next: next2, matchedLabels } = await answeredWalk(filteredPageWalk(labels, asked, READ_AT_ONCE), {
+      entries: ({ ids }) => Promise.all(ids.map((id) => entryOf(client, id)))
+    }, "nats threads");
+    return listingGiven({ threads: await threadsShown(client.member, page2, { listed: listed3, lookUps }), next: next2, labels: matchedLabels, asked, revision });
+  }
   const { given: page, next } = pageOf(labels, asked);
   const entries = (await Promise.all(page.map(({ id }) => entryOf(client, id)))).filter((entry) => entry !== void 0);
-  return listingGiven({ threads: await threadsShown(client.member, entries, { listed: listed3, lookUps }), next, labels, asked });
+  return listingGiven({ threads: await threadsShown(client.member, entries, { listed: listed3, lookUps }), next, labels, asked, revision });
 }
 async function labelsListed(client, { state, kinds, project, effort }) {
   const listings = await Promise.all(kinds.map((kind) => client.list(THREADS2, SUBJECTS.threadEntriesListed(client.member, { state, kind, project, effort }), { headersOnly: true })));
@@ -22466,11 +22746,19 @@ async function entryOf(client, id) {
   }
 }
 async function thread(client, id) {
-  const indexed = (await Promise.all(SUBJECTS.ofMemberInThread(id, client.member).map((filter) => client.list(STREAM, filter)))).flat();
-  const posts3 = [...new Map(indexed.map((entry) => [entry.subject, entry])).values()];
+  const entry = await entryOf(client, id);
+  const participants = entry !== void 0 && !isStandIn(entry) ? [...entry.participants, client.member] : void 0;
+  const filters = threadIndexFilters(client.permissions, id, participants);
+  const indexed = [];
+  for (let at = 0; at < filters.length; at += FALLBACK_CONCURRENCY) {
+    indexed.push(...(await Promise.all(filters.slice(at, at + FALLBACK_CONCURRENCY).map((filter) => client.list(STREAM, filter)))).flat());
+  }
+  const posts3 = [...new Map(indexed.map((each) => [each.subject, each])).values()];
   const messages = [];
-  for (let at = 0; at < posts3.length; at += READ_AT_ONCE) messages.push(...await Promise.all(posts3.slice(at, at + READ_AT_ONCE).map((entry) => messageAt(client, SUBJECTS.parseAddress(entry.string())))));
-  return threadShown(client.member, id, messages.filter((message) => message !== void 0).sort((one, other) => one.place - other.place));
+  for (let at = 0; at < posts3.length; at += READ_AT_ONCE) {
+    messages.push(...await Promise.all(posts3.slice(at, at + READ_AT_ONCE).map((each) => messageAt(client, SUBJECTS.parseAddress(each.string())))));
+  }
+  return threadShown(client.member, id, messages.filter((message) => message !== void 0).sort((one, other) => one.place - other.place), (address) => mayShowUnder(client.permissions, address));
 }
 
 // src/nats/unread.mjs
@@ -22611,7 +22899,7 @@ var LOOK_PACE_MS = 500;
 function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harnessLives, connect: connect2 = connectBoard } = {}) {
   const recordsItsEnd = timing.finishingStop !== void 0;
   const patience = patienceOf({ ...timing, signal: timing.signal ?? timing.finishingStop, deadline: recordsItsEnd ? timing.deadline : Infinity });
-  const connection = reconnecting(() => patience.asking(() => connect2(config, env.BOARD_KEEPER, timing, patience)).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.finishingStop, deadline: timing.deadline, clock: timing.clock } });
+  const connection = reconnecting(() => patience.asking(() => connect2(config, env.BOARD_KEEPER, timing, patience)).then(withReceiversParts), config.server, { signal: timing.signal, untilReached: { signal: timing.finishingStop, deadline: timing.deadline, clock: timing.clock }, boundReconnects: !recordsItsEnd });
   const finishing = recordsItsEnd ? finishingBy(patience, config.server, timing.requestWait) : (work) => work;
   const as = (operation, reachedBy = () => void 0) => async (...args) => {
     if (timing.signal?.aborted) throw stopOfTheRun(timing.signal.reason);
@@ -22637,7 +22925,7 @@ function openNatsBoard(config, env, timing, { harnessLives: harnessLives2 = harn
     memberState: members.memberState,
     successorOf: successorOf2,
     members: asCaller(async (client) => withStates(await publishedListFor(client), lookUps)),
-    threads: asCaller((client, _reader, asked) => threads2(client, asked, lookUps)),
+    threads: asCaller((client, _reader, asked) => threads2(client, asked, lookUps, config.server)),
     thread: asCaller((client, _reader, id) => thread(client, id)),
     facts: asCaller(facts2),
     present: members.present,

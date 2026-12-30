@@ -28,8 +28,8 @@ import { factsAnswered, isStandIn, readOrStandIn } from './unreadable.mjs';
  * @throws {import('./refusal.mjs').BoardRefusal} `unknown-thread` where there is none, the same answer
  *   for a thread between others as for one the board does not hold
  */
-export function threadShown(reader, thread, messages) {
-  const shown = messages.filter((message) => isParty(reader, message.address)).flatMap((message) => shownIn(thread, message));
+export function threadShown(reader, thread, messages, maySee = (address) => isParty(reader, address)) {
+  const shown = messages.filter((message) => maySee(message.address)).flatMap((message) => shownIn(thread, message));
   if (shown.length === 0) throw noThread(thread);
   return shown;
 }
@@ -83,17 +83,24 @@ export async function threadsShown(reader, threads, { listed, lookUps }) {
  *   the page's threads, what the page after it is asked for with, as `pageOf` gives it, and the label of every thread the total is counted over
  * @returns {{ threads: T[], next?: string, total?: { threads: number, unread: number } }} `next` where a page follows, and `total` where it was asked for
  */
-export function listingGiven({ threads, next, labels, asked }) {
-  return { threads, ...(next === undefined ? {} : { next }), ...(asked.counted ? { total: totalOf(labels, asked) } : {}) };
+export function listingGiven({ threads, next, labels, asked, revision }) {
+  return {
+    threads,
+    ...(next === undefined ? {} : { next }),
+    ...(asked.counted ? { total: totalOf(labels, asked) } : {}),
+    ...(revision === undefined ? {} : { revision }),
+  };
 }
 
 /**
- * What a listing of threads prints.
+ * What a listing of threads prints. An unchanged answer (`{ unchanged: true, revision }`) passes
+ * through as it is with no `means`.
  *
- * @param {{ threads: object[], next?: string, total?: { threads: number, unread: number } }} page as the port's `threads` gives it
- * @returns {typeof page & { means: Record<string, string> }} the page, with what each state among its participants means (`statesSaid`)
+ * @param {{ threads?: object[], next?: string, total?: { threads: number, unread: number }, revision?: string, unchanged?: true }} page as the port's `threads` gives it
+ * @returns {object}
  */
 export function answerOfListing(page) {
+  if (page.unchanged === true) return page;
   return { ...page, means: statesSaid(page.threads.flatMap(({ participants = [] }) => participants)) };
 }
 

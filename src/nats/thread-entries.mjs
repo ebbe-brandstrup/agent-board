@@ -1,6 +1,8 @@
 import { readOr } from '../forwarder/faults-said.mjs';
+import { areReadWhole } from '../grants.mjs';
+import { MemberId } from '../member-id.mjs';
 import { parseFactOf, parsePostOf } from '../records.mjs';
-import { entriesOf, parseLabel } from '../thread-listing.mjs';
+import { entriesOf, grantsSnapshotHash, parseLabel } from '../thread-listing.mjs';
 import { isOfTheBoard } from './failures.mjs';
 import { STREAM, THREADS } from './layout.mjs';
 import { reportedSteps, sideBySide } from './pass-steps.mjs';
@@ -57,9 +59,12 @@ export function labelsHeld(entries) {
 export function entriesToWrite(thread, entries, held) {
   const writes = [];
   const superseded = [];
+  const named = held.filter((one) => one.subject !== undefined);
   for (const { member, label, text } of entries) {
     const subject = SUBJECTS.threadEntry(member, label);
-    const ofTheMember = held.filter((one) => SUBJECTS.memberIn(one.subject) === member.toString()).sort((one, other) => one.seq - other.seq);
+    const ofTheMember = named.filter((one) => SUBJECTS.memberIn(one.subject) === member.toString()).sort((one, other) => one.seq - other.seq);
+    const isEmptied = parseLabel(label)?.state === 'emptied';
+    if (isEmptied && ofTheMember.length === 0) continue;
     const last = ofTheMember.at(-1);
     if (last?.subject !== subject || last.text !== text) writes.push({ subject, of: SUBJECTS.threadEntryOf(member, thread), after: last?.seq ?? 0, text });
     superseded.push(...ofTheMember.filter((one) => one.subject !== subject).map(({ seq }) => seq));
@@ -79,21 +84,35 @@ export function entriesToWrite(thread, entries, held) {
  *   the place as it was, so the next pass goes on from there
  * @throws what the server or the connection raised, and what `progressed` throws
  */
-export async function threadsPublished(client, { sayFault, progressed: report }) {
+export async function threadsPublished(client, { grants, sayFault, progressed: report }) {
+  if (grants !== undefined && !areReadWhole(grants)) return;
   const { progressed, threw } = reportedSteps(report);
   const kept = await client.get(THREADS, SUBJECTS.threadsFollowed);
-  let place = { through: publishedThrough(kept === null ? undefined : textOf(kept)), revision: kept?.seq ?? 0 };
+  const keptGrants = grants === undefined ? null : await client.get(THREADS, SUBJECTS.threadsGrants);
+  const currentHash = grants === undefined ? undefined : grantsSnapshotHash(grants);
+  const storedHash = keptGrants === null ? undefined : textOf(keptGrants);
+  const grantsChanged = currentHash !== undefined && storedHash !== currentHash;
+  let place = { through: grantsChanged ? 0 : publishedThrough(kept === null ? undefined : textOf(kept)), revision: kept?.seq ?? 0 };
+  let wroteFollowed = false;
   for (;;) {
     const facts = await client.page(STREAM, 'board.fact.>', { from: place.through + 1, most: FOLLOWED_AT_ONCE });
-    if (facts.length === 0) return;
+    if (facts.length === 0) break;
     for (const { thread, recordedAt } of (await threadsChanged(client, facts, { sayFault, progressed })).values()) {
-      if (!(await publishedPastFaults(client, thread, recordedAt, { sayFault, progressed, threw }))) return;
+      if (!(await publishedPastFaults(client, thread, recordedAt, { grants, sayFault, progressed, threw }))) return;
       await progressed();
     }
     const through = facts.at(-1).seq;
     const revision = await client.writeAfter(SUBJECTS.threadsFollowed, String(through), { of: SUBJECTS.threadsFollowed, after: place.revision });
     if (revision === undefined) return;
+    wroteFollowed = true;
     place = { through, revision };
+  }
+  if (grantsChanged) {
+    if (!wroteFollowed) {
+      const revision = await client.writeAfter(SUBJECTS.threadsFollowed, String(place.through), { of: SUBJECTS.threadsFollowed, after: place.revision });
+      if (revision === undefined) return;
+    }
+    await client.writeAfter(SUBJECTS.threadsGrants, currentHash, { of: SUBJECTS.threadsGrants, after: keptGrants?.seq ?? 0 });
   }
 }
 
@@ -124,9 +143,9 @@ async function threadsEverOf(client, id, sayFault) {
 }
 
 /** `threadPublished`, a fault met in the thread itself being said and the thread left as it was published, so it holds up no other. */
-async function publishedPastFaults(client, thread, recordedAt, { sayFault, progressed, threw }) {
+async function publishedPastFaults(client, thread, recordedAt, { grants, sayFault, progressed, threw }) {
   try {
-    return await threadPublished(client, thread, recordedAt, { sayFault, progressed });
+    return await threadPublished(client, thread, recordedAt, { grants, sayFault, progressed });
   } catch (error) {
     if (threw(error) || isOfTheBoard(error)) throw error;
     sayFault(`the thread ${thread}`, error);
@@ -147,9 +166,12 @@ async function threadPublished(client, thread, recordedAt, run) {
   for (let tries = 0; tries < TRIES; tries += 1) {
     if (tries > 0) await client.clock.sleep(BETWEEN_TRIES_MS);
     const held = (await client.lastMessages(THREADS, SUBJECTS.entriesOfThread(thread))).map((entry) => ({ subject: entry.subject, seq: entry.seq, text: textOf(entry) }));
+    const existingReaders = held.filter(({ subject }) => subject !== undefined)
+      .map(({ subject }) => readOr(subject, () => MemberId.parse(SUBJECTS.memberIn(subject)), run.sayFault).value)
+      .filter((member) => member !== undefined);
     const { records, isWhole } = await recordsOfThread(client, thread, run);
     if (isWhole && records.every(({ place }) => place < recordedAt)) continue;
-    if (await isWritten(client, entriesToWrite(thread, entriesOf(thread, records), held), run.progressed)) return true;
+    if (await isWritten(client, entriesToWrite(thread, entriesOf(thread, records, run.grants, { existingReaders }), held), run.progressed)) return true;
   }
   return false;
 }

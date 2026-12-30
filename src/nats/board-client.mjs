@@ -1,7 +1,7 @@
-import { nuid } from '@nats-io/nats-core';
+import { nuid, TimeoutError } from '@nats-io/nats-core';
 import { jetstream, jetstreamManager } from '@nats-io/jetstream';
 import { Kvm } from '@nats-io/kv';
-import { askedAgain, reasking } from './asking-again.mjs';
+import { askedAgain, reasking, withCalls } from './asking-again.mjs';
 import { clockWhileOpen, closingOf, whileOpenOn } from './failures.mjs';
 import { bucketOptions, MARKER_TTL, STREAM } from './layout.mjs';
 import { publishedAndFlushed, pullOne, stateConsumer } from './listener-consumer.mjs';
@@ -49,10 +49,12 @@ export async function clientOver(connection, { server, inboxPrefix, views = () =
     viewsHeld.add(promise);
     return () => { viewsHeld.delete(promise); resolve(); };
   };
-  const askedFor = { clock: given, within: leases.connection, signal };
-  const asking = reasking(nc, askedFor);
+  const isBounded = timing.deadline !== undefined && timing.deadline < Infinity && timing.finishingStop === undefined;
+  const bounded = isBounded ? boundedConnection(nc, { clock: given, deadline: timing.deadline, requestWait }) : nc;
+  const askedFor = { clock: given, within: leases.connection, signal, ...(isBounded ? { deadline: timing.deadline } : {}) };
+  const asking = reasking(bounded, askedFor);
   const js = jetstream(asking, { timeout: requestWait });
-  const writing = jetstream(nc, { timeout: requestWait });
+  const writing = jetstream(bounded, { timeout: requestWait });
   const jsm = await jetstreamManager(asking, { checkAPI: false, timeout: requestWait });
   const askingOnce = await jetstreamManager(nc, { checkAPI: false, timeout: requestWait });
   const kvm = new Kvm(js);
@@ -75,7 +77,7 @@ export async function clientOver(connection, { server, inboxPrefix, views = () =
      */
     writeOnce: async (subject, payload, options = {}, unanswered = () => {}) => {
       try {
-        return await askedAgain(nc, () => writing.publish(subject, payload, options), { unanswered, signal });
+        return await askedAgain(bounded, () => writing.publish(subject, payload, options), { unanswered, signal, ...(isBounded ? { clock: given, deadline: timing.deadline } : {}) });
       } catch (error) {
         if (isWrittenOnce(error)) return undefined;
         throw error;
@@ -88,14 +90,14 @@ export async function clientOver(connection, { server, inboxPrefix, views = () =
      */
     writeAfter: async (subject, payload, { of, after }) => {
       try {
-        return (await askedAgain(nc, () => writing.publish(subject, payload, { expect: { lastSubjectSequence: after, lastSubjectSequenceSubject: of } }), { signal })).seq;
+        return (await askedAgain(bounded, () => writing.publish(subject, payload, { expect: { lastSubjectSequence: after, lastSubjectSequenceSubject: of } }), { signal, ...(isBounded ? { clock: given, deadline: timing.deadline } : {}) })).seq;
       } catch (error) {
         if (isWrongLastSequence(error)) return undefined;
         throw error;
       }
     },
-    page: (stream, filter, page) => askedAgain(nc, () => pageFrom(nc, stream, filter, page, { clock: requestClock, within: requestWait }), askedFor),
-    lastMessages: (stream, filter) => askedAgain(nc, () => lastMessages(nc, stream, filter, { clock: requestClock, within: requestWait }), askedFor),
+    page: (stream, filter, page) => askedAgain(bounded, () => pageFrom(bounded, stream, filter, page, { clock: requestClock, within: requestWait }), askedFor),
+    lastMessages: (stream, filter) => askedAgain(bounded, () => lastMessages(bounded, stream, filter, { clock: requestClock, within: requestWait }), askedFor),
     batch: (messages) => atomicBatch(nc, messages, { readLast: (subject) => lastOn(jsm, STREAM, subject), requestWait, signal }),
     stateConsumer: (stream, config) => stateConsumer(askingOnce, stream, config),
     pullOne: (stream, consumer, wait) => pullOne(nc, stream, consumer, wait, requestWait),
@@ -109,4 +111,20 @@ export async function clientOver(connection, { server, inboxPrefix, views = () =
       await nc.close();
     },
   };
+}
+
+/**
+ * One deadline-owning wrapper over `nc`: clamps both `request` (`options.timeout`) and
+ * `requestStored` (`options.within`) dynamically by `deadline - clock.now()`, rejecting immediately
+ * with `TimeoutError` once `deadline` has passed.
+ */
+export function boundedConnection(nc, { clock, deadline, requestWait }) {
+  const remaining = () => {
+    const left = deadline - clock.now();
+    if (left <= 0) throw new TimeoutError();
+    return left;
+  };
+  const request = async (subject, data, options) => nc.request(subject, data, { ...options, timeout: Math.max(1, Math.min(requestWait, remaining())) });
+  const requestStored = async (subject, data, options) => nc.requestStored(subject, data, { ...options, within: Math.max(1, Math.min(options?.within ?? requestWait, remaining())) });
+  return withCalls(nc, { request, requestStored });
 }

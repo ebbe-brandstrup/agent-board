@@ -10,7 +10,7 @@ import { heldFacts, heldLog } from '../unreadable.mjs';
  */
 
 /** A message the board does not hold, or does not show yet. */
-const NOT_SHOWN = Object.freeze({ address: undefined, post: () => undefined, place: () => undefined, facts: () => ({}), log: () => [] });
+const NOT_SHOWN = Object.freeze({ address: undefined, post: () => undefined, place: () => undefined, facts: () => ({}), log: () => [], rawFacts: () => [] });
 
 /**
  * @param {{ post: { commit: number, address: { from?: object, to?: object } | undefined, record: () => object, place?: () => number } | undefined,
@@ -27,13 +27,15 @@ const NOT_SHOWN = Object.freeze({ address: undefined, post: () => undefined, pla
 export function publishedMessage(files, mark) {
   const covered = (file) => file !== undefined && file.commit <= mark.commit;
   if (!covered(files.post)) return NOT_SHOWN;
-  const held = files.facts.filter(covered).map(({ kind, record }) => [kind, record]);
+  const coveredFacts = files.facts.filter(covered);
+  const held = coveredFacts.map(({ kind, record }) => [kind, record]);
   return {
     address: files.post.address,
     post: () => files.post.record(),
     place: () => files.post.place(),
     facts: () => heldFacts(held),
     log: () => heldLog(held),
+    rawFacts: () => coveredFacts.map(({ kind, record, place }) => ({ kind, record, place })),
   };
 }
 

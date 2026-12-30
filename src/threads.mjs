@@ -1,5 +1,6 @@
 import { isUnread } from './outcomes.mjs';
 import { FILED_BY } from './records.mjs';
+import { MAX_SHORT_LINE_LENGTH } from './short-line.mjs';
 
 /** The marks of replies a door filed for a turn no ask claimed, each naming the kind of a thread of them alone. */
 const UNCLAIMED = ['unfiled', 'aside'];
@@ -7,13 +8,41 @@ const UNCLAIMED = ['unfiled', 'aside'];
 /** The kinds a thread is of (`Thread`'s `kind`). */
 export const THREAD_KINDS = Object.freeze(['conversation', ...UNCLAIMED]);
 
+/** Line breaks, including Unicode line and paragraph separators. */
+const LINE_BREAKS = /\r\n|\r|\n|\u2028|\u2029/;
+/** Remaining control characters, replaced with spaces when making a single-line preview. */
+const CONTROLS = /\p{Cc}/gu;
+
+/**
+ * The first non-empty line of `text`, normalized to a short line (`isShortLine`) of at most
+ * `MAX_SHORT_LINE_LENGTH` UTF-16 code units without splitting a surrogate pair; undefined where
+ * `text` holds no non-empty line.
+ *
+ * @param {string} text
+ * @returns {string | undefined}
+ */
+export function firstLineOf(text) {
+  for (const raw of text.split(LINE_BREAKS)) {
+    const line = raw.replace(CONTROLS, ' ').trim();
+    if (line === '') continue;
+    if (line.length <= MAX_SHORT_LINE_LENGTH) return line;
+    const end = isHighSurrogate(line.charCodeAt(MAX_SHORT_LINE_LENGTH - 1)) ? MAX_SHORT_LINE_LENGTH - 1 : MAX_SHORT_LINE_LENGTH;
+    return line.slice(0, end).trimEnd();
+  }
+  return undefined;
+}
+
+function isHighSurrogate(code) {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
 /**
  * @typedef {import('./ids.mjs').BoardId} BoardId
  * @typedef {import('./member-id.mjs').MemberId} MemberId
  * @typedef {import('./records.mjs').Post} Post
  * @typedef {import('./records.mjs').Fact} Fact
  * @typedef {import('./records.mjs').RecurringFact} RecurringFact
- * @typedef {Readonly<{ id: BoardId, project?: string, effort?: string, first: BoardId, last: BoardId,
+ * @typedef {Readonly<{ id: BoardId, project?: string, effort?: string, firstLine?: string, first: BoardId, last: BoardId,
  *   lastFrom: MemberId, unread: number, finished: boolean,
  *   filings: { agent: number, default: number, unfiled: number, aside: number },
  *   kind: 'conversation' | 'unfiled' | 'aside', participants: MemberId[] }>} Thread
@@ -40,31 +69,36 @@ export function currentThread(post, records) {
 }
 
 /**
- * One thread as one member has it, from the posts that are from or to that member alone: a post
- * between two others is neither counted nor named, and opens nothing.
+ * One thread as one reader has it, from the posts `maySee` admits (by default those from or to
+ * `member` alone). `unread` counts visible posts to `member` that are unread (0 where `member` is
+ * not a party), and `finished` is false where `member` has no visible own post in the thread.
  *
  * @param {MemberId} member
- * @param {{ id: BoardId, records: (Post | Fact | RecurringFact)[] }} thread its id, and in the
- *   board's order every post posted in it or filed into it at any time, with every fact that
- *   ends a post's being unread (`KINDS_ENDING_UNREAD`), every filing of those posts and every fact about
- *   the thread; records of other threads change nothing
- * @returns {Thread | undefined} undefined where no post from or to the member is in the thread
+ * @param {{ id: BoardId, records: (Post | Fact | RecurringFact)[], maySee?: (post: Post) => boolean }} thread its id,
+ *   and in the board's order every post posted in it or filed into it at any time, with every fact
+ *   that ends a post's being unread (`KINDS_ENDING_UNREAD`), every filing of those posts and every
+ *   fact about the thread; records of other threads change nothing
+ * @returns {Thread | undefined} undefined where no visible post is in the thread
  */
-export function threadFor(member, { id, records }) {
-  const own = records.filter((record) => record.kind === 'post' && isPartyTo(member, record));
+export function threadFor(member, { id, records, maySee = (post) => isPartyTo(member, post) }) {
+  const visible = records.filter((record) => record.kind === 'post' && maySee(record));
   const filed = filings(records);
-  const posts = own.filter((post) => (filed.get(post.id.toString())?.thread ?? post.thread).equals(id));
+  const posts = visible.filter((post) => (filed.get(post.id.toString())?.thread ?? post.thread).equals(id));
   if (posts.length === 0) return undefined;
+  const own = records.filter((record) => record.kind === 'post' && isPartyTo(member, record));
+  const isParty = posts.some((post) => isPartyTo(member, post));
   const unmoved = posts.filter((post) => !filed.has(post.id.toString()));
   const [first, last] = [headOf(id, posts), posts.at(-1)];
+  const firstLine = firstLineOf(first.text);
   return Object.freeze({
     id,
     ...subjectOf(id, first, records),
+    ...(firstLine === undefined ? {} : { firstLine }),
     first: first.id,
     last: last.id,
     lastFrom: last.from,
     unread: unreadBy(member, posts, records),
-    finished: isFinishedFor(member, { id, own, records }),
+    finished: isParty && isFinishedFor(member, { id, own, records }),
     filings: filingMarks(unmoved),
     kind: kindOf(posts, unmoved),
     participants: participantsOf(posts),
@@ -127,7 +161,7 @@ function participantsOf(posts) {
   return [...members.keys()].sort().map((id) => members.get(id));
 }
 
-function isPartyTo(member, { from, to }) {
+export function isPartyTo(member, { from, to }) {
   return from.equals(member) || to.equals(member);
 }
 

@@ -1,5 +1,5 @@
 import { BoardRefusal, isOfOneMessage } from '../refusal.mjs';
-import { meaningOfQueued, NO_FORWARDER, UNREACHABLE } from '../records.mjs';
+import { MEANING_OF_PENDING, meaningOfQueued, NO_FORWARDER, UNREACHABLE } from '../records.mjs';
 import { requestFileName } from './requests.mjs';
 import { givenPost, idReused, samePost } from './same-post.mjs';
 import { forwarderAskDue, leaseSlice } from './liveness.mjs';
@@ -109,7 +109,9 @@ export async function submitPost(door, asked, request, { from, timing, reachWith
  */
 export function answerOfPost(id, settled) {
   const { held, ...waiting } = settled;
-  return held === undefined ? { id, ...waiting, means: meaningOfQueued('post', waiting.queued) } : { id, thread: held.thread };
+  if (held !== undefined) return { id, thread: held.thread };
+  if (waiting.queued === TIME_LIMIT) return { id, pending: true, means: MEANING_OF_PENDING };
+  return { id, ...waiting, means: meaningOfQueued('post', waiting.queued) };
 }
 
 /**

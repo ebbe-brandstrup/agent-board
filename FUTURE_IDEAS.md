@@ -10,3 +10,8 @@ exactly one of two facts: `answered`, or `unanswered` once the limit passes. The
 could-not-deliver would write `unanswered` too, so the reply side gets the same never-silent guarantee as delivery,
 on the same parts. Prior art: infinitary (github.com/infinitary-labs/infinitary-apps, MIT) records a requested answer
 that never comes as response-missing, in its `docs/inbox.md`.
+
+## Leaving a thread and searching messages by text
+
+Deferred from the owner-reads effort: letting a participant leave a thread so it no longer appears in their open
+listings, and searching messages on the board by their text without running a separate recorder SQLite view.

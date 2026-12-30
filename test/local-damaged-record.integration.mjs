@@ -263,7 +263,7 @@ describe("damage to the board's record, or to a view of it, anywhere but a post'
    * a lease later.
    */
   const forwarderStartedAndFailed = async (signal) => {
-    await settles(signal, newPort().present(critic), 'a command that starts a forwarder is answered');
+    await settles(signal, newPort().take(critic, { timeout: 0 }), 'a command that starts a forwarder is answered');
     await eventually(signal, () => readForwarderLease(boardFolder(board.folder)), (lease) => lease?.failed !== undefined, 'the lease says why the forwarder failed');
   };
 

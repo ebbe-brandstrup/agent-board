@@ -1,10 +1,12 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
+import { grantsFrom } from '../src/grants.mjs';
 import { BoardId } from '../src/ids.mjs';
 import { MemberId } from '../src/member-id.mjs';
 import { newFact, newPost, newRecurringFact } from '../src/records.mjs';
 import { BoardRefusal } from '../src/refusal.mjs';
-import { entriesOf, listingAsked, pageOf, parseLabel, parseThread, serialiseThread, threadLabel, totalOf } from '../src/thread-listing.mjs';
+import { entriesOf, filteredPageWalk, grantsSnapshotHash, listingAsked, pageOf, parseLabel, parseThread, readerGrantsDigest, serialiseThread, threadLabel, threadRevision, totalOf } from '../src/thread-listing.mjs';
+import { answeredWalk } from '../src/walk.mjs';
 
 const [owner, agent, other] = ['owner', 'run/agent', 'run/other'].map((id) => MemberId.parse(id));
 const id = (letter) => BoardId.parse(`01JDQ0000000000000000000${letter}0`);
@@ -19,7 +21,7 @@ const chosen = (labels, asked) => pageOf(labels, listingAsked(asked)).given.map(
 const names = (...ids) => ids.map(String);
 
 test('a thread reads back from the text a board keeps of it as it was, one stamped with nothing and one emptied among them', () => {
-  for (const each of [thread(), thread({ project: 'agent-board', effort: LONGEST_LINE, unread: 3, finished: true, kind: 'aside' })]) {
+  for (const each of [thread(), thread({ project: 'agent-board', effort: LONGEST_LINE, firstLine: 'hello world', unread: 3, finished: true, kind: 'aside' })]) {
     assert.deepEqual(parseThread(serialiseThread(A, each)), each);
   }
   assert.equal(parseThread(serialiseThread(A, undefined)), undefined);
@@ -105,4 +107,54 @@ test('a member whose every post was moved out of a thread is given an entry that
 
 test('a post that cannot be read is left out of its thread and hides nothing else of it', () => {
   assert.deepEqual(entered([posted(1, A), { place: 2, address: { from: agent, to: owner }, record: undefined }, { place: 3, address: { from: agent }, record: undefined }]), { owner: [1, 1, 'open'], 'run/agent': [1, 0, 'open'] });
+});
+
+test('A70, A71: entriesOf with grants publishes entries for granted observers, empties revoked existingReaders, and preserves participant entries under conflicts', () => {
+  const grants = grantsFrom({
+    members: {
+      owner: { read: ['run/agent'] },
+      'run/agent': { address: ['run/other'] },
+      'run/other': { address: ['run/agent'] },
+    },
+  });
+  const held = [posted(1, A, { from: agent, to: other }), posted(2, B, { from: other, to: agent })];
+  const ghost = MemberId.parse('run/ghost');
+  const entries = Object.fromEntries(entriesOf(A, held, grants, { existingReaders: [ghost] }).map(({ member, label: text, text: entry }) => [member.toString(), { label: parseLabel(text), thread: parseThread(entry) }]));
+  assert.equal(entries.owner.label.place, 1, 'one-sided read grant sees only agent -> other');
+  assert.equal(entries.owner.thread.last.toString(), A.toString());
+  assert.equal(entries.owner.thread.unread, 0);
+  assert.equal(entries.owner.thread.finished, false);
+  assert.equal(entries['run/agent'].label.place, 2);
+  assert.equal(entries['run/other'].label.place, 2);
+  assert.equal(entries['run/ghost'].label.state, 'emptied');
+  assert.equal(entries['run/ghost'].thread, undefined);
+});
+
+test('A70: filteredPageWalk scans in batches, skips undefined and StandIn entries, stops at limit+1 when uncounted, and handles limit 0', async () => {
+  const labels = [label(D, 40), label(C, 30), label(B, 20), label(A, 10)];
+  const byId = new Map([
+    [D.toString(), undefined],
+    [C.toString(), thread({ id: C, participants: [agent, other] })],
+    [B.toString(), { id: B, unreadable: 'damaged' }],
+    [A.toString(), thread({ id: A, participants: [agent, other] })],
+  ]);
+  const batches = [];
+  const run = (asked) => answeredWalk(filteredPageWalk(labels, listingAsked(asked), 2), {
+    entries: ({ ids }) => { batches.push(ids); return ids.map((each) => byId.get(each)); },
+  }, 'filtered');
+  assert.deepEqual(await run({ of: other, limit: 0 }), { given: [], next: undefined, matchedLabels: [] });
+  assert.deepEqual(batches, [], 'uncounted limit 0 performs no scan');
+  const page1 = await run({ of: other, limit: 1 });
+  assert.deepEqual([page1.given.map((each) => each.id.toString()), page1.next], [[C.toString()], '30']);
+  const countedZero = await run({ open: true, of: other, limit: 0 });
+  assert.deepEqual([countedZero.given, countedZero.next, countedZero.matchedLabels.map((each) => each.id)], [[], undefined, [C.toString(), A.toString()]]);
+});
+
+test('A75: threadRevision, readerGrantsDigest, and grantsSnapshotHash are deterministic and change when grants or retirements change', () => {
+  assert.equal(threadRevision({ a: 1 }), threadRevision({ a: 1 }));
+  assert.notEqual(threadRevision({ a: 1 }), threadRevision({ a: 2 }));
+  const base = grantsFrom({ members: { owner: { address: ['run/agent'], read: ['run/agent'] }, 'run/agent': { project: 'p' }, 'run/other': {} } });
+  const retired = grantsFrom({ members: { owner: { address: ['run/agent'], read: ['run/agent'] }, 'run/agent': { project: 'p', retiredTo: 'run/other' }, 'run/other': {} } });
+  assert.notEqual(readerGrantsDigest(base, owner), readerGrantsDigest(retired, owner));
+  assert.notEqual(grantsSnapshotHash(base), grantsSnapshotHash(retired));
 });

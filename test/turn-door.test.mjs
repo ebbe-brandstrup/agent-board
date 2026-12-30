@@ -49,6 +49,7 @@ const throwing = (error) => async () => { throw error; };
 test("a post is settled only by the board's own answer about it, which a refusal's code alone does not say", async () => {
   assert.deepEqual(await answerAboutPost(async () => ({ id: 'x', thread: 'x' })), { taken: true });
   assert.deepEqual(await answerAboutPost(async () => ({ id: 'x', queued: 'no-forwarder' })), { waits: true });
+  assert.deepEqual(await answerAboutPost(async () => ({ id: 'x', pending: true, means: 'still waiting' })), { waits: true });
   assert.deepEqual(await answerAboutPost(throwing(recorded('not-granted'))), { refused: 'not-granted: why' });
   assert.deepEqual(await answerAboutPost(throwing(recorded('board-failed'))), { failed: 'why' });
   assert.deepEqual(await answerAboutPost(throwing(ofOneMessage(new BoardRefusal('id-reused', 'why')))), { refused: 'id-reused: why' });
@@ -100,12 +101,18 @@ test('a post the board fails in deciding under its new id too stays, with those 
 test("filing reads from the board the owner's messages sent to this member alone, and the owner's latest message in a thread the agent named", async () => {
   const wake = [[A, member], [B, other]].map(([of, reader]) => framed({ id: BoardId.parse(of), thread: BoardId.parse(of), from: owner, text: 'x', verifiedBy: 'os-user' }, { reader })).join('\n\n');
   const shown = { [A]: { from: owner, to: member, text: 'an ask' }, [B]: { from: owner, to: other, text: "another's" } };
-  const port = { show: async (_member, of) => shown[of], posts: async () => [], thread: async () => [{ id: BoardId.parse(D), from: owner }, { id: BoardId.parse(A), from: member }] };
+  const port = { show: async (_member, of) => shown[of], posts: async () => [], thread: async () => [{ id: BoardId.parse(D), from: owner, to: member }, { id: BoardId.parse(A), from: member, to: owner }] };
   const filing = (turn) => filingTurns({ port, member, owner, turns: [turn], current: 't1', begun: [], clock: virtualClock() });
   const answered = await filing({ id: 't1', prompts: [{ text: wake, typed: false }], reply: 'done', ended: 'whole' })(EMPTY_TURN_RECORD);
   assert.deepEqual(answered.posts.map(({ thread, replyTo }) => [thread, replyTo]), [[A, A]]);
   const named = await filing({ id: 't1', prompts: [{ text: 'a task ended', typed: false }], reply: 'done', ended: 'whole' })(withSaid(EMPTY_TURN_RECORD, { ask: C }));
   assert.deepEqual(named.posts.map(({ thread, replyTo }) => [thread, replyTo]), [[C, D]]);
+});
+
+test("A78: latestFrom ignores an owner's message addressed to another member in a cross-agent thread", async () => {
+  const port = { show: async () => undefined, posts: async () => [], thread: async () => [{ id: BoardId.parse(D), from: owner, to: other }, { id: BoardId.parse(A), from: member, to: owner }] };
+  const named = await filingTurns({ port, member, owner, turns: [{ id: 't1', prompts: [{ text: 'a task ended', typed: false }], reply: 'done', ended: 'whole' }], current: 't1', begun: [], clock: virtualClock() })(withSaid(EMPTY_TURN_RECORD, { ask: C }));
+  assert.deepEqual(named.posts.map(({ thread, replyTo }) => [thread, replyTo]), [[C, undefined]]);
 });
 
 /** The turn that took up the owner's ask `A`, filed on a board that holds the member's own posts `own`, each with the message it was posted after, and what it asks of them. */

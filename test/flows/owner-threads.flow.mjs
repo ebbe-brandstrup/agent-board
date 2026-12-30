@@ -5,7 +5,7 @@ import { flowBoards } from '../support/places/flow-boards.mjs';
 import { runProcess } from '../support/places/run-board.mjs';
 import { CRITICS_PLACE, MEMBERS, OWNER, OWNER_GRANTS } from '../support/values/members.mjs';
 
-const { critic } = MEMBERS;
+const { builder, critic } = MEMBERS;
 
 for (const [kind, openBoard] of Object.entries(flowBoards())) {
   describe(`an owner's conversations as threads, on the ${kind} board`, () => {
@@ -48,6 +48,42 @@ for (const [kind, openBoard] of Object.entries(flowBoards())) {
       assert.deepEqual((await shown('--open')).map(({ id }) => id), [docs]);
       await saying('post', '--from', critic, '--to', OWNER, '--thread', node, 'it broke the build');
       assert.deepEqual(await shown('--open'), [row(node, { unread: 3 }), row(docs, { lastFrom: OWNER })]);
+    });
+
+    test('A70, A71, A72, A76: an owner reads cross-agent threads with firstLine, --of and --if-changed, and posts with --timeout', async () => {
+      board = await openBoard();
+      await board.grant({
+        members: {
+          [OWNER]: { address: ['run/*'], read: [builder, critic], inbox: [builder, critic] },
+          [builder]: { address: [OWNER, critic], record: [OWNER], project: CRITICS_PLACE.project, effort: CRITICS_PLACE.effort, role: 'builder' },
+          [critic]: { address: [OWNER, builder], record: [OWNER], project: CRITICS_PLACE.project, effort: CRITICS_PLACE.effort, role: 'critic' },
+        },
+      });
+      await board.start();
+      const saying = async (...args) => {
+        const { status, value } = await board.run(args);
+        assert.equal(status, 0, JSON.stringify(value));
+        return value;
+      };
+      const peer = (await saying('post', '--from', builder, '--to', critic, '--timeout', '10000', 'review the parser\nmore detail')).id;
+      await saying('post', '--from', critic, '--to', builder, '--reply-to', peer, 'looks solid');
+      const own = (await saying('post', '--from', OWNER, '--to', critic, '--timeout', '10000', 'ship it')).id;
+
+      const listing = await saying('threads', '--as', OWNER);
+      assert.deepEqual(listing.threads.map(({ id, firstLine, unread, finished }) => ({ id, firstLine, unread, finished })), [
+        { id: own, firstLine: 'ship it', unread: 0, finished: false },
+        { id: peer, firstLine: 'review the parser', unread: 0, finished: false },
+      ]);
+      assert.equal(typeof listing.revision, 'string');
+
+      const unchanged = await saying('threads', '--as', OWNER, '--if-changed', listing.revision);
+      assert.deepEqual(unchanged, { unchanged: true, revision: listing.revision });
+
+      const onlyBuilder = await saying('threads', '--as', OWNER, '--of', builder);
+      assert.deepEqual(onlyBuilder.threads.map(({ id }) => id), [peer]);
+
+      const { posts } = await saying('thread', peer, '--as', OWNER);
+      assert.deepEqual(posts.map(({ text }) => text), ['review the parser\nmore detail', 'looks solid']);
     });
   });
 }
