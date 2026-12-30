@@ -52,3 +52,27 @@ Fresh reviewer 3 returned no meaningful findings left to incorporate across corr
 2. In T2, add a temporary `attached: async () => {}` in `src/process-io.mjs` (replaced by `CONVERSATIONS_BY` in T4) if any integration test is run between T2 and T4.
 3. In `test/support/values/agy-process.mjs`, pass `receiver` into `answers` in `run()` so `[ASKS.attached]` updates `receiver.of.attached` and `[ASKS.process]` reads `receiver.stopped`, and keep `conversation.attached` intact across `restartsWith(name)` so seeded runs exercise the stale-file-after-restart path.
 4. In `test/agy-idle.integration.mjs`, restore `chmod(0o755)` on `brain/<own>` in a `finally` block so scratch teardown removes it cleanly, and keep the invalid-`BoardId` check there to one assertion.
+
+## 2026-12-30: closed
+
+**What shipped:**
+- Pure core `src/agy/attached-receiver.mjs` (`attachedReceiverFile`, `attachedReceiverIn`, `serialiseAttachedReceiver`, `parseAttachedReceiver`), tested in `test/agy-attached-receiver.test.mjs` (`ATTACH1`).
+- `ASKS.attached` in `src/receiver/receiver-asks.mjs`, `src/receiver/receiver-walk.mjs`, and `src/receiver/receiver.mjs`, emitted once when confirmed serving or standing by on a reached board (`serving.session !== undefined`), tested in `test/receiver.test.mjs` (`ATTACH2`).
+- `reachNow` `attached` input in `src/agy/reach-decision.mjs` (preferring `presence.receiver` for `here.conversation`, then `attached`, then `before.armed`), tested in `test/reach-decision.test.mjs` (`ATTACH3`) and `test/agy-messages-without-a-pause.test.mjs` (`ATTACH4` reproducing the exact `TECH_DEBT.md` failure at baseline and proving it closed).
+- `agyAttached` in `src/agy/idle.mjs`, `CONVERSATIONS_BY` in `src/process-io.mjs`, and `attachedOf` in `src/agy/hooks.mjs`, tested in `test/agy-hooks.test.mjs`, `test/agy-idle.integration.mjs`, and `test/board-receive-command.integration.mjs` (`ATTACH5`).
+- Closed entries removed from `ROADMAP.md`, `TECH_DEBT.md`, and `KNOWN_LIMITATIONS.md`; `TECH_DEBT.md`'s agy data-folder entry updated; `EFFORTS.md` and `CHART.md` updated; `dist/` rebuilt (`ATTACH6`).
+
+**Verification and hand-break pass:**
+- Seen red at baseline before the fix: `ATTACH2` (serving & standby emit `ASKS.attached`: `[]` vs `[BoardId]`), `ATTACH3` (`isAnotherCause` with `attached`: `[[ 'brief' ], [ 'request' ], []]` vs `[[ 'brief' ], [ 'request' ], [ 'request' ]]`), `ATTACH4` (conversation A left with `[]` instead of `['A']` receivers), `ATTACH5` (`board-agy-hook` returned `{}` instead of `continue`).
+- Hand-break pass on remaining tests (all restored and re-verified green):
+  - `parseAttachedReceiver` returning raw string without `BoardId.parse` → `ATTACH1` failed (`'' !== undefined`).
+  - `stands-by` calling `onAttached()` without `serving.session !== undefined` → `ATTACH2` displaced-racer `no-board` test failed (`[attached]` vs `[]`).
+  - `reachNow` giving `attached` precedence over fresh `presence.receiver` → `ATTACH3` precedence test failed (`'r1' !== 'r2'`).
+  - `agyAttached` writing wrong ULID inside `try/catch` → `ATTACH5` failed in both `test/agy-idle.integration.mjs` (`'01JDQ0000000000000000R9999' !== '01JDQ0000000000000000R0001'`) and `test/board-receive-command.integration.mjs` (`'01JDQ0000000000000000R9999' !== '<waiter>'`).
+
+**What went wrong getting there:**
+- First draft of `ATTACH4` posted a message before the failed call, which bumped `prompts` in the send-back call and passed at baseline; testing at baseline caught it immediately and led to reproducing the exact zero-message quiet receiver exit into a failed call.
+- Running `board-receive-command.integration.mjs` inside the default sandbox stalled because `natsServerPerFile()` binds a loopback port; running it unsandboxed succeeded in 2.7 s.
+
+**What was recorded for later:**
+- Nothing new; the existing `TECH_DEBT.md` entry for agy's undocumented data-folder layout now also notes `agyAttached` and its fallback to the member's record.
