@@ -5129,8 +5129,8 @@ function badInvocation(why, contract) {
 // src/process-io.mjs
 import { spawn as spawn2 } from "node:child_process";
 import { readFileSync as readFileSync2, realpathSync, writeSync } from "node:fs";
-import { mkdir as mkdir4, readFile as readFile5, writeFile as writeFile2 } from "node:fs/promises";
-import path25 from "node:path";
+import { mkdir as mkdir5, readFile as readFile5, writeFile as writeFile3 } from "node:fs/promises";
+import path26 from "node:path";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { isatty } from "node:tty";
@@ -15482,7 +15482,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
   let protocol;
   let port;
   const host = url.hostname;
-  const path26 = url.pathname;
+  const path27 = url.pathname;
   const search = url.search || "";
   switch (srcProto) {
     case "http:":
@@ -15502,7 +15502,7 @@ function wsUrlParseFn(u, encrypted, bareTls = true) {
       protocol = encrypted === true ? "wss:" : "ws:";
       break;
   }
-  return `${protocol}//${host}:${port}${path26}${search}`;
+  return `${protocol}//${host}:${port}${path27}${search}`;
 }
 function wsconnect(opts = {}) {
   if (opts.tls) {
@@ -23509,33 +23509,78 @@ var systemClock = Object.freeze({
 });
 
 // src/agy/idle.mjs
-import { access, copyFile as copyFile2, mkdtemp as mkdtemp2, rm as rm8 } from "node:fs/promises";
+import { access, copyFile as copyFile2, mkdir as mkdir4, mkdtemp as mkdtemp2, rename as rename5, rm as rm8, writeFile as writeFile2 } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
+import path25 from "node:path";
+
+// src/agy/attached-receiver.mjs
 import path24 from "node:path";
+
+// src/receiver/json-object.mjs
+function jsonObjectOrUndefined(text2) {
+  try {
+    const value = JSON.parse(text2);
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+  } catch {
+    return void 0;
+  }
+}
+
+// src/agy/attached-receiver.mjs
+function attachedReceiverFile(artifactDirectoryPath) {
+  return `${artifactDirectoryPath}/scratch/agent-board-attached-receiver.json`;
+}
+function attachedReceiverIn(dataFolder, session) {
+  return attachedReceiverFile(path24.join(dataFolder, "brain", String(session)));
+}
+function serialiseAttachedReceiver(receiver) {
+  const id = BoardId.parse(String(receiver)).toString();
+  return JSON.stringify({ receiver: id });
+}
+
+// src/agy/idle.mjs
 var IDLE = "CASCADE_RUN_STATUS_IDLE";
 var SAYS = Object.freeze({ [IDLE]: "idle", CASCADE_RUN_STATUS_RUNNING: "running" });
 function idleEntries(listed3) {
   return listed3?.status === IDLE ? [{ idleAt: listed3.step_count }] : [];
 }
 function agyIdleness({ conversationId, artifactDirectoryPath }) {
-  const dataFolder = path24.dirname(path24.dirname(String(artifactDirectoryPath)));
+  const dataFolder = path25.dirname(path25.dirname(String(artifactDirectoryPath)));
   return async () => idleEntries(await listed2(dataFolder, conversationId));
 }
 function agySays({ dataFolder, own }) {
-  const isKept = (conversation) => access(path24.join(dataFolder, "brain", conversation)).then(() => true, (error) => error.code !== "ENOENT");
+  const isKept = (conversation) => access(path25.join(dataFolder, "brain", conversation)).then(() => true, (error) => error.code !== "ENOENT");
   return async ({ session, ofItsTurn }) => {
     if (dataFolder === void 0) return void 0;
     if (!await isKept(session)) return await isKept(own) ? "gone" : void 0;
     return ofItsTurn ? SAYS[(await listed2(dataFolder, session))?.status] : void 0;
   };
 }
+function agyAttached({ dataFolder, own }) {
+  return async (receiver) => {
+    const text2 = serialiseAttachedReceiver(receiver);
+    if (dataFolder === void 0) return;
+    const conversationDir = path25.join(dataFolder, "brain", own);
+    const file = attachedReceiverIn(dataFolder, own);
+    const temp = `${file}.${receiver}.tmp`;
+    try {
+      await access(conversationDir);
+      await mkdir4(path25.dirname(file), { recursive: true });
+      await writeFile2(temp, text2);
+      await rename5(temp, file);
+    } catch {
+      await rm8(temp, { force: true }).catch(() => {
+      });
+    }
+  };
+}
 function listed2(dataFolder, conversationId) {
-  return withCopyOf(path24.join(dataFolder, "conversation_summaries.db"), (list) => list.prepare("SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?").get(conversationId));
+  return withCopyOf(path25.join(dataFolder, "conversation_summaries.db"), (list) => list.prepare("SELECT status, step_count FROM conversation_summaries WHERE conversation_id = ?").get(conversationId));
 }
 async function withCopyOf(file, read2) {
   const { DatabaseSync: DatabaseSync3 } = await loadSqlite();
-  const folder = await mkdtemp2(path24.join(tmpdir2(), "board-agy-list-"));
-  const copy2 = path24.join(folder, path24.basename(file));
+  const folder = await mkdtemp2(path25.join(tmpdir2(), "board-agy-list-"));
+  const copy2 = path25.join(folder, path25.basename(file));
   try {
     await copyDatabase(file, copy2);
     const list = new DatabaseSync3(copy2);
@@ -23560,18 +23605,6 @@ async function copyDatabase(file, copy2) {
 
 // src/turns/appended-entries.mjs
 import { open as open7 } from "node:fs/promises";
-
-// src/receiver/json-object.mjs
-function jsonObjectOrUndefined(text2) {
-  try {
-    const value = JSON.parse(text2);
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
-  } catch {
-    return void 0;
-  }
-}
-
-// src/turns/appended-entries.mjs
 var LINE_FEED = 10;
 function entrySplitter() {
   let started = Buffer.alloc(0);
@@ -23650,10 +23683,10 @@ function processIo() {
     begunTurns: async (member) => begunTurnsIn(config(), member),
     readFile: (file) => readFile5(file, "utf8"),
     writeFile: async (file, text2) => {
-      await mkdir4(path25.dirname(file), { recursive: true });
-      await writeFile2(file, text2);
+      await mkdir5(path26.dirname(file), { recursive: true });
+      await writeFile3(file, text2);
     },
-    absolutePath: (file) => path25.resolve(file),
+    absolutePath: (file) => path26.resolve(file),
     copyFiles: copyAttachments,
     entriesOf: appendedEntries,
     agyIdle: agyIdleness,
@@ -23666,7 +23699,8 @@ function processIo() {
     detach: ({ input, harnessProcess: watching, command }) => startedApart([...commandApart(command), "--harness-process", JSON.stringify(watching)], input),
     receiverEffects: ({ watching, conversations = "none", session } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
-      const always = { now: systemClock.now, sleep: systemClock.sleep, says: CONVERSATIONS_SAID_BY[conversations]({ env: process.env, own: String(session) }) };
+      const conversation = CONVERSATIONS_BY[conversations]({ env: process.env, own: String(session) });
+      const always = { now: systemClock.now, sleep: systemClock.sleep, ...conversation };
       if (watching === void 0) return { ...always, stop: stopped, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput2("stderr")), serving: () => {
       }, startedApart: false, starterReads: () => true };
       const watchedNow = async () => processReading({ signalled: stopped.aborted, parentChanged: sessionEnded(), between: "detached", harness: await harnessLives(watching) });
@@ -23675,9 +23709,10 @@ function processIo() {
     }
   };
 }
-var CONVERSATIONS_SAID_BY = Object.freeze({
-  agy: ({ env, own }) => agySays({ dataFolder: env.ANTIGRAVITY_APP_DATA_DIR, own }),
-  none: () => async () => void 0
+var CONVERSATIONS_BY = Object.freeze({
+  agy: ({ env, own }) => ({ says: agySays({ dataFolder: env.ANTIGRAVITY_APP_DATA_DIR, own }), attached: agyAttached({ dataFolder: env.ANTIGRAVITY_APP_DATA_DIR, own }) }),
+  none: () => ({ says: async () => void 0, attached: async () => {
+  } })
 });
 var madeOutputs = {};
 function standardOutput2(name) {
@@ -23722,7 +23757,7 @@ function finish({ exitCode, value, stderr, stdout }, to = THIS_PROCESS) {
 }
 function commandApart(command) {
   const [, file, ...args] = process.argv;
-  return command === void 0 ? [file, ...args] : [path25.join(path25.dirname(realpathSync(file)), `${command.name}.mjs`), ...command.args];
+  return command === void 0 ? [file, ...args] : [path26.join(path26.dirname(realpathSync(file)), `${command.name}.mjs`), ...command.args];
 }
 function startedApart(args, input) {
   const copy2 = spawn2(process.execPath, args, { detached: true, env: { ...process.env, [STARTER_ENV]: String(STARTER_FD) }, stdio: ["pipe", "pipe", "pipe", "pipe"] });

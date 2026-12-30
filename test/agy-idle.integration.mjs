@@ -1,8 +1,11 @@
 import { test } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
-import { chmod, copyFile, mkdir } from 'node:fs/promises';
+import { access, chmod, copyFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { agyIdleness, agySays } from '../src/agy/idle.mjs';
+import { BoardId } from '../src/ids.mjs';
+import { BoardRefusal } from '../src/refusal.mjs';
+import { attachedReceiverIn, parseAttachedReceiver } from '../src/agy/attached-receiver.mjs';
+import { agyAttached, agyIdleness, agySays } from '../src/agy/idle.mjs';
 import { loadSqlite } from '../src/local/sqlite.mjs';
 import { scratchFolders } from './support/places/scratch.mjs';
 
@@ -50,3 +53,40 @@ test("agy says a conversation is gone where it keeps no folder of it, and by its
 test('agy says nothing where the environment names no data folder, or one that keeps no folder of the asking conversation either', () => inADataFolder(async (data) => {
   for (const given of [{ own: 'the-conversation' }, { dataFolder: data, own: 'kept-elsewhere' }]) assert.equal(await agySays(given)({ session: 'dismissed', ofItsTurn: true }), undefined);
 }));
+
+test('ATTACH5 agyAttached writes atomically when brain/<own> exists, overwrites cleanly leaving no temp file, skips when absent or unset, fails open on read-only brain/<own>, and rejects invalid BoardId', async () => {
+  const data = await newScratch();
+  const [first, second] = ['01JDQ0000000000000000R0001', '01JDQ0000000000000000R0002'].map((id) => BoardId.parse(id));
+  const own = 'the-conversation';
+  const conversationDir = path.join(data, 'brain', own);
+  await mkdir(conversationDir, { recursive: true });
+  const record = agyAttached({ dataFolder: data, own });
+  const file = attachedReceiverIn(data, own);
+
+  await record(first);
+  assert.equal(parseAttachedReceiver(await readFile(file, 'utf8')), first.toString());
+  assert.deepEqual(await readdir(path.dirname(file)), ['agent-board-attached-receiver.json']);
+
+  await record(second);
+  assert.equal(parseAttachedReceiver(await readFile(file, 'utf8')), second.toString());
+  assert.deepEqual(await readdir(path.dirname(file)), ['agent-board-attached-receiver.json']);
+
+  // Absent brain/<own> and unset dataFolder write nothing and create no folder.
+  await agyAttached({ dataFolder: data, own: 'missing-conversation' })(first);
+  await agyAttached({ dataFolder: undefined, own })(first);
+  await assert.rejects(access(path.join(data, 'brain', 'missing-conversation')), { code: 'ENOENT' });
+
+  // Read-only brain/<own> fails open without throwing.
+  const readOnly = path.join(data, 'brain', 'read-only');
+  await mkdir(readOnly, { recursive: true });
+  await chmod(readOnly, 0o555);
+  try {
+    await agyAttached({ dataFolder: data, own: 'read-only' })(first);
+    await assert.rejects(access(attachedReceiverIn(data, 'read-only')), { code: 'ENOENT' });
+  } finally {
+    await chmod(readOnly, 0o755);
+  }
+
+  // Invalid BoardId rejects loudly outside the fail-open filesystem catch.
+  await assert.rejects(record('not-a-ulid'), (error) => error instanceof BoardRefusal);
+});

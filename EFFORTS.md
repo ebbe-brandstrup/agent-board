@@ -6,6 +6,37 @@ What is queued next is in [`ROADMAP.md`](ROADMAP.md).
 
 ## 2026-12
 
+### agy-receiver-attach — 2026-12-30
+
+**Each `agy` conversation now keeps its own attached receiver id in its own folder, so another conversation taking the
+member's record can no longer leave it without a receiver.** Previously, `board-agy-hook` read the member's single
+record to tell whether its conversation's receiver had attached. With several conversations open in one `agy` process,
+a second conversation taking that record before the first's next hook ran hid the first conversation's attaching, and
+if that receiver then ended handing nothing over (after a failed model call), the first conversation stayed without a
+receiver until its user typed.
+
+- **Per-conversation attach record (`src/agy/attached-receiver.mjs`, `agyAttached`).** When a receiver is confirmed
+  armed on the member's record (after `whyItMustEnd` passes) or cleanly enters standby for another conversation of the
+  same process (`serving.session !== undefined`), `receiverWalk` emits `ASKS.attached` once. Dispatched by
+  `harness.conversations` (`CONVERSATIONS_BY`), `agy` writes `{ receiver }` atomically (temp file + `rename`) into
+  `<ANTIGRAVITY_APP_DATA_DIR>/brain/<conversationId>/scratch/agent-board-attached-receiver.json` when the conversation
+  folder exists, failing open on filesystem errors while validating the `BoardId` up front; `claude`, `pi`, and `codex`
+  use no-ops and keep identical behavior. Neither `BOARD_FORM` nor `ANSWER_VERSION` changed, and hooks still need one
+  board operation (`REACH10`).
+- **Precedence in `reachNow`.** `reachNow` prefers a fresh `presence.receiver` when the member's record is about this
+  conversation, falls back to the conversation's own `attached` file when another conversation holds the record, and
+  falls back to `before.armed` when no file exists.
+- **Debt closed.** Removed the closed entries from `ROADMAP.md`, `TECH_DEBT.md`, and `KNOWN_LIMITATIONS.md`.
+
+It learned that a fresh reviewer catches subtle state-machine seams that look obvious only in hindsight: a displaced
+racer falling into `placeOnceReached`'s `no-board` standby could have overwritten the winning receiver's file, and
+letting a stale scratch file shadow a fresher `presence.receiver` would have broken recovery whenever the scratch
+folder was unwritable. Writing the multi-conversation simulation test before the fix also caught that a failed call
+carrying a posted message bumps `prompts` and masks the bug — only a quiet receiver exit into a failed call reproduces
+the `TECH_DEBT.md` failure at baseline.
+
+[design](specs/2026-12-30-160000-agy-receiver-attach-design.md) · [plan](specs/2026-12-30-160000-agy-receiver-attach-plan.md) · [journal](efforts/2026-12-30-agy-receiver-attach/journal.md)
+
 ### owner-reads — 2026-12-29
 
 **A program reading the board for its owner can now list and read every visible conversation across agents, see what

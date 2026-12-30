@@ -109,7 +109,7 @@ const RUNNING = Object.freeze({ stopped: false, sessionEnded: false });
  */
 export async function walked(input, observations = {}, asks = []) {
   const { unread = [], process = () => RUNNING, armed = () => RECEIVER, lastWake = () => undefined, commit = () => true } = observations;
-  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), harnessProcess = () => HARNESS, presence = () => presenceWith(), record = () => {}, release = () => {}, startRun = () => {}, conversations = () => ({ prompted: [], holding: [] }), says = () => undefined, next, count = () => waiting().length } = observations;
+  const { facts = () => ({ delivered: 'then' }), run = () => ({ status: 0 }), harnessProcess = () => HARNESS, presence = () => presenceWith(), record = () => {}, release = () => {}, startRun = () => {}, conversations = () => ({ prompted: [], holding: [] }), says = () => undefined, attached = () => {}, next, count = () => waiting().length } = observations;
   const handed = new Set();
   const seen = { time: 0, looks: 0, commits: 0 };
   const waiting = (except = []) => unread.filter(({ id, arrivesAt = 0 }) => arrivesAt <= seen.time && !handed.has(id.toString()) && !except.map(String).includes(id.toString()));
@@ -148,6 +148,7 @@ export async function walked(input, observations = {}, asks = []) {
     },
     [ASKS.run]: run,
     [ASKS.serving]: () => {},
+    [ASKS.attached]: attached,
     [ASKS.keptReads]: () => {},
   };
   const counted = askBound();
@@ -163,7 +164,7 @@ export async function walked(input, observations = {}, asks = []) {
  * The kinds of the asks in `asks`, in order, but the process's, its harness process's, the armed
  * receiver's and the telling of whoever started it: the board's writes and looks, and the waits.
  */
-export const boardAsks = (asks) => asks.map(({ ask }) => ask).filter((ask) => ![ASKS.process, ASKS.harnessProcess, ASKS.armed, ASKS.serving, ASKS.keptReads].includes(ask));
+export const boardAsks = (asks) => asks.map(({ ask }) => ask).filter((ask) => ![ASKS.process, ASKS.harnessProcess, ASKS.armed, ASKS.serving, ASKS.attached, ASKS.keptReads].includes(ask));
 
 /** The events the walk recorded on the member's record, in order, each with the time it was asked at. */
 export const recorded = (asks) => asks.filter(({ ask }) => ask === ASKS.record).map(({ event, time }) => ({ ...event, time }));

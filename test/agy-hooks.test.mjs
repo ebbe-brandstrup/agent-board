@@ -622,3 +622,29 @@ test('A25 a conversation its user goes back to and types into is recorded as pro
   assert.deepEqual(JSON.parse(stdout), injected(`${BRIEF}\n\n${startInstruction(COMMAND)}`));
   assert.deepEqual(reaches.calls.filter(([call]) => call === 'startRun'), [['startRun', critic.toString(), CONVERSATION, JSON.stringify({ holder: AGY_PROCESS, keptForItsHolder: true, prompted: true })]]);
 });
+
+const ATTACHED_RECORD = '/artifacts/scratch/agent-board-attached-receiver.json';
+
+test('ATTACH5 board-agy-hook reads agent-board-attached-receiver.json when another conversation holds the member record, degrades on ENOENT or corrupt JSON, and still makes one board op per hook', async () => {
+  // Conversation had RECEIVER_A attached, failed-turn-end asked for a receiver (told['failed-turn-end'].armed = RECEIVER_A),
+  // replacement RECEIVER_B attached (written to ATTACHED_RECORD), conversation-2 took the member record (ANOTHER_RECEIVER),
+  // and RECEIVER_B ended with no message (runs: false, prompts unchanged).
+  const kept = {
+    briefed: true,
+    told: { 'failed-turn-end': { armed: RECEIVER_A, prompts: 1 } },
+    seen: { run: runOf(AGY_PROCESS), inherited: null, task: 'the-run/task-3', armed: RECEIVER_A, before: null },
+  };
+  const files = {
+    ...answeredOnce(...receiverStarted({ ended: true })),
+    [KEPT_BY_HOOKS]: JSON.stringify(kept),
+    [ATTACHED_RECORD]: JSON.stringify({ receiver: RECEIVER_B }),
+  };
+  const reaches = reaching({ present: true, presentFor: 'conversation-2', armed: ANOTHER_RECEIVER, files });
+  const { stdout, stderr } = await run('stop', FAILED, reaches);
+  assert.deepEqual([JSON.parse(stdout), stderr], [SENT_BACK, '']);
+  assert.equal(reaches.calls.filter(([call]) => call === 'ownPresence').length, 1);
+
+  // Corrupt JSON degrades cleanly to undefined (same as ENOENT): does not throw, falls back to kept armed (RECEIVER_A -> held back).
+  const corrupt = reaching({ present: true, presentFor: 'conversation-2', armed: ANOTHER_RECEIVER, files: { ...files, [ATTACHED_RECORD]: '{not json' } });
+  assert.deepEqual(await run('stop', FAILED, corrupt), { stdout: '{}', stderr: '' });
+});

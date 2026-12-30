@@ -153,6 +153,10 @@ const keptReadsUntil = (renewalDue, { deadline }) => ({ ask: ASKS.keptReads, unt
  * - `{ ask: ASKS.serving }`: nothing, once whoever started the receiver is told that it is armed and
  *   serves its session; asked after each arming and before the first look that follows, and never by a
  *   receiver that does not arm.
+ * - `{ ask: ASKS.attached, receiver }`: nothing, once this receiver's attaching is recorded for its
+ *   conversation; asked at most once per walk, once `whyItMustEnd` confirms it is armed on the
+ *   member's record or once it enters standby for another conversation of its process (`serving.session`
+ *   present), and never by a receiver that fails to start or is displaced before serving.
  *
  * @param {object} input
  * @param {MemberId} input.member
@@ -193,11 +197,21 @@ export function* receiverWalk({ member, harness, session, runStart, atTurnEnd = 
   }
   const harnessProcess = yield { ask: ASKS.harnessProcess };
   if (runStart?.keptForItsHolder && harnessProcess === undefined) return { ...outcome, ended: 'harness-process-unknown' };
-  const input = { member, harness, session, runStart, harnessProcess, startedAt, timeout, end, interval, leases: { presence, turn: turnLease }, receiver, outcome };
+  const input = { member, harness, session, runStart, harnessProcess, startedAt, timeout, end, interval, leases: { presence, turn: turnLease }, receiver, outcome, onAttached: onceAttached(receiver) };
   if (runStart?.keptForItsHolder) return yield* servedInItsPlace({ ...input, harnessEnd });
   const arming = yield* armedWaiter({ session, receiver, presence, harness: harnessProcess, atTurnEnd });
   if (arming === undefined) return { ...outcome, ended: 'not-needed' };
   return yield* servedUntilItEnds({ ...input, arming, harnessEnd });
+}
+
+/** One-shot generator recording this receiver's attaching at most once per walk. */
+function onceAttached(receiver) {
+  let recorded = false;
+  return function* recordAttached() {
+    if (recorded) return;
+    recorded = true;
+    yield { ask: ASKS.attached, receiver };
+  };
 }
 
 /**
@@ -220,6 +234,7 @@ function* servedInItsPlace({ harnessEnd, ...input }) {
       const served = yield* servedUntilItEnds({ ...input, arming, harnessEnd });
       if (served.ended !== 'newer-receiver') return served;
     } else if (place === 'stands-by') {
+      if (serving.session !== undefined) yield* input.onAttached();
       const unservedForLong = now >= serving.servedUntil + leases.presence;
       yield { ask: ASKS.wait, ms: Math.min(unservedForLong ? leases.presence / RENEWALS_PER_LEASE : STANDING_BY_MS, startedAt + timeout - now) };
     } else return { ...outcome, ended: place };
@@ -259,7 +274,7 @@ function* askedAtEachLease(renewalDue, { end, session, runStart, harnessProcess:
 }
 
 /** Serves the session as the member's armed receiver until the receiver must end; `receiverWalk` says how. */
-function* served({ member, harness, session, runStart, harnessProcess, startedAt, end, interval, leases, receiver, waiter, renewalDue: firstRenewalDue, outcome }) {
+function* served({ member, harness, session, runStart, harnessProcess, startedAt, end, interval, leases, receiver, waiter, renewalDue: firstRenewalDue, outcome, onAttached }) {
   const holder = yield* startedRun(session, runStart, harnessProcess);
   const handOver = HAND_OVERS[harness.handOver.by];
   const { deadline, renews } = end;
@@ -269,6 +284,7 @@ function* served({ member, harness, session, runStart, harnessProcess, startedAt
   for (;;) {
     const ended = yield* whyItMustEnd(receiver);
     if (ended !== undefined) return { ...outcome, ended };
+    yield* onAttached();
     let now = yield NOW;
     if (now >= deadline) return { ...outcome, ...(renews ? yield* handOver.atLongestWait({ harness, session, holder, lastWake }) : { ended: 'timeout' }) };
     if (now >= renewalDue) {

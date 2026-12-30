@@ -12,6 +12,7 @@ import { GIVEN_UP, byDeadline, stepDeadline, turnRecordedBy } from '../receiver/
 import { timesPrompted } from '../receiver/transcript.mjs';
 import { lastStarted } from './receiver-task.mjs';
 import { fileApart, promptKept } from '../receiver/turn-command.mjs';
+import { attachedReceiverFile, parseAttachedReceiver } from './attached-receiver.mjs';
 import { composeEventAnswer, serialiseAgyAnswer } from './event-answer.mjs';
 import { formatBoardCommand, memberIdentity } from './member-brief.mjs';
 import { countsAsPrompted, reachNow } from './reach-decision.mjs';
@@ -202,7 +203,8 @@ async function tellBesideTheNextCall({ name, event, member, pluginRoot, io, writ
   const steps = await io.entriesOf(event.transcriptPath)();
   if (countsAsPrompted({ trigger, begunByAPrompt: begunByAPrompt(await keptTurnStarts(event, io), steps) })) await recordAsPrompted({ member, session, harness, until, io });
   const kept = await keptOf(io, file);
-  const { briefs, asks, keeps } = reachNow(kept, { trigger, presence: read.value, here: { conversation: event.conversationId, harness }, started: lastStarted(steps), prompts: await promptsSoFar(io, event.transcriptPath) });
+  const attached = await attachedOf(io, event);
+  const { briefs, asks, keeps } = reachNow(kept, { trigger, presence: read.value, here: { conversation: event.conversationId, harness }, started: lastStarted(steps), prompts: await promptsSoFar(io, event.transcriptPath), attached });
   const contributions = [];
   if (briefs) contributions.push({ part: 'brief', text: memberIdentity({ member, boardCommand: path.join(requirePluginRoot(pluginRoot), 'board.mjs') }) });
   if (asks) contributions.push({ part: 'receiver', text: startInstruction(receiverCommandOf(pluginRoot, member)) });
@@ -248,7 +250,8 @@ async function sendBackToStartReceiver({ name, event, member, pluginRoot, io, wr
   const steps = await io.entriesOf(event.transcriptPath)();
   const prompts = timesPrompted(await io.readFile(event.transcriptPath));
   const kept = await keptOf(io, file);
-  const { asks, keeps } = reachNow(kept, { trigger: event.error ? 'failed-turn-end' : 'turn-end', presence: read.value, here: { conversation: event.conversationId, harness }, started: lastStarted(steps), prompts });
+  const attached = await attachedOf(io, event);
+  const { asks, keeps } = reachNow(kept, { trigger: event.error ? 'failed-turn-end' : 'turn-end', presence: read.value, here: { conversation: event.conversationId, harness }, started: lastStarted(steps), prompts, attached });
   const contribution = asks ? { part: 'receiver', decision: 'continue', text: stopInstruction(receiverCommandOf(pluginRoot, member)) } : undefined;
   await keep(io, file, kept, keeps);
   return contribution;
@@ -282,6 +285,16 @@ function toldRecordOf({ artifactDirectoryPath }) {
 async function keptOf(io, file) {
   try {
     return JSON.parse(await io.readFile(file));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/** @returns {Promise<string | undefined>} the conversation's own last attached receiver id, or undefined where none is recorded or readable */
+async function attachedOf(io, { artifactDirectoryPath }) {
+  try {
+    return parseAttachedReceiver(await io.readFile(attachedReceiverFile(artifactDirectoryPath)));
   } catch (error) {
     if (error?.code === 'ENOENT') return undefined;
     throw error;

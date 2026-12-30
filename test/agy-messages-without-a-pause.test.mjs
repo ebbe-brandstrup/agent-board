@@ -45,6 +45,29 @@ test('S6 an agent that answers in plain text a message shown with no request bes
   assert.deepEqual({ requested: agy.requested, unread: agy.unread(), sentBack: agy.sentBack(), receivers: agy.withReceivers() }, { requested: [1, 0, 0, 1, 0], unread: [], sentBack: [0, 1], receivers: ['A'] });
 });
 
+test('ATTACH4 after a failed call whose replacement receiver attaches and another conversation takes the member record unseen, the first conversation still asks for a receiver if its own ends handing nothing over', () => {
+  const agy = agyProcess(BY_AGYS_WORD);
+  agy.opens('A');
+  agy.passes(A_TURN_MS);
+  // A's receiver ends with no message, beginning a turn whose model call fails (`prompts` stays 1).
+  // Timeline from here: t=700 Call 1 starts; t=2500 Call 1 fails & failed-turn-end sends back;
+  // t=2800 Call 2 starts; t=4600 Call 2 starts A's replacement receiver r2; t=4900 Call 3 runs.
+  agy.fails('A');
+  agy.endsReceiverQuietly('A');
+  // Open B at t=2850 so B's receiver attaches at t=4650 — after r2 (t=4600) and before A's Call 3 (t=4900).
+  agy.passes(2_850);
+  agy.opens('B');
+  agy.passes(A_TURN_MS);
+  // A's replacement receiver ends handing nothing over while B holds the member's record.
+  agy.endsReceiverQuietly('A');
+  agy.passes(A_TURN_MS);
+  // Once B closes, A must have a receiver and stay reachable for a new post with nothing typed.
+  agy.goes('B');
+  agy.passes(BY_AGYS_WORD.settledMs);
+  assert.deepEqual(agy.withReceivers(), ['A']);
+  assert.equal(postsAndWaits(agy), true, 'post is read by A after B closes');
+});
+
 /** What a run may do to the conversation `name`; a step that waits for something says whether it came, and one that takes moments of its own is given them as fractions. */
 const STEPS = {
   'a post': (agy) => { agy.posts(); },

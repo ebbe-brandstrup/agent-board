@@ -106,7 +106,7 @@ function ioWhoseReadsFail(unread, { prompt, handed = [], event = { session_id: S
     clock: CLOCK,
     port: async () => counting,
     readStdin: async () => JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt, ...event }),
-    receiverEffects: () => eachCallCounted({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, process: () => ({ stopped: false, sessionEnded: false }), harnessProcess: async () => CLAUDE_PROCESS, run: async () => ({ status: 0 }), serving: () => {}, startedApart: false, starterReads: () => true, ...effects }, counted),
+    receiverEffects: () => eachCallCounted({ now: () => time, sleep: async (ms) => { time += ms; await otherWorkFirst(); }, process: () => ({ stopped: false, sessionEnded: false }), harnessProcess: async () => CLAUDE_PROCESS, run: async () => ({ status: 0 }), serving: () => {}, attached: () => {}, startedApart: false, starterReads: () => true, ...effects }, counted),
   };
   return { io, armed, wakes, records, released, turns };
 }

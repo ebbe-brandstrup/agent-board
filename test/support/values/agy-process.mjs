@@ -98,7 +98,7 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
   };
 
   const answers = {
-    [ASKS.process]: () => ({ stopped: false, sessionEnded: false }),
+    [ASKS.process]: (_ask, receiver) => ({ stopped: receiver.stopped, sessionEnded: false }),
     [ASKS.time]: () => now,
     [ASKS.harnessProcess]: () => agy,
     [ASKS.armed]: () => armedReceiverOf(record),
@@ -116,6 +116,7 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
     },
     [ASKS.facts]: ({ id }) => ({ delivered: 'then', ...(read().has(id.toString()) ? { read: 'later' } : {}) }),
     [ASKS.serving]: () => {},
+    [ASKS.attached]: ({ receiver: id }, receiver) => { receiver.of.attached = id.toString(); },
     [ASKS.keptReads]: () => {},
   };
 
@@ -125,7 +126,7 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
     let { value: ask, done } = receiver.walk.next(answer);
     while (!done) {
       if (ask.ask === ASKS.wait) return later(ask.ms, () => run(receiver));
-      const answered = ask.ask === ASKS.next ? waitingFor(ask)[0] : answers[ask.ask](ask);
+      const answered = ask.ask === ASKS.next ? waitingFor(ask)[0] : answers[ask.ask](ask, receiver);
       const { ask: kind, timeout: waits } = ask;
       if (kind === ASKS.next && answered === undefined && waits > 0) return later(waits, () => run(receiver, waitingFor(ask)[0]));
       ({ value: ask, done } = receiver.walk.next(answered));
@@ -160,7 +161,7 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
     ids += 1;
     const receiver = BoardId.parse(`01JDQ0000000000000000R${String(ids).padStart(4, '0')}`);
     const walk = receiverWalk({ member: critic, harness: HARNESS_ROWS.agy, session: conversation.session, runStart: { keptForItsHolder: true }, interval: LEASES.interval, presence: presenceLease, turnLease, harnessEnd: LEASES.harnessEnd, receiver });
-    const started = { of: conversation, walk, task: `task-${ids}`, endTold: false };
+    const started = { of: conversation, walk, task: `task-${ids}`, endTold: false, stopped: false };
     receivers.add(started);
     conversation.lastStarted = started;
     run(started);
@@ -168,10 +169,10 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
 
   /** Whether a hook of the conversation asks its agent to start a receiver. */
   function asks(conversation, trigger) {
-    const { lastStarted, prompts } = conversation;
+    const { lastStarted, prompts, attached } = conversation;
     const started = lastStarted && { task: lastStarted.task, runs: !lastStarted.endTold };
     const here = { conversation: conversation.session.toString(), harness: agy };
-    const told = reachNow(conversation.kept, { trigger, presence: presence(), here, started, prompts });
+    const told = reachNow(conversation.kept, { trigger, presence: presence(), here, started, prompts, attached });
     conversation.kept = told.keeps;
     return told.asks;
   }
@@ -300,6 +301,10 @@ export function agyProcess({ agyOffersItsWord, presence: presenceLease, turnLeas
     taskEnds: (name) => notices(named(name), { by: 'task', ids: [] }),
     /** The next model call of the conversation to be answered fails instead. */
     fails: (name) => { named(name).failsNext = true; },
+    /** Stops the conversation's running receiver without handing over a message, through its real walk exit. */
+    endsReceiverQuietly: (name) => {
+      for (const receiver of receivers) if (receiver.of.name === name) receiver.stopped = true;
+    },
     isToFail: (name) => named(name).failsNext,
     /** Escape: the turn runs no further, and no hook says so. The end of a receiver agy has noticed by then is told. */
     aborts: (name) => {
