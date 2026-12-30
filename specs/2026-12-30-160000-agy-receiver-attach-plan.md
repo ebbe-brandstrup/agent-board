@@ -46,7 +46,7 @@
 - `serialiseAttachedReceiver(receiver)`: validates `receiver` via `BoardId.parse(String(receiver))` and returns `JSON.stringify({ receiver })`.
 - `parseAttachedReceiver(text)`: parses JSON object `{ receiver }` and validates `BoardId.parse(receiver)`, returning the id string, or `undefined` for non-JSON, non-object, missing `receiver`, or non-ULID `receiver`.
 
-- [ ] Write failing unit tests in `test/agy-attached-receiver.test.mjs` covering `ATTACH1` (path helpers, round-trip of valid `BoardId`, refusal on invalid id in `serialiseAttachedReceiver`, `undefined` on empty/corrupt/non-object/non-ULID inputs in `parseAttachedReceiver`).
+- [ ] Write failing unit tests in `test/agy-attached-receiver.test.mjs` covering `ATTACH1` (path helpers, round-trip of valid `BoardId` instance and ULID string, refusal on invalid id in `serialiseAttachedReceiver`, `undefined` on empty/corrupt/non-object/non-ULID inputs in `parseAttachedReceiver`).
 - [ ] Implement `src/agy/attached-receiver.mjs`.
 - [ ] Run `node --test test/agy-attached-receiver.test.mjs` and `node --run quick-gate` and confirm green.
 
@@ -54,7 +54,7 @@
 
 ### T2: `ASKS.attached` in `receiverWalk` and `receiverAnswers` (`ATTACH2`)
 
-**Files:** modify `src/receiver/receiver-asks.mjs`, `src/receiver/receiver-walk.mjs`, `src/receiver/receiver.mjs`, `test/support/values/receiver/walked.mjs`, `test/receive-door.test.mjs`, `test/receiver.test.mjs`.
+**Files:** modify `src/receiver/receiver-asks.mjs`, `src/receiver/receiver-walk.mjs`, `src/receiver/receiver.mjs`, `test/support/values/receiver/walked.mjs`, `test/support/values/agy-process.mjs`, `test/receive-door.test.mjs`, `test/receiver.test.mjs`.
 
 **Produces:**
 
@@ -67,13 +67,15 @@
   - Emitted at most once even if a standing-by receiver later takes over (`takes`), or a serving receiver is displaced by another conversation, stands by, and takes over again.
 - In `src/receiver/receiver.mjs`: `[ASKS.attached]: ({ receiver }) => effects.attached(receiver)` (defaulting `effects.attached` only where callers omit it? Better: provide `attached: () => {}` in `walked.mjs`, `receive-door.test.mjs`, and `process-io.mjs`, and call `effects.attached(receiver)` directly so missing wiring fails loudly).
 - In `test/support/values/receiver/walked.mjs`: answer `ASKS.attached` via `observations.attached ?? (() => {})` and exclude `ASKS.attached` from `boardAsks` alongside `ASKS.serving`.
+- In `test/support/values/agy-process.mjs`: answer `[ASKS.attached]: () => {}` as a no-op so `quick-gate` stays green at T2 (T3 wires `conversation.attached`).
+- In `test/receiver.test.mjs`: update the `standingBy` ask-set assertion to include `ASKS.attached`.
 
 - [ ] Write failing unit tests in `test/receiver.test.mjs` covering `ATTACH2`:
   - emits `ASKS.attached` once after first `whyItMustEnd` passes and before first `ASKS.next`;
-  - emits `ASKS.attached` once when entering `stands-by`, and not a second time if it later takes over;
+  - emits `ASKS.attached` once when entering `stands-by` with `serving.session !== undefined`, and not a second time if it later takes over;
   - never emits `ASKS.attached` when immediately displaced by a newer receiver of the same conversation before serving, including when `placeOnceReached` meets `no-board` on the next iteration;
   - never emits `ASKS.attached` on `harness-process-unknown`, `not-needed`, `timeout <= 0`, or pre-arming `stopped`.
-- [ ] Implement changes in `src/receiver/receiver-asks.mjs`, `src/receiver/receiver-walk.mjs`, `src/receiver/receiver.mjs`, `test/support/values/receiver/walked.mjs`, and `test/receive-door.test.mjs`.
+- [ ] Implement changes in `src/receiver/receiver-asks.mjs`, `src/receiver/receiver-walk.mjs`, `src/receiver/receiver.mjs`, `test/support/values/receiver/walked.mjs`, `test/support/values/agy-process.mjs`, `test/receive-door.test.mjs`, and update the `standingBy` ask-set assertion in `test/receiver.test.mjs`.
 - [ ] Run `node --run quick-gate` and confirm green.
 
 ---
@@ -87,9 +89,9 @@
 - In `src/agy/reach-decision.mjs`:
   - `reachNow(kept, { trigger, presence, here, started, prompts, attached })` computes:
     ```js
-    const armed = attached ?? (presence.session === here.conversation ? presence.receiver?.toString() ?? null : before?.armed ?? null);
+    const armed = (presence.session === here.conversation ? presence.receiver?.toString() : undefined) ?? attached ?? before?.armed ?? null;
     ```
-  - JSDoc updated on `reachNow`, `seenNow`, and `@typedef Seen` to document `attached` and that `armed` comes from the conversation's own record when present rather than the member's record alone.
+  - JSDoc updated on `reachNow`, `seenNow`, and `@typedef Seen` to document `attached` and that `armed` comes from the member's record when it is about this conversation, and otherwise from the conversation's own record when present.
 - In `test/support/values/agy-process.mjs`:
   - Each conversation tracks its own `attached` receiver id (written only by `[ASKS.attached]` of that conversation's receivers).
   - `asks(conversation, trigger)` passes `attached: conversation.attached` to `reachNow`.
@@ -98,6 +100,7 @@
 - [ ] First, write the failing simulation test in `test/agy-messages-without-a-pause.test.mjs` (`ATTACH4`) reproducing the exact `TECH_DEBT.md` scenario WITHOUT passing `attached` to `reachNow` (or before wiring `reachNow`) and observe it fail (conversation A left without a receiver / member `deaf` after B closes).
 - [ ] Write failing unit tests in `test/reach-decision.test.mjs` (`ATTACH3`) proving:
   - `reachNow` with `attached` sees the conversation's own attached receiver even while `presence` names another conversation, unlocking `isAnotherCause` after a failed call when that receiver ends without a message;
+  - `reachNow` prefers a fresh `presence.receiver` for `here.conversation` over a stale `attached` id;
   - `reachNow` with `attached` keeps `seen.armed === seen.before` while a newly started task has not yet attached (`lastReceiver` stays `'runs'`), and transitions to `'ended-untold'` once it attaches and ends;
   - `reachNow` with `attached === undefined` falls back to `presence` / `before.armed`.
 - [ ] Implement `attached` in `src/agy/reach-decision.mjs` and wire `ASKS.attached` + `conversation.attached` in `test/support/values/agy-process.mjs`.
@@ -107,7 +110,7 @@
 
 ### T4: Filesystem and door wiring (`ATTACH5`)
 
-**Files:** modify `src/agy/idle.mjs`, `src/process-io.mjs`, `src/agy/hooks.mjs`, `test/agy-hooks.test.mjs`, `test/agy-idle.integration.mjs`, `test/board-receive-command.integration.mjs`.
+**Files:** modify `src/agy/idle.mjs`, `src/process-io.mjs`, `src/agy/hooks.mjs`, `src/receiver/harness-rows.mjs` (JSDoc on `conversations`), `test/agy-hooks.test.mjs`, `test/agy-idle.integration.mjs`, `test/board-receive-command.integration.mjs`.
 
 **Produces:**
 
@@ -124,9 +127,9 @@
 
 - [ ] Write failing unit tests in `test/agy-hooks.test.mjs` (`ATTACH5`) proving `board-agy-hook` reads `agent-board-attached-receiver.json` from `artifactDirectoryPath/scratch/` when another conversation holds the member's record, degrades cleanly on `ENOENT` and corrupt JSON, and keeps `REACH10` (still one board op per hook).
 - [ ] Write failing integration tests:
-  - `test/agy-idle.integration.mjs` (`ATTACH5`): `agyAttached` writes the file when `brain/<own>` exists, overwrites cleanly on a second receiver, writes nothing and creates no folder when `dataFolder` is unset or `brain/<own>` is absent, and fails open when `brain/<own>` itself is read-only (`chmod 0o555` on `brain/<own>`).
-  - `test/board-receive-command.integration.mjs` (`ATTACH5`): one sunshine boundary case proving an agy `board-receive` with `ANTIGRAVITY_APP_DATA_DIR` and an existing `brain/<session>` folder writes `agent-board-attached-receiver.json` with its receiver id once armed.
-- [ ] Implement changes in `src/agy/idle.mjs`, `src/process-io.mjs`, and `src/agy/hooks.mjs`.
+  - `test/agy-idle.integration.mjs` (`ATTACH5`): `agyAttached` writes the file when `brain/<own>` exists and leaves no `.tmp` file in `scratch/`, overwrites cleanly on a second receiver, writes nothing and creates no folder when `dataFolder` is unset or `brain/<own>` is absent, fails open when `brain/<own>` itself is read-only (`chmod 0o555` on `brain/<own>`), and rejects on an invalid `BoardId` (proving validation runs outside the fail-open `try/catch`).
+  - `test/board-receive-command.integration.mjs` (`ATTACH5`): one sunshine boundary case proving an agy `board-receive` with `ANTIGRAVITY_APP_DATA_DIR` and an existing `brain/<session>` folder writes `agent-board-attached-receiver.json` whose `receiver` equals `(await criticsRecord()).waiter` once armed.
+- [ ] Implement changes in `src/agy/idle.mjs`, `src/process-io.mjs`, `src/agy/hooks.mjs`, and update the `conversations` field JSDoc in `src/receiver/harness-rows.mjs`.
 - [ ] Run `node --run quick-gate` and targeted integration tests (`node --test test/agy-idle.integration.mjs test/board-receive-command.integration.mjs`).
 - [ ] Run `node --run build` and run `BOARD_COMMANDS_FROM=dist node --test test/flows/agy.flow.mjs` (if `agy` is installed) to verify real-harness flow green.
 
