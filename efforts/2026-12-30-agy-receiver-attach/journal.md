@@ -43,3 +43,12 @@ Two meaningful findings and two nits, all incorporated:
 - **`reachNow` precedence reversed so a stale `attached` file never shadows a fresher `presence.receiver`.** Changed to `(presence.session === here.conversation ? presence.receiver?.toString() : undefined) ?? attached ?? before?.armed ?? null`. Since `ASKS.attached` fires only after `whyItMustEnd` confirms `waiter-armed` (or on `stands-by` where `presence.session !== here.conversation`), `presence.receiver` for `here.conversation` is always at least as fresh as `attached`, so read-only scratch folders, unset `ANTIGRAVITY_APP_DATA_DIR`, future agy layout moves, or hooks running between `waiter-armed` and `ASKS.attached` cannot shadow a fresher arming.
 - **T2 sequencing keeps `quick-gate` green.** Included `test/support/values/agy-process.mjs` (no-op `[ASKS.attached]` handler in T2, wired to `conversation.attached` in T3) and updating the `standingBy` ask-set assertion in `test/receiver.test.mjs` in T2.
 - **Nits incorporated:** tighten `test/agy-idle.integration.mjs` (no `.tmp` leftover; invalid `BoardId` rejects outside fail-open `try/catch`) and `test/board-receive-command.integration.mjs` (written `receiver` equals `(await criticsRecord()).waiter`); update `conversations` JSDoc in `src/receiver/harness-rows.mjs`; test both `BoardId` instance and ULID string in `test/agy-attached-receiver.test.mjs`.
+
+## 2026-12-30: fresh reviewer 3 finds no meaningful findings; planning complete
+
+Fresh reviewer 3 returned no meaningful findings left to incorporate across correctness, races, architecture, `TESTING.md` layer boundaries, and doc completeness. Four implementation nits to keep in mind during build:
+
+1. In `serialiseAttachedReceiver`, serialise the parsed `BoardId` (`BoardId.parse(String(receiver)).toString()`) so an object with a `toString()` cannot serialise as `{}`.
+2. In T2, add a temporary `attached: async () => {}` in `src/process-io.mjs` (replaced by `CONVERSATIONS_BY` in T4) if any integration test is run between T2 and T4.
+3. In `test/support/values/agy-process.mjs`, pass `receiver` into `answers` in `run()` so `[ASKS.attached]` updates `receiver.of.attached` and `[ASKS.process]` reads `receiver.stopped`, and keep `conversation.attached` intact across `restartsWith(name)` so seeded runs exercise the stale-file-after-restart path.
+4. In `test/agy-idle.integration.mjs`, restore `chmod(0o755)` on `brain/<own>` in a `finally` block so scratch teardown removes it cleanly, and keep the invalid-`BoardId` check there to one assertion.
