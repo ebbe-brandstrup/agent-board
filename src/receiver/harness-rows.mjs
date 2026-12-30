@@ -97,9 +97,10 @@ const TEXT = '{text}';
  *   a process, so a hand-over made is held by the thread.
  *
  * `conversations` names what tells a receiver of another conversation of its harness process, whether it is there and whether
- * a turn runs in it, where one process holds several, each with a receiver: `agy` for agy's own folders and list
- * (`agySays`), `none` where a process holds one conversation at a time. A row whose process holds several and which offers no
- * such word names `none` too, and the board's turn lease then says when one has left (`hasLeft`).
+ * a turn runs in it, and where a conversation's own receiver records its attaching, where one process holds several, each with
+ * a receiver: `agy` for agy's own folders and list (`agySays`, `agyAttached`), `none` where a process holds one conversation at
+ * a time. A row whose process holds several and which offers no such word names `none` too, and the board's turn lease then
+ * says when one has left (`hasLeft`).
  *
  * `armedByEvents` says whether the harness arms a receiver from the session's own events, giving it
  * the event on standard input, beside the synchronous `board-read` the same prompt event runs.

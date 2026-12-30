@@ -857,9 +857,10 @@ have left as well. Revisit when agy runs a hook as a turn is stopped, or lists t
 ## What the board knows of agy's other conversations rests on files agy does not document
 
 Which conversation serves the member turns on agy's folder for each conversation and on the status in its list
-(`conversation_summaries.db`), found through `ANTIGRAVITY_APP_DATA_DIR` (`agySays`). agy documents none of them, and a version
+(`conversation_summaries.db`), found through `ANTIGRAVITY_APP_DATA_DIR` (`agySays`), and each conversation's receiver
+records its own attaching in its conversation folder (`agyAttached`). agy documents none of them, and a version
 that moved or renamed them would tell the board nothing. A conversation then counts as having left a turn lease after its
-receiver ended, so the member waits longer and loses nothing. A folder found missing counts only where the asking
+receiver ended, and hooks fall back to the member's record for which receiver attached, so the member waits longer and loses nothing. A folder found missing counts only where the asking
 receiver's own conversation has one in the same place. Each look at the list copies the database, since agy was seen to crash
 while another process opened it: about 20 ms of processor time for a list of 5 MB and 140 ms for one of 50 MB, once per third of
 a presence lease and only while a conversation's turn outlasts that lease. Revisit when agy tells a program of its
@@ -882,17 +883,6 @@ prompt. Seen on agy 1.6.4 with the hook held open for 9 s. What counts is the ti
 decides from, to the hook's end. Only its decision stands between them, so the moment is a small part of the hook's time, and the member
 reads `deaf` afterwards, so its senders are told. A second look for messages as the hook ends would only shorten the moment. Closing it takes a mark that a turn is ending, which receivers wait on, and something to clear the mark once
 agy is idle, where agy runs no hook. Revisit when agy runs one there, or if a session is seen deaf this way.
-
-## An agy conversation can be left without a receiver where another conversation's took its place unseen
-
-agy's hooks tell that a receiver they asked for has attached from the member's record, which holds one receiver, the last to
-attach. Where a conversation's model call failed, the receiver it was then asked for attached, and another conversation's took the
-record before a hook of the first looked, the first never learns that its own attached. If that one then ends handing nothing over,
-its agent is not asked again until its user's next prompt. The other conversation's receiver serves the member meanwhile, so messages are
-read. Where that conversation is closed, the member reads `deaf`, and senders are told. It takes a failed call, another conversation's turn within about a
-third of a second, and a receiver that ends with no message. It was made by hand in a simulation, and met in none of 9000 seeded runs with two conversations at work.
-Rejected: asking again for each receiver that was started, since where every start fails that asks without end. Revisit if a conversation is seen left so, or
-if a receiver comes to keep its attaching where only its own conversation writes.
 
 ## Every conversation of an agy process keeps a receiver of its own
 

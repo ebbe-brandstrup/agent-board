@@ -16,7 +16,7 @@ import { RECEIVER_STOPS, processReading } from './receiver/harness-end.mjs';
 import { harnessAbove, startedByTheHarness } from './receiver/harness-parent.mjs';
 import { sessionEnded, sessionProcessId } from './receiver/session-parent.mjs';
 import { systemClock } from './system-clock.mjs';
-import { agyIdleness, agySays } from './agy/idle.mjs';
+import { agyAttached, agyIdleness, agySays } from './agy/idle.mjs';
 import { appendedEntries } from './turns/appended-entries.mjs';
 
 /**
@@ -105,7 +105,8 @@ export function processIo() {
     detach: ({ input, harnessProcess: watching, command }) => startedApart([...commandApart(command), '--harness-process', JSON.stringify(watching)], input),
     receiverEffects: ({ watching, conversations = 'none', session } = {}) => {
       const stopped = stopSignal(RECEIVER_STOPS, STOPPING.finishing);
-      const always = { now: systemClock.now, sleep: systemClock.sleep, says: CONVERSATIONS_SAID_BY[conversations]({ env: process.env, own: String(session) }) };
+      const conversation = CONVERSATIONS_BY[conversations]({ env: process.env, own: String(session) });
+      const always = { now: systemClock.now, sleep: systemClock.sleep, ...conversation };
       if (watching === undefined) return { ...always, stop: stopped, process: () => processNow(stopped.aborted), harnessProcess, run: (argv) => runToItsEnd(argv, standardOutput('stderr')), serving: () => {}, startedApart: false, starterReads: () => true };
       const watchedNow = async () => processReading({ signalled: stopped.aborted, parentChanged: sessionEnded(), between: 'detached', harness: await harnessLives(watching) });
       const starter = starterOf(process.env);
@@ -114,10 +115,10 @@ export function processIo() {
   };
 }
 
-/** What says whether another conversation of a receiver's harness process is there and in a turn, by the `conversations` its row names. */
-const CONVERSATIONS_SAID_BY = Object.freeze({
-  agy: ({ env, own }) => agySays({ dataFolder: env.ANTIGRAVITY_APP_DATA_DIR, own }),
-  none: () => async () => undefined,
+/** What says whether another conversation of a receiver's harness process is there and in a turn, and records this conversation's attaching, by the `conversations` its row names. */
+const CONVERSATIONS_BY = Object.freeze({
+  agy: ({ env, own }) => ({ says: agySays({ dataFolder: env.ANTIGRAVITY_APP_DATA_DIR, own }), attached: agyAttached({ dataFolder: env.ANTIGRAVITY_APP_DATA_DIR, own }) }),
+  none: () => ({ says: async () => undefined, attached: async () => {} }),
 });
 
 /** Each standard output `standardOutput` has made, by its name. */

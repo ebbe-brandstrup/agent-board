@@ -446,7 +446,7 @@ test('A17c a receiver of an agy conversation that another of its process serves 
     const outcome = await walked(agyReceiver, { unread: [message], presence: () => servedByAnother(), ...then }, asks);
     assert.deepEqual([outcome.ended, outcome.handedOver], ['handed-over', ids(message)], why);
     const standingBy = asks.filter(({ time }) => time < from);
-    assert.deepEqual([...new Set(standingBy.map(({ ask }) => ask))].sort(), [ASKS.conversations, ASKS.harnessProcess, ASKS.presence, ASKS.process, ASKS.says, ASKS.wait].sort(), why);
+    assert.deepEqual([...new Set(standingBy.map(({ ask }) => ask))].sort(), [ASKS.attached, ASKS.conversations, ASKS.harnessProcess, ASKS.presence, ASKS.process, ASKS.says, ASKS.wait].sort(), why);
     assert.ok(standingBy.filter(({ ask }) => ask === ASKS.conversations).every(({ holder }) => holder === HARNESS), why);
     const [arming] = recorded(asks);
     assert.deepEqual([arming.kind, arming.time, arming.replaces], ['waiter-armed', from, NEWER], why);
@@ -534,4 +534,62 @@ test('a receiver whose row keeps no run for its process asks after no other conv
   const outcome = await walked({ harness: HARNESS_ROWS.claude }, { armed: (_ask, { looks }) => (looks > 0 ? NEWER : RECEIVER), conversations: () => promptedInOrder(session, OTHER), presence: () => servedByAnother() }, asks);
   assert.equal(outcome.ended, 'newer-receiver');
   assert.equal(asks.some(({ ask }) => [ASKS.conversations, ASKS.says].includes(ask)), false);
+});
+
+test('ATTACH2 a receiver emits ASKS.attached once after its first whyItMustEnd passes and before its first ASKS.next', async () => {
+  const asks = [];
+  const message = messageSaying('hello');
+  const outcome = await walked(agyReceiver, { unread: [message] }, asks);
+  assert.deepEqual(outcome.handedOver, ids(message));
+  const attached = asks.filter(({ ask }) => ask === ASKS.attached);
+  assert.deepEqual(attached.map(({ receiver }) => receiver), [RECEIVER]);
+  const attachedIndex = asks.findIndex(({ ask }) => ask === ASKS.attached);
+  const firstArmedIndex = asks.findIndex(({ ask }) => ask === ASKS.armed);
+  const firstNextIndex = asks.findIndex(({ ask }) => ask === ASKS.next);
+  assert.ok(firstArmedIndex >= 0 && firstArmedIndex < attachedIndex && attachedIndex < firstNextIndex, 'attached runs after first armed check and before first next look');
+});
+
+test('ATTACH2 a receiver standing by with a reached board emits ASKS.attached once, and not a second time when it later takes over', async () => {
+  const from = 2 * STANDING_BY_MS;
+  const asks = [];
+  const message = messageSaying('after standby');
+  const outcome = await walked(agyReceiver, {
+    unread: [message],
+    presence: () => servedByAnother(),
+    conversations: (_ask, { time }) => (time < from ? promptedInOrder(session, OTHER) : promptedInOrder(OTHER, session)),
+  }, asks);
+  assert.deepEqual([outcome.ended, outcome.handedOver], ['handed-over', ids(message)]);
+  const attached = asks.filter(({ ask }) => ask === ASKS.attached);
+  assert.deepEqual(attached.map(({ receiver, time }) => ({ receiver, time })), [{ receiver: RECEIVER, time: 0 }]);
+});
+
+test('ATTACH2 a displaced receiver emits no ASKS.attached even if placeOnceReached meets no-board on the next iteration', async () => {
+  const asks = [];
+  let presenceCalls = 0;
+  const outcome = await walked(agyReceiver, {
+    armed: () => NEWER,
+    presence: () => {
+      presenceCalls += 1;
+      if (presenceCalls === 1) return presenceWith();
+      if (presenceCalls === 2) throw new BoardRefusal('no-board', 'transiently unreachable');
+      return presenceWith({ present: true, receiverAttached: true, receiver: NEWER, session: session.toString(), harness: HARNESS });
+    },
+  }, asks);
+  assert.equal(outcome.ended, 'newer-receiver');
+  assert.deepEqual(asks.filter(({ ask }) => ask === ASKS.attached), []);
+});
+
+test('ATTACH2 a receiver that never serves emits no ASKS.attached (harness-process-unknown, not-needed, timeout <= 0, pre-arming stopped)', async () => {
+  const cases = [
+    ['harness-process-unknown', agyReceiver, { harnessProcess: () => undefined }],
+    ['not-needed', { harness: HARNESS_ROWS.pi, atTurnEnd: true }, { presence: () => presenceWith({ present: true, receiverAttached: true, receiver: NEWER, session: session.toString(), harness: HARNESS }) }],
+    ['timeout', { ...agyReceiver, timeout: 0 }, {}],
+    ['stopped', agyReceiver, { process: () => ({ stopped: true, sessionEnded: false }) }],
+  ];
+  for (const [ended, input, observations] of cases) {
+    const asks = [];
+    const outcome = await walked(input, observations, asks);
+    assert.equal(outcome.ended, ended, ended);
+    assert.deepEqual(asks.filter(({ ask }) => ask === ASKS.attached), [], ended);
+  }
 });

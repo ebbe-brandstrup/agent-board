@@ -239,3 +239,37 @@ test('A8 reachDecision refuses an unknown trigger as a bad invocation', () => {
     );
   }
 });
+
+test('ATTACH3 reachNow uses attached when another conversation holds the member record, unlocking isAnotherCause after a failed call when that receiver ends without a message', () => {
+  const ofB = { presence: { ...presentFor('conversation-a'), receiver: 'r9' } };
+  // Conversation B (here) had r1 attached, its call failed, and failed-turn-end asked for a receiver.
+  // Replacement r2 attached (recorded in attached='r2'), then conversation-a took the member record (r9) before any hook of B ran.
+  // Then r2 ended with no message (runs: false, prompts unchanged).
+  assert.deepEqual(
+    toldInTurn(
+      FIRST_ATTACHED,
+      { ...FIRST_ENDED, trigger: 'failed-turn-end' },
+      { ...ofB, trigger: 'failed-turn-end', started: { task: 't2', runs: false }, attached: 'r2' },
+    ),
+    [['brief'], ['request'], ['request']],
+  );
+});
+
+test('ATTACH3 reachNow prefers a fresh presence.receiver for this conversation over a stale attached id, and falls back to before.armed when attached is undefined', () => {
+  const fresh = { ...FIRST_ATTACHED, presence: { ...FIRST_ATTACHED.presence, receiver: 'r2' }, attached: 'r1' };
+  const afterFresh = reachNow(undefined, { trigger: 'later-model-call', here, started: FIRST_ATTACHED.started, prompts: 1, ...fresh });
+  assert.equal(afterFresh.keeps.seen.armed, 'r2');
+
+  const ofAnother = { presence: { ...presentFor('conversation-a'), receiver: 'r9' } };
+  const fallback = reachNow(afterFresh.keeps, { trigger: 'later-model-call', here, started: FIRST_ATTACHED.started, prompts: 1, ...ofAnother, attached: undefined });
+  assert.equal(fallback.keeps.seen.armed, 'r2');
+});
+
+test('ATTACH3 reachNow with attached keeps lastReceiver as runs while a newly started task has not yet attached, and transitions to ended-untold once it attaches and ends', () => {
+  const beforeAttach = { ...SECOND_STARTED, attached: 'r1' };
+  const afterAttachAndEnd = { ...SECOND_STARTED, presence: { ...own, receiverEnded: true, receiver: 'r2' }, attached: 'r2' };
+  assert.deepEqual(
+    toldInTurn(NONE_STARTED, { ...FIRST_ATTACHED, attached: 'r1' }, beforeAttach, afterAttachAndEnd),
+    [['brief', 'request'], [], [], ['request']],
+  );
+});

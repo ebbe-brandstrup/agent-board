@@ -1,8 +1,9 @@
 import { describe, test, beforeEach, afterEach, eventually, settles } from './support/values/watchdog.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { attachedReceiverIn, parseAttachedReceiver } from '../src/agy/attached-receiver.mjs';
 import { commandPath } from './support/places/commands.mjs';
 import { newLocalBoard } from './support/places/local/board-factory.mjs';
 import { newNatsBoard } from './support/places/nats/board-factory.mjs';
@@ -146,6 +147,19 @@ describe('board-receive on a local board', () => {
     receiver.kill('SIGHUP');
     await settles(signal, receiver.exited, 'the receiver ends on SIGHUP');
     assert.deepEqual([JSON.parse(await receiver.stdout).ended, await isPresent()], ['stopped', false]);
+  });
+
+  test('ATTACH5 an agy receiver with ANTIGRAVITY_APP_DATA_DIR and an existing conversation folder writes its armed receiver id to agent-board-attached-receiver.json', async ({ signal }) => {
+    const dataFolder = await scratch();
+    const conv = 'attached-boundary';
+    await mkdir(path.join(dataFolder, 'brain', conv), { recursive: true });
+    const receiver = await agyReceiver({ ...env(), ANTIGRAVITY_APP_DATA_DIR: dataFolder }, conv);
+    started.push(receiver);
+    const file = attachedReceiverIn(dataFolder, conv);
+    const recordedId = await eventually(signal, () => readFile(file, 'utf8').then(parseAttachedReceiver, () => undefined), (id) => id !== undefined, 'receiver writes its attached id');
+    assert.equal(recordedId, (await criticsRecord()).waiter);
+    receiver.kill('SIGHUP');
+    await settles(signal, receiver.exited, 'the receiver ends on SIGHUP');
   });
 
   for (const [which, recordedBefore] of [['the first version of the record', async () => {}], ['a later version of the record', () => board.run(['heartbeat', '--as', critic])]]) {

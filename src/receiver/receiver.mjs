@@ -76,6 +76,7 @@ export function receiverAnswers({ port, member, kept, effects, asking = new Set(
     [ASKS.release]: ({ session: run, holder, ids }) => port.releaseHandOver(member, { session: run, holder, ids }),
     [ASKS.run]: ({ argv }) => effects.run(argv),
     [ASKS.serving]: () => effects.serving(),
+    [ASKS.attached]: ({ receiver }) => effects.attached(receiver),
     [ASKS.keptReads]: async ({ until }) => askedForKept({ reachPort: async () => port, member, kept, clock: effects, until, asking }).catch(() => undefined),
   };
 }

@@ -1,7 +1,8 @@
-import { access, copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadSqlite } from '../local/sqlite.mjs';
+import { attachedReceiverIn, serialiseAttachedReceiver } from './attached-receiver.mjs';
 
 /** What agy's own list of its conversations says of one that no turn goes on in. */
 const IDLE = 'CASCADE_RUN_STATUS_IDLE';
@@ -55,6 +56,34 @@ export function agySays({ dataFolder, own }) {
     if (dataFolder === undefined) return undefined;
     if (!(await isKept(session))) return await isKept(own) ? 'gone' : undefined;
     return ofItsTurn ? SAYS[(await listed(dataFolder, session))?.status] : undefined;
+  };
+}
+
+/**
+ * Records that a receiver of conversation `own` has attached, atomically in that conversation's own
+ * scratch folder (`attachedReceiverIn`), where no other conversation writes. Validates `receiver`
+ * before any filesystem I/O so invalid ids fail loudly; skips quietly where `dataFolder` is unset
+ * or `<dataFolder>/brain/<own>` does not exist, and fails open on filesystem errors so a scratch
+ * file never crashes a running receiver.
+ *
+ * @param {{ dataFolder?: string, own: string }} given
+ * @returns {(receiver: import('../ids.mjs').BoardId | string) => Promise<void>}
+ */
+export function agyAttached({ dataFolder, own }) {
+  return async (receiver) => {
+    const text = serialiseAttachedReceiver(receiver);
+    if (dataFolder === undefined) return;
+    const conversationDir = path.join(dataFolder, 'brain', own);
+    const file = attachedReceiverIn(dataFolder, own);
+    const temp = `${file}.${receiver}.tmp`;
+    try {
+      await access(conversationDir);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(temp, text);
+      await rename(temp, file);
+    } catch {
+      await rm(temp, { force: true }).catch(() => {});
+    }
   };
 }
 

@@ -13,14 +13,6 @@ On a local board shared by several operating-system users, the systemd and launc
 grants table changes to retire a member. Verify a `PathChanged` / `WatchPaths` entry for the board's `grants` folder
 (with tables replaced by rename) on Linux and macOS respectively before adding it to those recipes.
 
-### Each agy conversation knows whether its own receiver attached
-
-With several conversations at work in one agy process, one can be left without a receiver until its user types, as
-[`TECH_DEBT.md`](TECH_DEBT.md#an-agy-conversation-can-be-left-without-a-receiver-where-another-conversations-took-its-place-unseen)
-records. The cause is that a member's record holds one receiver, the last to attach, and a conversation's hooks read it
-to tell whether theirs did. The fix removes that cause: a conversation's attaching is kept where only that conversation
-writes. It follows the next release and the work waited on from the entry above.
-
 ### Sessions join on their own, and several members discuss in one thread
 
 A person who runs many agent sessions on one machine wants each to be on the board without setting it up by hand. Today a

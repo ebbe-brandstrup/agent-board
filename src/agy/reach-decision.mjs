@@ -51,15 +51,17 @@ const HELD_BACK_BY = Object.freeze({
  *   the agy process it runs in, undefined where it cannot be read
  * @param {{ task: string, runs: boolean } | undefined} facts.started the receiver its agent started last (`lastStarted`)
  * @param {number} facts.prompts how often the conversation was prompted (`timesPrompted`)
+ * @param {string | null} [facts.attached] this conversation's receiver that attached last, from the conversation's own
+ *   record (`attachedReceiverFile`); used when the member's record is about another conversation
  * @returns {{ briefs: boolean, asks: boolean, keeps: Kept }} whether to tell the agent its member, and whether to ask it to
  *   start its receiver; `keeps` is to be kept whether or not it is told anything
  * @throws {BoardRefusal} `bad-invocation` for an unknown `trigger`
  */
-export function reachNow(kept, { trigger, presence, here, started, prompts }) {
+export function reachNow(kept, { trigger, presence, here, started, prompts, attached }) {
   const { task = null, runs = false } = started ?? {};
   const run = runOf(here);
   const { seen: before, briefed = false, told = {} } = isOfAnotherRun(kept, run) ? {} : kept ?? {};
-  const armed = presence.session === here.conversation ? presence.receiver?.toString() ?? null : before?.armed ?? null;
+  const armed = (presence.session === here.conversation ? presence.receiver?.toString() : undefined) ?? attached ?? before?.armed ?? null;
   const seen = seenNow(before, { run, task, armed });
   const now = { armed, prompts };
   const briefs = !AT_A_TURNS_END.includes(trigger) && !briefed;
@@ -97,8 +99,8 @@ export function countsAsPrompted({ trigger, begunByAPrompt }) {
 /**
  * What the hooks of a conversation have seen in one agy process, once one more has looked.
  *
- * The transcript names the receiver the agent started last, and the member's record, while it is about this conversation, the one of
- * its receivers that attached last. `before`, the one attached while an earlier one was the last started, tells whether those are the same. The transcript also
+ * The transcript names the receiver the agent started last, and the member's record (while it is about this conversation)
+ * or the conversation's own attached-receiver record names the one of its receivers that attached last. `before`, the one attached while an earlier one was the last started, tells whether those are the same. The transcript also
  * outlives an agy process, and agy tells no end of a command an earlier process ran; `inherited`, the last started as this
  * process met the conversation, tells which one that is.
  *
@@ -182,8 +184,8 @@ function isAnotherCause(now, last) {
  *
  * @typedef {{ run: string | null, inherited: string | null, task: string | null, armed: string | null, before: string | null }} Seen
  *   the conversation in the agy process it was met in, null until that process could be read; the receiver task last started as that
- *   process met it; the task last started; the conversation's receiver that attached last, as far as a hook looked while the
- *   record was about it; and the same as last seen before `task` was the last started
+ *   process met it; the task last started; the conversation's receiver that attached last, from the member's record while it is
+ *   about this conversation or from the conversation's own record; and the same as last seen before `task` was the last started
  *
  * @typedef {{ armed: string | null, prompts: number }} Telling
  *   what a request for a receiver was made for: the conversation's receiver that attached last, and its prompts, as they stood
